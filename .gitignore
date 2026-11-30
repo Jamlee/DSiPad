@@ -1,0 +1,18 @@
+# build output
+android/out/
+*.apk
+*.apk.idsig
+*.class
+*.jar
+*.dex
+
+# logs
+*.log
+
+# local toolchain paths / secrets
+android/build.local.ps1
+android/ds4ipad.jks.bak
+
+# stray device dumps
+*.dylib
+*.dylib.v4.bak

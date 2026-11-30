@@ -1,0 +1,567 @@
+// rdmfi.m v5 —— RetroArch 进程内的虚拟 MFi 手柄（最多 4 个，对应 1P–4P）
+//
+// 对齐 RetroArch 1.22.2 input/drivers_joypad/mfi_joypad.m 的 iOS<13 分支：
+//   - 只读 extendedGamepad（microGamepad / gamepad 必须 nil）
+//   - dpad.{up,down,left,right}.pressed、buttonA/B/X/Y.pressed、
+//     leftShoulder/rightShoulder.pressed、leftTrigger/rightTrigger.pressed + .value、
+//     leftThumbstick/rightThumbstick.{xAxis,yAxis}.value
+//   - @available(iOS 12.1) 会读 leftThumbstickButton/rightThumbstickButton.pressed
+//   - iOS<13 register 只设 controllerPausedHandler（Start/Select 靠这个回调出脉冲）
+//
+// 输入来源：局域网 UDP 9000
+//   DS4P <port> <seq> <bits_hex> <lx> <ly> <rx> <ry> <l2> <r2> <hatX> <hatY>
+//   兼容旧格式 DS4 <seq> <bits> <lx> <ly> <rx> <ry> <l2> <r2> <hatX> <hatY>（按 port 0）
+// 端口按“首次收到包”动态创建，避免给 RetroArch 塞 4 个空手柄。
+
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+#import <dlfcn.h>
+#import <signal.h>
+#import <execinfo.h>
+#import <sys/socket.h>
+#import <netinet/in.h>
+#import <arpa/inet.h>
+#import <unistd.h>
+#import <stdarg.h>
+#import <time.h>
+#import <fcntl.h>
+#import <sys/stat.h>
+#import <pthread.h>
+
+#define UDP_PORT   9000
+#define N_PORTS    4
+#define STALL_SEC  15
+
+/* ---------------- 日志 ---------------- */
+static int gLogFD = -1;
+
+static void rdlog_raw(const char *s, size_t n) { if (gLogFD >= 0) write(gLogFD, s, n); }
+
+static void RDLog(const char *fmt, ...)
+{
+    char buf[900], line[1024];
+    va_list ap;
+    int n;
+
+    va_start(ap, fmt);
+    n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n <= 0) return;
+    if (n > (int)sizeof(buf) - 1) n = (int)sizeof(buf) - 1;
+    buf[n] = 0;
+    n = snprintf(line, sizeof(line), "[%ld] %s\n", (long)(time(NULL) % 100000), buf);
+    if (n > 0) rdlog_raw(line, (size_t)((n < (int)sizeof(line)) ? n : (int)sizeof(line) - 1));
+}
+
+static NSString *rd_docs_path(void)
+{
+    NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    return (dirs && dirs.count) ? [dirs objectAtIndex:0] : nil;
+}
+
+static void rd_open_log(void)
+{
+    NSString *d = rd_docs_path();
+    if (d) {
+        NSString *p = [d stringByAppendingPathComponent:@"/rd_mfi.log"];
+        gLogFD = open([p fileSystemRepresentation], O_WRONLY | O_CREAT | O_APPEND, 0644);
+    }
+    if (gLogFD < 0) {
+        mkdir("/tmp/doubao", 0755);
+        gLogFD = open("/tmp/doubao/rd_mfi.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+    }
+}
+
+static NSString *rd_mode_path(void)
+{
+    NSString *d = rd_docs_path();
+    if (!d) return @"/tmp/doubao/rdmfi_mode";
+    return [d stringByAppendingPathComponent:@"rdmfi_mode"];
+}
+
+static NSString *rd_read_mode(void)
+{
+    NSString *s = [NSString stringWithContentsOfFile:rd_mode_path()
+                                             encoding:NSUTF8StringEncoding
+                                                error:NULL];
+    if (!s) return @"probe";
+    s = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return s.length ? s : @"probe";
+}
+
+static void rd_write_mode(NSString *m)
+{
+    [m writeToFile:rd_mode_path() atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+}
+
+/* ---------------- 每个端口的状态 ---------------- */
+typedef struct {
+    volatile uint32_t bits;
+    volatile int   hatX, hatY;
+    volatile float lx, ly, rx, ry, l2, r2;
+    volatile int   have;
+    volatile int   reads;
+    volatile int   pkts;
+} RDPort;
+
+static RDPort gPorts[N_PORTS];
+static volatile int gUseFake;
+static volatile int gForceLS[N_PORTS];
+static volatile int gStartPrev[N_PORTS], gSelPrev[N_PORTS];
+
+#define BP(p, i) ((gPorts[p].bits >> (i)) & 1u)
+
+/* ---------------- 元素对象 ---------------- */
+@interface RDBtn : NSObject
+{ @public int _port; int _bit; }
+- (instancetype)initPort:(int)p bit:(int)b;
+@end
+
+@implementation RDBtn
+- (instancetype)initPort:(int)p bit:(int)b
+{
+    if ((self = [super init])) { _port = p; _bit = b; }
+    return self;
+}
+- (BOOL)isPressed
+{
+    gPorts[_port].reads++;
+    if (_bit == 4 && gForceLS[_port]) return YES;
+    return BP(_port, _bit) ? YES : NO;
+}
+- (float)value
+{
+    if (_bit == 6) return gPorts[_port].l2;
+    if (_bit == 7) return gPorts[_port].r2;
+    return [self isPressed] ? 1.0f : 0.0f;
+}
+- (BOOL)isAnalog { return (_bit == 6 || _bit == 7) ? YES : NO; }
+- (id)collection { return nil; }
+- (id)valueChangedHandler { return nil; }
+- (void)setValueChangedHandler:(id)h { (void)h; }
+- (NSString *)localizedName { return @"button"; }
+- (NSString *)description { return [NSString stringWithFormat:@"<RDBtn p%d bit=%d>", _port, _bit]; }
+@end
+
+@interface RDAxis : NSObject
+{ @public int _port; int _axis; }
+- (instancetype)initPort:(int)p axis:(int)a;
+@end
+
+@implementation RDAxis
+- (instancetype)initPort:(int)p axis:(int)a
+{
+    if ((self = [super init])) { _port = p; _axis = a; }
+    return self;
+}
+- (float)value
+{
+    RDPort *s = &gPorts[_port];
+    s->reads++;
+    switch (_axis) {
+        case 0: return s->lx;
+        case 1: return s->ly;
+        case 2: return s->rx;
+        default: return s->ry;
+    }
+}
+- (BOOL)isAnalog { return YES; }
+- (id)collection { return nil; }
+- (id)valueChangedHandler { return nil; }
+- (void)setValueChangedHandler:(id)h { (void)h; }
+- (NSString *)localizedName { return @"axis"; }
+- (NSString *)description { return [NSString stringWithFormat:@"<RDAxis p%d a%d>", _port, _axis]; }
+@end
+
+static BOOL rd_dir_pressed(int p, int kind, int dir)
+{
+    float dead = 0.30f;
+    RDPort *s = &gPorts[p];
+    s->reads++;
+    if (kind == 0) {
+        if (dir == 0) return s->hatY < 0;
+        if (dir == 1) return s->hatY > 0;
+        if (dir == 2) return s->hatX < 0;
+        return s->hatX > 0;
+    }
+    float x = (kind == 1) ? s->lx : s->rx;
+    float y = (kind == 1) ? s->ly : s->ry;
+    if (dir == 0) return y < -dead;
+    if (dir == 1) return y > dead;
+    if (dir == 2) return x < -dead;
+    return x > dead;
+}
+
+@interface RDDir : NSObject
+{ @public int _port; int _kind; int _dir; }
+- (instancetype)initPort:(int)p kind:(int)k dir:(int)d;
+@end
+
+@implementation RDDir
+- (instancetype)initPort:(int)p kind:(int)k dir:(int)d
+{
+    if ((self = [super init])) { _port = p; _kind = k; _dir = d; }
+    return self;
+}
+- (BOOL)isPressed { return rd_dir_pressed(_port, _kind, _dir) ? YES : NO; }
+- (float)value { return [self isPressed] ? 1.0f : 0.0f; }
+- (BOOL)isAnalog { return NO; }
+- (id)collection { return nil; }
+- (id)valueChangedHandler { return nil; }
+- (void)setValueChangedHandler:(id)h { (void)h; }
+- (NSString *)localizedName { return @"dir"; }
+- (NSString *)description { return [NSString stringWithFormat:@"<RDDir p%d>", _port]; }
+@end
+
+@interface RDStick : NSObject
+{ @public int _port; int _kind; RDAxis *_xa, *_ya; id _up, _down, _left, _right; }
+- (instancetype)initPort:(int)p kind:(int)k;
+@end
+
+@implementation RDStick
+- (instancetype)initPort:(int)p kind:(int)k
+{
+    if ((self = [super init])) {
+        _port = p; _kind = k;
+        _xa = [[RDAxis alloc] initPort:p axis:(k == 1 ? 0 : 2)];
+        _ya = [[RDAxis alloc] initPort:p axis:(k == 1 ? 1 : 3)];
+        _up    = [[RDDir alloc] initPort:p kind:k dir:0];
+        _down  = [[RDDir alloc] initPort:p kind:k dir:1];
+        _left  = [[RDDir alloc] initPort:p kind:k dir:2];
+        _right = [[RDDir alloc] initPort:p kind:k dir:3];
+    }
+    return self;
+}
+- (id)xAxis { return _xa; }
+- (id)yAxis { return _ya; }
+- (id)up { return _up; }
+- (id)down { return _down; }
+- (id)left { return _left; }
+- (id)right { return _right; }
+- (id)collection { return nil; }
+- (BOOL)isAnalog { return YES; }
+- (id)valueChangedHandler { return nil; }
+- (void)setValueChangedHandler:(id)h { (void)h; }
+- (NSString *)localizedName { return @"stick"; }
+- (NSString *)description { return [NSString stringWithFormat:@"<RDStick p%d>", _port]; }
+@end
+
+@interface RDGamepad : NSObject
+{
+@public
+    int _port;
+    RDStick *_dpad, *_ls, *_rs;
+    RDBtn *_a, *_b, *_x, *_y, *_l1, *_r1, *_l2, *_r2, *_l3, *_r3, *_menu, *_opts, *_home;
+    id _ctrl;
+}
+- (instancetype)initPort:(int)p;
+@end
+
+@implementation RDGamepad
+- (instancetype)initPort:(int)p
+{
+    if ((self = [super init])) {
+        _port = p;
+        _dpad = [[RDStick alloc] initPort:p kind:0];
+        _ls   = [[RDStick alloc] initPort:p kind:1];
+        _rs   = [[RDStick alloc] initPort:p kind:2];
+        _a    = [[RDBtn alloc] initPort:p bit:0];   /* ✕ */
+        _b    = [[RDBtn alloc] initPort:p bit:1];   /* ○ */
+        _x    = [[RDBtn alloc] initPort:p bit:2];   /* △ */
+        _y    = [[RDBtn alloc] initPort:p bit:3];   /* □ */
+        _l1   = [[RDBtn alloc] initPort:p bit:4];
+        _r1   = [[RDBtn alloc] initPort:p bit:5];
+        _l2   = [[RDBtn alloc] initPort:p bit:6];
+        _r2   = [[RDBtn alloc] initPort:p bit:7];
+        _l3   = [[RDBtn alloc] initPort:p bit:8];
+        _r3   = [[RDBtn alloc] initPort:p bit:9];
+        _menu = [[RDBtn alloc] initPort:p bit:10];
+        _opts = [[RDBtn alloc] initPort:p bit:11];
+        _home = [[RDBtn alloc] initPort:p bit:99];
+    }
+    return self;
+}
+- (id)controller { return _ctrl; }
+- (id)dpad { return _dpad; }
+- (id)buttonA { return _a; }
+- (id)buttonB { return _b; }
+- (id)buttonX { return _x; }
+- (id)buttonY { return _y; }
+- (id)leftShoulder { return _l1; }
+- (id)rightShoulder { return _r1; }
+- (id)leftTrigger { return _l2; }
+- (id)rightTrigger { return _r2; }
+- (id)leftThumbstick { return _ls; }
+- (id)rightThumbstick { return _rs; }
+- (id)leftThumbstickButton { return _l3; }
+- (id)rightThumbstickButton { return _r3; }
+- (id)buttonMenu { return _menu; }
+- (id)buttonOptions { return _opts; }
+- (id)buttonHome { return _home; }
+- (id)valueChangedHandler { return nil; }
+- (void)setValueChangedHandler:(id)h { (void)h; }
+- (id)saveSnapshot { return nil; }
+- (NSString *)description { return [NSString stringWithFormat:@"<RDGamepad p%d>", _port]; }
+@end
+
+/* ---------------- 假 GCController ---------------- */
+static id gCtls[N_PORTS];
+static void (^gPaused[N_PORTS])(id);
+
+@interface RDController : NSObject
+{ @public int _port; RDGamepad *_gp; }
+@end
+
+@implementation RDController
+- (instancetype)initPort:(int)p
+{
+    if ((self = [super init])) {
+        _port = p;
+        _gp = [[RDGamepad alloc] initPort:p];
+        _gp->_ctrl = self;
+    }
+    return self;
+}
+- (NSInteger)playerIndex { gPorts[_port].reads++; return _port; }
+- (void)setPlayerIndex:(NSInteger)i { (void)i; }   /* 固定绑定 port，不接受重排 */
+- (NSString *)vendorName { return @"Wireless Controller"; }
+- (NSString *)productCategory { return @"MFi"; }
+- (BOOL)isAttachedToDevice { return NO; }
+- (BOOL)attachedToDevice { return NO; }
+- (id)extendedGamepad { gPorts[_port].reads++; return _gp; }
+- (id)microGamepad { gPorts[_port].reads++; return nil; }
+- (id)gamepad { gPorts[_port].reads++; return nil; }
+- (id)controllerPausedHandler { return gPaused[_port]; }
+- (void)setControllerPausedHandler:(id)h
+{
+    gPaused[_port] = h;
+    RDLog("[v5] p%d pausedHandler %s", _port, h ? "ok" : "nil");
+}
+- (id)haptics { return nil; }
+- (id)battery { return nil; }
+- (id)light { return nil; }
+- (id)motion { return nil; }
+- (id)physicalInputProfile { return nil; }
+- (NSString *)description { return [NSString stringWithFormat:@"<RDController p%d>", _port]; }
+@end
+
+/* ---------------- +[GCController controllers] ---------------- */
+typedef NSArray *(*CtrlIMP)(id, SEL);
+static CtrlIMP gOrigControllers;
+
+static NSArray *rd_controllers_imp(id self, SEL _cmd)
+{
+    NSArray *real = gOrigControllers ? gOrigControllers(self, _cmd) : nil;
+    if (!gUseFake) return real;
+
+    NSMutableArray *out = real ? [NSMutableArray arrayWithArray:real] : [NSMutableArray array];
+    for (int p = 0; p < N_PORTS; p++) {
+        id c = gCtls[p];
+        if (c && ![out containsObject:c]) [out addObject:c];
+    }
+    return out;
+}
+
+static void rd_install_hook(void)
+{
+    Class cls = NSClassFromString(@"GCController");
+    Method m = cls ? class_getClassMethod(cls, @selector(controllers)) : NULL;
+    if (!m) return;
+    gOrigControllers = (CtrlIMP)method_getImplementation(m);
+    method_setImplementation(m, (IMP)rd_controllers_imp);
+    RDLog("[v5] hook +[GCController controllers] ok");
+}
+
+static void rd_post_connect(int p)
+{
+    if (!gCtls[p]) return;
+    RDLog("[v5] p%d post GCControllerDidConnectNotification", p);
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"GCControllerDidConnectNotification"
+                                                        object:gCtls[p]];
+}
+
+/* ---------------- UDP ---------------- */
+static void rd_fire_pause(int p)
+{
+    void (^h)(id) = gPaused[p];
+    if (!h) return;
+    dispatch_async(dispatch_get_main_queue(), ^{ if (h) h(gCtls[p]); });
+}
+
+static void rd_udp_thread(void)
+{
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) { RDLog("[v5] socket fail"); return; }
+
+    int one = 1, rcv = 1 << 20;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcv, sizeof(rcv));
+
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    a.sin_port = htons(UDP_PORT);
+    if (bind(fd, (struct sockaddr *)&a, sizeof(a)) < 0) {
+        RDLog("[v5] bind %d fail", UDP_PORT);
+        close(fd);
+        return;
+    }
+    RDLog("[v5] UDP listening %d", UDP_PORT);
+
+    char buf[256];
+    for (;;) {
+        ssize_t n = recv(fd, buf, sizeof(buf) - 1, 0);
+        if (n <= 0) continue;
+        buf[n] = 0;
+
+        int p = 0, seq = 0, hx = 0, hy = 0;
+        unsigned bits = 0;
+        float lx = 0, ly = 0, rx = 0, ry = 0, l2 = 0, r2 = 0;
+
+        if (buf[0] == 'D' && buf[3] == 'P') {
+            if (sscanf(buf, "DS4P %d %d %x %f %f %f %f %f %f %d %d",
+                       &p, &seq, &bits, &lx, &ly, &rx, &ry, &l2, &r2, &hx, &hy) < 11)
+                continue;
+        } else {
+            if (sscanf(buf, "DS4 %d %x %f %f %f %f %f %f %d %d",
+                       &seq, &bits, &lx, &ly, &rx, &ry, &l2, &r2, &hx, &hy) < 10)
+                continue;
+        }
+        if (p < 0 || p >= N_PORTS) continue;
+
+        RDPort *s = &gPorts[p];
+        s->bits = bits; s->hatX = hx; s->hatY = hy;
+        /* DS4 的 ABS_Y 与 RetroArch yAxis 相反，这里翻一次 */
+        s->lx = lx; s->ly = -ly; s->rx = rx; s->ry = -ry;
+        s->l2 = l2; s->r2 = r2;
+        s->have = 1;
+        int cnt = ++s->pkts;
+
+        /* 首次收到该端口的包 → 创建手柄并通知 RetroArch */
+        if (gUseFake && !gCtls[p]) {
+            gCtls[p] = [[RDController alloc] initPort:p];
+            RDLog("[v5] 创建 P%d 假手柄", p + 1);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ rd_post_connect(p); });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ rd_post_connect(p); });
+        }
+
+        /* iOS12：Start / Select 只能通过 controllerPausedHandler 出脉冲 */
+        int st = (bits >> 10) & 1;
+        if (st && !gStartPrev[p]) rd_fire_pause(p);
+        gStartPrev[p] = st;
+
+        int se = (bits >> 11) & 1;
+        if (se && !gSelPrev[p] && gPaused[p]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                gForceLS[p] = 1;
+                rd_fire_pause(p);
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{ gForceLS[p] = 0; });
+            });
+        }
+        gSelPrev[p] = se;
+
+        if (cnt % 200 == 1)
+            RDLog("[v5] P%d pkt #%d bits=%x hat=%d/%d l=%f,%f r=%f,%f",
+                  p + 1, cnt, bits, hx, hy, lx, ly, rx, ry);
+    }
+}
+
+/* ---------------- 看门狗 ---------------- */
+static void rd_watchdog(void)
+{
+    time_t t0 = time(NULL);
+    int reported = 0;
+    for (;;) {
+        sleep(2);
+        if (!gUseFake) continue;
+        if (!reported) {
+            RDLog("[v5] watchdog: %.0fs，读取计数 %d/%d/%d/%d",
+                  (double)(time(NULL) - t0),
+                  gPorts[0].reads, gPorts[1].reads, gPorts[2].reads, gPorts[3].reads);
+            reported = 1;
+        }
+        int any = 0;
+        for (int p = 0; p < N_PORTS; p++) {
+            if (gPorts[p].have) any = 1;
+        }
+        if (!any) continue;
+
+        int stall = 1, tot = 0;
+        for (int p = 0; p < N_PORTS; p++) {
+            if (!gPorts[p].have) continue;
+            tot += gPorts[p].reads;
+            if (gPorts[p].reads > 0) stall = 0;
+        }
+        if (stall && (time(NULL) - t0) > STALL_SEC) {
+            RDLog("[v5] watchdog: %ds 内无读取，回滚 probe", STALL_SEC);
+            gUseFake = 0;
+            for (int p = 0; p < N_PORTS; p++) gCtls[p] = nil;
+            rd_write_mode(@"probe");
+            return;
+        }
+    }
+}
+
+static void rd_spawn(void (*fn)(void))
+{
+    pthread_t th;
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    pthread_create(&th, &at, (void *(*)(void *))fn, NULL);
+}
+
+/* ---------------- 兜底 ---------------- */
+static void rd_exception_handler(NSException *e)
+{
+    RDLog("[v5] 未捕获异常: %s / %s", [[e name] UTF8String], [[e reason] UTF8String]);
+    void *cs[32];
+    int n = backtrace(cs, 32);
+    backtrace_symbols_fd(cs, n, gLogFD);
+}
+
+static void rd_signal_handler(int sig)
+{
+    char m[96];
+    int n = snprintf(m, sizeof(m), "[%ld] [v5] signal %d\n", (long)(time(NULL) % 100000), sig);
+    rdlog_raw(m, (size_t)n);
+    void *cs[32];
+    int k = backtrace(cs, 32);
+    backtrace_symbols_fd(cs, k, gLogFD);
+    _exit(1);
+}
+
+/* ---------------- 入口 ---------------- */
+__attribute__((constructor))
+static void rdmfi_init(void)
+{
+    rd_open_log();
+    RDLog("[v5] ===== rdmfi v5 load (4 ports) =====");
+
+    NSSetUncaughtExceptionHandler(&rd_exception_handler);
+    signal(SIGSEGV, rd_signal_handler);
+    signal(SIGBUS,  rd_signal_handler);
+    signal(SIGABRT, rd_signal_handler);
+
+    dlopen("/System/Library/Frameworks/GameController.framework/GameController", RTLD_NOW);
+
+    NSString *mode = rd_read_mode();
+    RDLog("[v5] 模式 = %s", [mode UTF8String]);
+    if ([mode isEqualToString:@"off"]) return;
+
+    rd_install_hook();
+    rd_spawn(rd_udp_thread);
+
+    if ([mode isEqualToString:@"fake"]) {
+        gUseFake = 1;
+        RDLog("[v5] fake 已启用，等待各端口首包后动态创建手柄");
+        rd_spawn(rd_watchdog);
+    } else {
+        RDLog("[v5] probe：只挂钩与收包");
+    }
+}
