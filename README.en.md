@@ -80,15 +80,15 @@ ds4ipad/
 │  │     ├─ PadView.java          virtual pad rendering and multitouch
 │  │     └─ VirtualPadActivity.java full-screen landscape pad, 60 Hz
 │  ├─ native/
-│  │  ├─ ds4net.c                 hot-plug daemon: scan / grab / forward / control
-│  │  └─ legacy/ds4net_v1.c       old single-pad version, archived
+│  │  └─ ds4net.c                 hot-plug daemon: scan / grab / forward / control
 │  └─ out/                        build output (gitignored)
 └─ ios/
    ├─ rdmfi.m                     v5: four virtual MFi controllers
    ├─ rdmfi.plist                 Filter: RetroArch only
-   ├─ install_v5.sh               compile + backup + install on device
-   └─ legacy_rdmfi_v4_working.m   verified single-pad version
+   └─ install_v5.sh               compile + backup + install on device
 ```
+
+The archived single-pad sources (`ds4net_v1.c`, `rdmfi_v4_working.m`) were removed from the working tree; recover them from the first commit with `git show <commit>:android/native/legacy/ds4net_v1.c`.
 
 ## Install
 
@@ -213,7 +213,7 @@ $ndk="$env:LOCALAPPDATA\Android\Sdk\ndk\21.4.7075529\toolchains\llvm\prebuilt\wi
 cd ios && sh install_v5.sh
 ```
 
-Rollback: restore `rdmfi.dylib.v4.bak` and `sbreload`; rebuild from `legacy/ds4net_v1.c` for the phone daemon; reinstall an older APK for the app.
+Rollback: restore the on-device `rdmfi.dylib.v4.bak` and `sbreload`; for the phone daemon and the single-pad source, use `git log` to find the first commit and `git show <commit>:android/native/legacy/ds4net_v1.c` to bring it back, then rebuild; reinstall an older APK for the app.
 
 ## License
 
