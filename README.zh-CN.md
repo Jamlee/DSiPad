@@ -80,15 +80,15 @@ ds4ipad/
 │  │     ├─ PadView.java          虚拟手柄绘制与多点触控
 │  │     └─ VirtualPadActivity.java 全屏横屏虚拟手柄，60Hz 直发
 │  ├─ native/
-│  │  ├─ ds4net.c                 热插拔版：扫描 / 独占 / 转发 / 控制口
-│  │  └─ legacy/ds4net_v1.c       历史单路版，留档
+│  │  └─ ds4net.c                 热插拔版：扫描 / 独占 / 转发 / 控制口
 │  └─ out/                        构建产物（已 gitignore）
 └─ ios/
    ├─ rdmfi.m                     v5：4 路虚拟 MFi
    ├─ rdmfi.plist                 Filter：只注入 RetroArch
-   ├─ install_v5.sh               设备上编译 + 备份 + 安装
-   └─ legacy_rdmfi_v4_working.m   已验证的单路版备份
+   └─ install_v5.sh               设备上编译 + 备份 + 安装
 ```
+
+历史单路版（`ds4net_v1.c`、`rdmfi_v4_working.m`）已从工作区移除，需要时从首个提交 `git show "初始化仓库:…":android/native/legacy/ds4net_v1.c` 取回。
 
 ## 安装
 
@@ -213,7 +213,7 @@ $ndk="$env:LOCALAPPDATA\Android\Sdk\ndk\21.4.7075529\toolchains\llvm\prebuilt\wi
 cd ios && sh install_v5.sh
 ```
 
-回滚：iPad 用 `rdmfi.dylib.v4.bak` 覆盖后 `sbreload`；安卓原生端换 `legacy/ds4net_v1.c` 重新编译；App 直接装旧 APK。
+回滚：iPad 用设备上的 `rdmfi.dylib.v4.bak` 覆盖后 `sbreload`；安卓原生端与单路版源码用 `git log` 找到首个提交，`git show <commit>:android/native/legacy/ds4net_v1.c` 取回并重新交叉编译；App 直接装旧 APK。
 
 ## 许可
 
