@@ -1,0 +1,65 @@
+# 构建 DS4 → iPad 安卓 App（无需 Android Studio / Gradle）
+# 依赖：JDK 8、Android SDK build-tools、platforms\android-29
+# 用法：powershell -ExecutionPolicy Bypass -File build.ps1
+
+$ErrorActionPreference = "Stop"
+
+$Sdk   = "$env:LOCALAPPDATA\Android\Sdk"
+$Bt    = Join-Path $Sdk "build-tools\30.0.3"
+$Java  = "D:\install_dev\java1.8\bin"
+$Jar   = Join-Path $Sdk "platforms\android-32\android.jar"
+$Root  = Split-Path -Parent $MyInvocation.MyCommand.Path
+$App   = Join-Path $Root "app"
+$Out   = Join-Path $Root "out"
+$Pkg   = "com.jamlee.ds4ipad"
+
+if (-not (Test-Path $Jar)) {
+    $alt = Get-ChildItem (Join-Path $Sdk "platforms") -Directory |
+           Where-Object { $_.Name -like "android-*" } |
+           Sort-Object { [int]($_.Name -replace "android-","") } -Descending |
+           Select-Object -First 1
+    $Jar = Join-Path $alt.FullName "android.jar"
+}
+if (-not (Test-Path $Jar)) { throw "找不到 android.jar" }
+
+Remove-Item -Recurse -Force $Out -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path "$Out\gen", "$Out\classes", "$Out\dex" | Out-Null
+
+# 1) 生成 R.java（当前没有 res，仍走一遍以兼容后续加资源）
+& "$Bt\aapt.exe" package -f -m -J "$Out\gen" -M "$App\AndroidManifest.xml" -I $Jar
+
+# 2) 编译 Java
+$src = Get-ChildItem "$App\src" -Recurse -Filter *.java | ForEach-Object { $_.FullName }
+$gen = Get-ChildItem "$Out\gen" -Recurse -Filter *.java -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+& "$Java\javac.exe" -encoding UTF-8 -source 1.8 -target 1.8 -bootclasspath $Jar `
+    -d "$Out\classes" ($src + $gen)
+
+# 3) dex（d8.bat 静默失效，直接调 jar；打包成 jar 再喂给 d8 更稳）
+& "$Java\jar.exe" cf "$Out\classes.jar" -C "$Out\classes" .
+& "$Java\java.exe" -cp "$Bt\lib\d8.jar" com.android.tools.r8.D8 --release `
+    --lib $Jar --min-api 26 --output "$Out\dex" "$Out\classes.jar"
+if (-not (Test-Path "$Out\dex\classes.dex")) { throw "d8 未产出 classes.dex" }
+
+# 4) 打包
+Copy-Item "$Out\dex\classes.dex" "$Out\classes.dex" -Force
+& "$Bt\aapt.exe" package -f -M "$App\AndroidManifest.xml" -I $Jar -F "$Out\app.apk"
+Push-Location $Out
+& "$Bt\aapt.exe" add app.apk classes.dex | Out-Null
+Pop-Location
+
+# 5) 对齐 + 签名
+& "$Bt\zipalign.exe" -f 4 "$Out\app.apk" "$Out\app-aligned.apk"
+$Ks = Join-Path $Root "ds4ipad.jks"
+if (-not (Test-Path $Ks)) {
+    & "$Java\keytool.exe" -genkeypair -keystore $Ks -alias ds4ipad -storetype JKS `
+        -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 `
+        -dname "CN=ds4ipad, OU=jamlee, O=jamlee, L=Wuhan, S=Hubei, C=CN" | Out-Null
+}
+& "$Bt\apksigner.bat" sign --ks $Ks --ks-pass pass:android --key-pass pass:android `
+    --out "$Out\DSiPad.apk" "$Out\app-aligned.apk"
+
+if (Test-Path "$Out\DSiPad.apk") {
+    "OK -> $Out\DSiPad.apk  (" + [math]::Round((Get-Item "$Out\DSiPad.apk").Length / 1KB, 1) + " KB)"
+} else {
+    throw "构建失败"
+}

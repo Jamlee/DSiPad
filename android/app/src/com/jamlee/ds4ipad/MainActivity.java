@@ -1,0 +1,652 @@
+package com.jamlee.ds4ipad;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.ArrayAdapter;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 主界面。
+ * 手柄源 = 实体手柄（连上自动出现，失联 N 秒后消失）+ 虚拟手柄（点按钮添加）。
+ * 每张卡片可以把「自己」指到 P1–P4 中任一位，互斥；端口与映射按手柄名缓存。
+ */
+public class MainActivity extends Activity {
+
+    private static final String[] SRC_NAMES = {
+            "✕", "○", "△", "□", "L1", "R1", "L2", "R2",
+            "L3", "R3", "START", "SELECT"
+    };
+
+    private Cfg cfg;
+    private EditText ipField, portField;
+    private LinearLayout padsBox;
+    private TextView dot, empty, startBtn;
+    private PullRefresh pull;
+
+    /** 手柄名 → 最后一次被原生端报告的时间 */
+    private final Map<String, Long> seen = new HashMap<>();
+    /** 卡片状态文字，key = "phys:<名>" / "virt:<port>" */
+    private final Map<String, TextView> stateViews = new HashMap<>();
+    private final Handler ui = new Handler(Looper.getMainLooper());
+
+    private String lastSig = "";
+    private boolean alive;
+    private boolean pollOn;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        cfg = new Cfg(this);
+        startService(new Intent(this, BridgeService.class));
+        getWindow().setStatusBarColor(Ui.BG);
+        getWindow().setNavigationBarColor(Ui.BG);
+
+        ScrollView sc = new ScrollView(this);
+        sc.setBackgroundColor(Ui.BG);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = Ui.dp(this, 18);
+        root.setPadding(pad, pad, pad, Ui.dp(this, 36));
+        sc.addView(root);
+
+        /* ---- 顶栏 ---- */
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView name = Ui.label(this, "DSiPad", 26, Ui.TEXT, true);
+        titleRow.addView(name, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        dot = Ui.label(this, "●", 12, Ui.SUB, false);
+        titleRow.addView(dot, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        TextView start = Ui.button(this, "启动", true);
+        startBtn = start;
+        start.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { toggleRun(); }
+        });
+        LinearLayout.LayoutParams sp1 = new LinearLayout.LayoutParams(Ui.dp(this, 74), Ui.dp(this, 38));
+        sp1.leftMargin = Ui.dp(this, 10);
+        titleRow.addView(start, sp1);
+
+        TextView gear = Ui.button(this, "⚙", false);
+        gear.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showSettings(); }
+        });
+        LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 38));
+        sp2.leftMargin = Ui.dp(this, 8);
+        titleRow.addView(gear, sp2);
+        root.addView(titleRow);
+
+        TextView sub = Ui.label(this,
+                "接上手柄就用，拔掉自动消失；虚拟手柄由屏幕下发", 12, Ui.SUB, false);
+        sub.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 16));
+        root.addView(sub);
+
+        root.addView(buildNetCard());
+        root.addView(spacer(18));
+
+        root.addView(Ui.label(this, "手柄源", 15, Ui.TEXT, true));
+
+        padsBox = new LinearLayout(this);
+        padsBox.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = Ui.dp(this, 10);
+        root.addView(padsBox, blp);
+
+        empty = Ui.label(this, "还没有手柄。接上手柄会自动出现，或点下面开启虚拟手柄。",
+                13, Ui.SUB, false);
+        empty.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
+        root.addView(empty);
+
+        TextView add = Ui.button(this, "＋ 开启虚拟手柄", false);
+        add.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { addVirtual(); }
+        });
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 42));
+        alp.topMargin = Ui.dp(this, 12);
+        root.addView(add, alp);
+
+        pull = new PullRefresh(this, sc);
+        pull.setListener(new PullRefresh.Listener() {
+            public void onRefresh() { queryStatus(); }
+        });
+        setContentView(pull);
+
+        sc.setFocusableInTouchMode(true);
+        sc.requestFocus();
+        getWindow().setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+
+        ipField.setText(cfg.ip());
+        portField.setText(String.valueOf(cfg.port()));
+        refreshRunBtn();
+        render();
+    }
+
+    /** 启动 / 停止：停止时原生端立刻放开手柄，手柄回到系统 */
+    private void toggleRun() {
+        cfg.setRunning(!cfg.running());
+        refreshRunBtn();
+        pushConf(true);
+    }
+
+    private void refreshRunBtn() {
+        if (startBtn == null) return;
+        boolean run = cfg.running();
+        startBtn.setText(run ? "停止" : "启动");
+        startBtn.setTextColor(run ? Ui.TEXT : 0xFFFFFFFF);
+        startBtn.setBackground(run
+                ? Ui.roundStroke(Ui.CARD_HI, 0xFF2C3543, 12, this, 1)
+                : Ui.round(Ui.ACCENT, 12, this));
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        pollOn = true;
+        ui.post(pollTask);
+    }
+
+    @Override
+    protected void onPause() {
+        pollOn = false;
+        ui.removeCallbacks(pollTask);
+        super.onPause();
+    }
+
+    private final Runnable pollTask = new Runnable() {
+        public void run() {
+            queryStatus();
+            if (pollOn) ui.postDelayed(this, 1500);
+        }
+    };
+
+    private View spacer(int h) {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(1, Ui.dp(this, h)));
+        return v;
+    }
+
+    private View buildNetCard() {
+        LinearLayout c = Ui.card(this);
+        c.addView(Ui.label(this, "iPad 地址", 14, Ui.TEXT, true));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, Ui.dp(this, 10), 0, 0);
+
+        ipField = field("192.168.31.123", InputType.TYPE_CLASS_TEXT);
+        row.addView(ipField, new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 2f));
+
+        portField = field("9000", InputType.TYPE_CLASS_NUMBER);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1f);
+        plp.leftMargin = Ui.dp(this, 10);
+        row.addView(portField, plp);
+
+        c.addView(row);
+        return c;
+    }
+
+    private EditText field(String hint, int inputType) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setTextColor(Ui.TEXT);
+        e.setHintTextColor(Ui.SUB);
+        e.setTextSize(15);
+        e.setInputType(inputType);
+        e.setBackground(Ui.round(Ui.CARD_HI, 10, this));
+        e.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
+        e.setSingleLine(true);
+        return e;
+    }
+
+    /* ---------------- 卡片 ---------------- */
+
+    private static class Entry {
+        String name;
+        int port;         /* 1..4 */
+        boolean online;
+        boolean virt;
+    }
+
+    private List<Entry> entries() {
+        long now = System.currentTimeMillis();
+        int to = cfg.timeout() * 1000;
+        List<Entry> l = new ArrayList<>();
+        for (int p = 0; p < 4; p++) {
+            String n = cfg.physName(p);
+            if (n != null) {
+                Long t = seen.get(n);
+                boolean fresh = t != null && now - t < to;
+                if (fresh) {
+                    Entry e = new Entry();
+                    e.name = n; e.port = p + 1; e.online = true;
+                    l.add(e);
+                }
+            }
+            if (cfg.virt(p)) {
+                Entry e = new Entry();
+                e.name = "虚拟手柄"; e.port = p + 1; e.online = true; e.virt = true;
+                l.add(e);
+            }
+        }
+        return l;
+    }
+
+    private void render() {
+        List<Entry> list = entries();
+
+        StringBuilder sig = new StringBuilder(cfg.signature());
+        for (Entry e : list) sig.append(e.name).append('@').append(e.port).append(';');
+
+        if (!sig.toString().equals(lastSig)) {
+            lastSig = sig.toString();
+            stateViews.clear();
+            padsBox.removeAllViews();
+            for (Entry e : list) padsBox.addView(buildCard(e));
+        }
+
+        for (Entry e : list) {
+            TextView st = stateViews.get(key(e));
+            if (st == null) continue;
+            if (e.virt) {
+                st.setText("屏幕");
+                st.setTextColor(Ui.ACCENT);
+            } else if (e.online) {
+                st.setText("在线");
+                st.setTextColor(Ui.GOOD);
+            } else {
+                st.setText("离线");
+                st.setTextColor(Ui.SUB);
+            }
+        }
+        empty.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
+    }
+
+    private String key(Entry e) { return e.virt ? "virt:" + e.port : "phys:" + e.name; }
+
+    private View buildCard(final Entry e) {
+        LinearLayout c = Ui.card(this);
+        c.setPadding(Ui.dp(this, 15), Ui.dp(this, 13), Ui.dp(this, 15), Ui.dp(this, 12));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+
+        String title = e.virt ? "虚拟手柄 · P" + e.port : e.name;
+        TextView t = Ui.label(this, title, 16, Ui.TEXT, true);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        head.addView(t, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView st = Ui.label(this, e.virt ? "屏幕" : "在线", 12,
+                e.virt ? Ui.ACCENT : Ui.GOOD, false);
+        stateViews.put(key(e), st);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        slp.leftMargin = Ui.dp(this, 8);
+        head.addView(st, slp);
+        c.addView(head);
+
+        LinearLayout foot = new LinearLayout(this);
+        foot.setOrientation(LinearLayout.HORIZONTAL);
+        foot.setGravity(Gravity.CENTER_VERTICAL);
+        foot.setPadding(0, Ui.dp(this, 10), 0, 0);
+
+        TextView chip = Ui.button(this, "P" + e.port, false);
+        chip.setTextColor(Ui.ACCENT);
+        chip.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showPortDialog(e); }
+        });
+        foot.addView(chip, new LinearLayout.LayoutParams(Ui.dp(this, 64), Ui.dp(this, 36)));
+
+        TextView map = Ui.button(this, "⚙ 映射", false);
+        map.setTextSize(13);
+        map.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showMapDialog(e.port - 1); }
+        });
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                Ui.dp(this, 92), Ui.dp(this, 36));
+        mlp.leftMargin = Ui.dp(this, 8);
+        foot.addView(map, mlp);
+
+        if (e.virt) {
+            TextView open = Ui.button(this, "打开屏幕手柄", true);
+            open.setTextSize(13);
+            open.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    Intent i = new Intent(MainActivity.this, VirtualPadActivity.class);
+                    i.putExtra("port", e.port - 1);
+                    startActivity(i);
+                }
+            });
+            LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(0, Ui.dp(this, 36), 1f);
+            olp.leftMargin = Ui.dp(this, 8);
+            foot.addView(open, olp);
+        } else {
+            TextView off = Ui.button(this, "移除", false);
+            off.setTextSize(13);
+            off.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    cfg.freePortOf(e.port);
+                    pushConf(false);
+                }
+            });
+            LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                    Ui.dp(this, 72), Ui.dp(this, 36));
+            olp.leftMargin = Ui.dp(this, 8);
+            foot.addView(off, olp);
+        }
+        c.addView(foot);
+
+        c.setOnLongClickListener(new View.OnLongClickListener() {
+            public boolean onLongClick(View v) {
+                cfg.freePortOf(e.port);
+                Toast.makeText(MainActivity.this,
+                        "已移除 · P" + e.port, Toast.LENGTH_SHORT).show();
+                pushConf(false);
+                return true;
+            }
+        });
+
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        clp.bottomMargin = Ui.dp(this, 10);
+        c.setLayoutParams(clp);
+        return c;
+    }
+
+    /* ---------------- 端口分配（互斥） ---------------- */
+
+    private void showPortDialog(final Entry e) {
+        String[] labels = new String[4];
+        for (int i = 0; i < 4; i++) {
+            String o = cfg.owner(i);
+            String who;
+            if (o.isEmpty()) who = "空闲";
+            else if ("virt".equals(o)) who = "虚拟手柄";
+            else who = o.substring(5);
+            labels[i] = "P" + (i + 1) + "　" + who;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(e.virt ? "虚拟手柄指到哪一位" : "「" + e.name + "」指到哪一位")
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int which) {
+                        cfg.freePortOf(e.port);           /* 先让位，保证互斥 */
+                        if (e.virt) cfg.setOwner(which, "virt");
+                        else cfg.bind(e.name, which + 1);
+                        pushConf(false);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /* ---------------- 动作 ---------------- */
+
+    private void addVirtual() {
+        int free = cfg.freePort();
+        if (free == 0) {
+            Toast.makeText(this, "P1–P4 都已占用", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        cfg.setOwner(free - 1, "virt");
+        pushConf(false);
+    }
+
+    private void showSettings() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(Ui.BG);
+        box.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));
+
+        final EditText sip = field("192.168.31.123", InputType.TYPE_CLASS_TEXT);
+        sip.setText(cfg.ip());
+        final EditText sport = field("9000", InputType.TYPE_CLASS_NUMBER);
+        sport.setText(String.valueOf(cfg.port()));
+        final EditText toField = field("10", InputType.TYPE_CLASS_NUMBER);
+        toField.setText(String.valueOf(cfg.timeout()));
+
+        box.addView(Ui.label(this, "iPad 地址", 13, Ui.SUB, false));
+        box.addView(sip, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 42)));
+        box.addView(Ui.label(this, "端口", 13, Ui.SUB, false));
+        box.addView(sport, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 42)));
+        box.addView(Ui.label(this, "失联多少秒后移除卡片", 13, Ui.SUB, false));
+        box.addView(toField, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 42)));
+
+        TextView logBtn = Ui.button(this, "查看运行日志", false);
+        logBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showLog(); }
+        });
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40));
+        llp.topMargin = Ui.dp(this, 16);
+        box.addView(logBtn, llp);
+
+        new AlertDialog.Builder(this)
+                .setTitle("设置")
+                .setView(box)
+                .setPositiveButton("保存并启动", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        cfg.setIp(sip.getText().toString().trim());
+                        try { cfg.setPort(Integer.parseInt(sport.getText().toString().trim())); }
+                        catch (Exception ignored) { cfg.setPort(9000); }
+                        try { cfg.setTimeout(Integer.parseInt(toField.getText().toString().trim())); }
+                        catch (Exception ignored) { cfg.setTimeout(10); }
+                        ipField.setText(cfg.ip());
+                        portField.setText(String.valueOf(cfg.port()));
+                        pushConf(true);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showLog() {
+        final TextView tv = Ui.label(this, "读取中…", 12, Ui.SUB, false);
+        tv.setTypeface(android.graphics.Typeface.MONOSPACE);
+        tv.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        tv.setTextIsSelectable(true);
+
+        ScrollView sc = new ScrollView(this);
+        sc.setBackgroundColor(Ui.BG);
+        sc.addView(tv);
+
+        new AlertDialog.Builder(this)
+                .setTitle("运行日志")
+                .setView(sc)
+                .setPositiveButton("关闭", null)
+                .show();
+
+        new Thread(new Runnable() {
+            public void run() {
+                String txt = null;
+                try (DatagramSocket s = new DatagramSocket()) {
+                    s.setSoTimeout(1200);
+                    byte[] q = "LOG".getBytes();
+                    s.send(new DatagramPacket(q, q.length,
+                            InetAddress.getByName("127.0.0.1"), 9101));
+                    byte[] buf = new byte[4096];
+                    DatagramPacket r = new DatagramPacket(buf, buf.length);
+                    s.receive(r);
+                    txt = new String(buf, 0, r.getLength());
+                } catch (Exception ignored) { }
+                final String got = txt;
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (got == null) tv.setText("读不到原生端日志（进程没在跑）");
+                        else tv.setText(got.startsWith("LOG\n") ? got.substring(4) : got);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /* ---------------- 与原生端通信 ---------------- */
+
+    private void pushConf(final boolean showToast) {
+        cfg.setIp(ipField.getText().toString().trim());
+        try { cfg.setPort(Integer.parseInt(portField.getText().toString().trim())); }
+        catch (Exception ignored) { cfg.setPort(9000); }
+
+        final String msg = "CONF " + cfg.nativeConf();
+        final String toast = cfg.running() ? "已启动 · 配置已下发" : "已停止 · 手柄已交还系统";
+        new Thread(new Runnable() {
+            public void run() {
+                try (DatagramSocket s = new DatagramSocket()) {
+                    s.setSoTimeout(900);
+                    byte[] out = msg.getBytes();
+                    s.send(new DatagramPacket(out, out.length,
+                            InetAddress.getByName("127.0.0.1"), 9101));
+                    if (showToast) {
+                        ui.post(new Runnable() {
+                            public void run() {
+                                Toast.makeText(MainActivity.this, toast, Toast.LENGTH_SHORT).show();
+                            }
+                        });
+                    }
+                } catch (Exception ignored) { }
+                try { Thread.sleep(300); } catch (InterruptedException ignored) { }
+                queryStatus();
+            }
+        }).start();
+        render();
+    }
+
+    private void queryStatus() {
+        new Thread(new Runnable() {
+            public void run() {
+                String txt = null;
+                for (int attempt = 0; attempt < 2 && txt == null; attempt++) {
+                    try (DatagramSocket s = new DatagramSocket()) {
+                        s.setSoTimeout(700);
+                        byte[] ping = "PING".getBytes();
+                        s.send(new DatagramPacket(ping, ping.length,
+                                InetAddress.getByName("127.0.0.1"), 9101));
+                        byte[] buf = new byte[4096];
+                        DatagramPacket r = new DatagramPacket(buf, buf.length);
+                        s.receive(r);
+                        txt = new String(buf, 0, r.getLength());
+                    } catch (Exception ignored) { }
+                }
+                final String got = txt;
+                ui.post(new Runnable() {
+                    public void run() { applyStatus(got); }
+                });
+            }
+        }).start();
+    }
+
+    private void applyStatus(String txt) {
+        alive = txt != null && txt.contains("run=1");
+        dot.setTextColor(alive && cfg.running() ? Ui.GOOD
+                : (alive ? Ui.WARN : 0xFF39414F));
+
+        if (txt != null) {
+            long now = System.currentTimeMillis();
+            boolean needPush = false;
+            for (String line : txt.split("\n")) {
+                if (!line.startsWith("DEV ")) continue;
+                String[] parts = line.split(" ", 4);
+                if (parts.length < 4) continue;
+                String dev = parts[3].trim();
+                seen.put(dev, now);
+                /* 新出现的手柄：按缓存恢复端口，缓存里没有就占第一个空位 */
+                if (cfg.portOf(dev) == 0) {
+                    int free = cfg.freePort();
+                    if (free > 0) { cfg.bind(dev, free); needPush = true; }
+                }
+            }
+            if (needPush) pushConf(false);
+        }
+        render();
+        if (pull != null) pull.done();
+    }
+
+    /* ---------------- 映射 ---------------- */
+
+    private void showMapDialog(final int p) {
+        String[] parts = cfg.map(p).split(",");
+        int[] cur = new int[12];
+        for (int i = 0; i < 12; i++) {
+            try { cur[i] = Integer.parseInt(parts[i].trim()); } catch (Exception e) { cur[i] = i; }
+        }
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(Ui.BG);
+        box.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
+
+        final Spinner[] spins = new Spinner[12];
+        for (int i = 0; i < 12; i++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 3));
+            row.addView(Ui.label(this, SRC_NAMES[i], 14, Ui.TEXT, false),
+                    new LinearLayout.LayoutParams(Ui.dp(this, 78),
+                            LinearLayout.LayoutParams.WRAP_CONTENT));
+            Spinner sp = new Spinner(this);
+            ArrayAdapter<String> ad = new ArrayAdapter<>(this,
+                    android.R.layout.simple_spinner_dropdown_item, SRC_NAMES);
+            sp.setAdapter(ad);
+            sp.setSelection(Math.max(0, Math.min(11, cur[i])));
+            spins[i] = sp;
+            row.addView(sp, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            box.addView(row);
+        }
+
+        ScrollView sc = new ScrollView(this);
+        sc.addView(box);
+
+        new AlertDialog.Builder(this)
+                .setTitle("P" + (p + 1) + " 按键映射")
+                .setView(sc)
+                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        StringBuilder sb = new StringBuilder();
+                        for (int i = 0; i < 12; i++) {
+                            if (i > 0) sb.append(',');
+                            sb.append(spins[i].getSelectedItemPosition());
+                        }
+                        cfg.setMap(p, sb.toString());
+                        pushConf(false);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+}

@@ -1,0 +1,595 @@
+// ds4net.c —— 安卓端手柄转发（热插拔，最多 4 个手柄 → iPad 的 1P–4P）
+//
+// 运行身份：adb shell（需 input 组权限），无需 root
+// 行为：每 2s 扫 /dev/input/event*，接上就抓取并开始转发，拔掉就释放；端口归属由 App 下发。
+// 上行：UDP → iPad，60Hz
+//   DS4P <port> <seq> <bits> <lx> <ly> <rx> <ry> <l2> <r2> <hatX> <hatY>
+// 控制：本机 UDP 127.0.0.1:9101
+//   PING   → "STATUS run=1 pads=<n>\nDEV <port> <pkts> <name>..."
+//   CONF   → 应用配置并落盘（k=v;k=v;...）
+//   LOG    → 回最近 40 行运行日志
+//   SAVE   → 立即落盘
+// 配置文件：/data/local/tmp/ds4ipad.conf
+//   IP=192.168.31.123
+//   PORT=9000
+//   TIMEOUT=10
+//   DEV0NAME=Wireless Controller / DEV0PORT=1     (名字 → 端口，0=未分配)
+//   MAP1=0,1,2,3,4,5,6,7,8,9,10,11                (RetroPad 目标位 ← 源 bit)
+//
+// 编译（NDK）：
+//   aarch64-linux-android26-clang -O2 -o ds4net ds4net.c
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdarg.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <sys/ioctl.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <linux/input.h>
+#include <pthread.h>
+#include <time.h>
+
+#define MAXP     4
+#define CONFIG   "/data/local/tmp/ds4ipad.conf"
+#define CTRL_PORT 9101
+#define RING     64
+
+typedef struct {
+    int  fd;
+    char path[64];
+    char name[96];
+    volatile int present;
+    volatile int dead;
+    volatile int port;          /* 1..4，0 = 未分配 */
+
+    struct input_absinfo ax, ay, arx, ary, az, arz;
+
+    volatile int bits;
+    volatile int hatX, hatY;
+    volatile int lx, ly, rx, ry, l2, r2;
+    volatile long pkts;
+} Pad;
+
+static Pad  gPads[MAXP];
+static char gDevName[MAXP][96];      /* 名字→端口 绑定表 */
+static int  gDevPort[MAXP];
+static int  gMap[MAXP][12];
+static char gIP[64]  = "192.168.31.123";
+static int  gPort    = 9000;
+static int  gTimeout = 10;
+static int  gRunning;          /* 进程活着 */
+static int  gRun = 1;          /* 转发开关：0 = 放开手柄，不再独占、不再发数据 */
+static int  gSock = -1;
+
+static pthread_mutex_t gCfgLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t gLogLock = PTHREAD_MUTEX_INITIALIZER;
+static char gLogRing[RING][192];
+static int  gLogNext, gLogCount;
+
+/* ---------------- 日志（stderr + 环形缓冲，App 可读） ---------------- */
+static void logf(const char *fmt, ...)
+{
+    char line[192];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+
+    fprintf(stderr, "%s\n", line);
+    fflush(stderr);
+
+    pthread_mutex_lock(&gLogLock);
+    snprintf(gLogRing[gLogNext], sizeof(gLogRing[0]), "%s", line);
+    gLogNext = (gLogNext + 1) % RING;
+    if (gLogCount < RING) gLogCount++;
+    pthread_mutex_unlock(&gLogLock);
+}
+
+static int key_to_bit(unsigned short code)
+{
+    switch (code) {
+        case BTN_SOUTH:  return 0;
+        case BTN_EAST:   return 1;
+        case BTN_NORTH:  return 2;
+        case BTN_WEST:   return 3;
+        case BTN_TL:     return 4;
+        case BTN_TR:     return 5;
+        case BTN_TL2:    return 6;
+        case BTN_TR2:    return 7;
+        case BTN_THUMBL: return 8;
+        case BTN_THUMBR: return 9;
+        case BTN_START:  return 10;
+        case BTN_SELECT: return 11;
+        case BTN_MODE:   return 12;
+        default:         return -1;
+    }
+}
+
+static unsigned int pack_bits(Pad *p)
+{
+    unsigned int src = (unsigned int)p->bits;
+    unsigned int out = 0;
+    int pi = p->port - 1;
+    if (pi < 0 || pi >= MAXP) pi = 0;
+    for (int t = 0; t < 12; t++) {
+        int b = gMap[pi][t];
+        if (b >= 0 && b < 32 && ((src >> b) & 1u))
+            out |= (1u << t);
+    }
+    if (p->hatY < 0) out |= (1u << 29);
+    if (p->hatY > 0) out |= (1u << 30);
+    if (p->hatX < 0) out |= (1u << 31);
+    return out;
+}
+
+static float norm_stick(const struct input_absinfo *ai, int v)
+{
+    int mid  = (ai->minimum + ai->maximum) / 2;
+    int half = (ai->maximum - ai->minimum) / 2;
+    if (half <= 0) return 0.0f;
+    float f = (float)(v - mid) / (float)half;
+    return f > 1.0f ? 1.0f : (f < -1.0f ? -1.0f : f);
+}
+
+static float norm_trigger(const struct input_absinfo *ai, int v)
+{
+    int span = ai->maximum - ai->minimum;
+    if (span <= 0) return 0.0f;
+    float f = (float)(v - ai->minimum) / (float)span;
+    return f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f);
+}
+
+static void load_abs(int fd, int code, struct input_absinfo *ai)
+{
+    memset(ai, 0, sizeof(*ai));
+    if (ioctl(fd, EVIOCGABS(code), ai) != 0 || ai->maximum <= ai->minimum) {
+        ai->minimum = 0; ai->maximum = 255; ai->value = 128;
+    }
+}
+
+/* ---------------- 设备发现 ---------------- */
+static int is_gamepad_name(const char *n)
+{
+    if (!n[0]) return 0;
+    if (strstr(n, "Motion") || strstr(n, "Touchpad") || strstr(n, "Sensor")) return 0;
+    if (strstr(n, "Wireless Controller")) return 1;
+    if (strstr(n, "Gamepad") || strstr(n, "Joystick") || strstr(n, "Xbox") ||
+        strstr(n, "Controller")) return 1;
+    return 0;
+}
+
+static int scan_devices(char paths[][64], char names[][96], int max)
+{
+    int n = 0;
+    for (int i = 0; i < 32 && n < max; i++) {
+        char path[64], name[128];
+        snprintf(path, sizeof(path), "/dev/input/event%d", i);
+        int fd = open(path, O_RDONLY | O_NONBLOCK);
+        if (fd < 0) continue;
+        memset(name, 0, sizeof(name));
+        if (ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name) >= 0 && is_gamepad_name(name)) {
+            snprintf(paths[n], 64, "%s", path);
+            snprintf(names[n], 96, "%s", name);
+            n++;
+        }
+        close(fd);
+    }
+    return n;
+}
+
+/* 名字 → 端口（1..4，0 表示未分配） */
+static int port_for_name(const char *name)
+{
+    for (int i = 0; i < MAXP; i++)
+        if (gDevName[i][0] && !strcmp(gDevName[i], name)) return gDevPort[i];
+    return 0;
+}
+
+/* ---------------- 每设备读取线程 ---------------- */
+static void *pad_thread(void *arg)
+{
+    Pad *p = (Pad *)arg;
+    struct input_event ev;
+
+    while (p->present) {
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(p->fd, &rfds);
+        struct timeval tv = { 0, 16000 };
+        int r = select(p->fd + 1, &rfds, NULL, NULL, &tv);
+        if (r < 0) {
+            if (errno == EBADF) break;
+            continue;
+        }
+        if (r == 0) continue;
+
+        ssize_t got;
+        while ((got = read(p->fd, &ev, sizeof(ev))) == (ssize_t)sizeof(ev)) {
+            if (ev.type == EV_KEY) {
+                int b = key_to_bit(ev.code);
+                if (b >= 0 && b < 32) {
+                    if (ev.value) p->bits |= (1 << b);
+                    else          p->bits &= ~(1 << b);
+                }
+            } else if (ev.type == EV_ABS) {
+                switch (ev.code) {
+                    case ABS_X:     p->lx = ev.value; break;
+                    case ABS_Y:     p->ly = ev.value; break;
+                    case ABS_RX:    p->rx = ev.value; break;
+                    case ABS_RY:    p->ry = ev.value; break;
+                    case ABS_Z:     p->l2 = ev.value; break;
+                    case ABS_RZ:    p->r2 = ev.value; break;
+                    case ABS_HAT0X: p->hatX = ev.value; break;
+                    case ABS_HAT0Y: p->hatY = ev.value; break;
+                    default: break;
+                }
+            }
+        }
+        if (got < 0 && errno != EAGAIN && errno != EINTR) {
+            p->dead = 1;
+            break;
+        }
+    }
+    return NULL;
+}
+
+/* ---------------- 热插拔监控 ---------------- */
+static void release_pad(Pad *p)
+{
+    int fd = p->fd;
+    p->present = 0;
+    p->dead = 0;
+    p->fd = -1;
+    if (fd >= 0) {
+        ioctl(fd, EVIOCGRAB, 0);
+        close(fd);
+    }
+}
+
+static void *monitor_thread(void *arg)
+{
+    (void)arg;
+    char paths[8][64], names[8][96];
+
+    while (1) {
+        int found = scan_devices(paths, names, 8);
+
+        /* 1. 已拔掉 / 读失败的 */
+        for (int s = 0; s < MAXP; s++) {
+            Pad *p = &gPads[s];
+            if (!p->present) continue;
+            int still = 0;
+            for (int i = 0; i < found; i++)
+                if (!strcmp(paths[i], p->path)) { still = 1; break; }
+            if (!still || p->dead) {
+                int port = p->port;
+                char nm[96];
+                snprintf(nm, sizeof(nm), "%s", p->name);
+                release_pad(p);
+                logf("失联 %s%s", nm, port ? "" : "（未分配）");
+            }
+        }
+
+        /* 2. 新接入 */
+        for (int i = 0; i < found; i++) {
+            int has = 0;
+            for (int s = 0; s < MAXP; s++)
+                if (gPads[s].present && !strcmp(gPads[s].path, paths[i])) { has = 1; break; }
+            if (has) continue;
+
+            int slot = -1;
+            for (int s = 0; s < MAXP; s++) if (!gPads[s].present) { slot = s; break; }
+            if (slot < 0) { logf("%s：没有空闲槽位", names[i]); continue; }
+
+            int fd = open(paths[i], O_RDONLY | O_NONBLOCK);
+            if (fd < 0) { logf("打开 %s 失败: %s", paths[i], strerror(errno)); continue; }
+            if (gRun) {
+                if (ioctl(fd, EVIOCGRAB, 1) < 0)
+                    logf("抓取 %s 失败（事件仍会进系统）", paths[i]);
+                else
+                    logf("已独占 %s", paths[i]);
+            } else {
+                logf("接管 %s（转发已停止，不独占）", paths[i]);
+            }
+
+            Pad *p = &gPads[slot];
+            p->bits = 0; p->hatX = 0; p->hatY = 0; p->pkts = 0; p->dead = 0;
+            p->fd = fd;
+            snprintf(p->path, sizeof(p->path), "%s", paths[i]);
+            snprintf(p->name, sizeof(p->name), "%s", names[i]);
+            p->port = port_for_name(p->name);
+
+            load_abs(fd, ABS_X,  &p->ax);
+            load_abs(fd, ABS_Y,  &p->ay);
+            load_abs(fd, ABS_RX, &p->arx);
+            load_abs(fd, ABS_RY, &p->ary);
+            load_abs(fd, ABS_Z,  &p->az);
+            load_abs(fd, ABS_RZ, &p->arz);
+            p->lx = p->ax.value; p->ly = p->ay.value;
+            p->rx = p->arx.value; p->ry = p->ary.value;
+            p->l2 = p->az.value;  p->r2 = p->arz.value;
+            p->present = 1;
+
+            pthread_t th;
+            pthread_create(&th, NULL, pad_thread, p);
+            pthread_detach(th);
+
+            if (p->port) logf("接入 %s → P%d", p->name, p->port);
+            else         logf("接入 %s（等待分配端口）", p->name);
+        }
+
+        sleep(2);
+    }
+    return NULL;
+}
+
+/* ---------------- 配置 ---------------- */
+static void config_defaults(void)
+{
+    for (int p = 0; p < MAXP; p++) {
+        gDevName[p][0] = 0;
+        gDevPort[p] = 0;
+        for (int t = 0; t < 12; t++) gMap[p][t] = t;
+    }
+}
+
+static void config_load(void)
+{
+    FILE *f = fopen(CONFIG, "r");
+    if (!f) return;
+    char line[512];
+    while (fgets(line, sizeof(line), f)) {
+        char *eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = 0;
+        char *key = line, *val = eq + 1;
+        char *nl = strchr(val, '\n'); if (nl) *nl = 0;
+        if (!strcmp(key, "IP")) snprintf(gIP, sizeof(gIP), "%s", val);
+        else if (!strcmp(key, "PORT")) gPort = atoi(val);
+        else if (!strcmp(key, "TIMEOUT")) gTimeout = atoi(val);
+        else if (!strcmp(key, "RUN")) gRun = atoi(val) ? 1 : 0;
+        else if (!strncmp(key, "DEV", 3) && key[3] >= '0' && key[3] <= '3') {
+            int i = key[3] - '0';
+            if (!strcmp(key + 4, "NAME")) snprintf(gDevName[i], sizeof(gDevName[i]), "%s", val);
+            else if (!strcmp(key + 4, "PORT")) gDevPort[i] = atoi(val);
+        } else if (key[0] == 'M' && key[1] == 'A' && key[2] == 'P') {
+            int p = atoi(key + 3) - 1;
+            if (p >= 0 && p < MAXP)
+                sscanf(val, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
+                       &gMap[p][0], &gMap[p][1], &gMap[p][2],  &gMap[p][3],
+                       &gMap[p][4], &gMap[p][5], &gMap[p][6],  &gMap[p][7],
+                       &gMap[p][8], &gMap[p][9], &gMap[p][10], &gMap[p][11]);
+        }
+    }
+    fclose(f);
+}
+
+static void config_save(void)
+{
+    FILE *f = fopen(CONFIG, "w");
+    if (!f) return;
+    fprintf(f, "IP=%s\nPORT=%d\nTIMEOUT=%d\nRUN=%d\n", gIP, gPort, gTimeout, gRun);
+    for (int i = 0; i < MAXP; i++)
+        fprintf(f, "DEV%dNAME=%s\nDEV%dPORT=%d\n", i, gDevName[i], i, gDevPort[i]);
+    for (int p = 0; p < MAXP; p++) {
+        fprintf(f, "MAP%d=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n", p + 1,
+                gMap[p][0], gMap[p][1], gMap[p][2],  gMap[p][3],
+                gMap[p][4], gMap[p][5], gMap[p][6],  gMap[p][7],
+                gMap[p][8], gMap[p][9], gMap[p][10], gMap[p][11]);
+    }
+    fclose(f);
+}
+
+static void config_apply(const char *text)
+{
+    char buf[2048];
+    snprintf(buf, sizeof(buf), "%s", text);
+
+    pthread_mutex_lock(&gCfgLock);
+    char *save = NULL;
+    for (char *tok = strtok_r(buf, ";", &save); tok; tok = strtok_r(NULL, ";", &save)) {
+        while (*tok == ' ') tok++;
+        char *eq = strchr(tok, '=');
+        if (!eq) continue;
+        *eq = 0;
+        const char *k = tok, *v = eq + 1;
+        if (!strcmp(k, "IP")) snprintf(gIP, sizeof(gIP), "%s", v);
+        else if (!strcmp(k, "PORT")) gPort = atoi(v);
+        else if (!strcmp(k, "TIMEOUT")) gTimeout = atoi(v);
+        else if (!strcmp(k, "RUN")) {
+            int nr = atoi(v) ? 1 : 0;
+            if (nr != gRun) {
+                gRun = nr;
+                for (int s = 0; s < MAXP; s++) {
+                    Pad *p = &gPads[s];
+                    if (!p->present || p->fd < 0) continue;
+                    ioctl(p->fd, EVIOCGRAB, gRun ? 1 : 0);
+                    logf(gRun ? "恢复独占 %s" : "已放开 %s（手柄交还系统）", p->name);
+                }
+            }
+        }
+        else if (!strncmp(k, "DEV", 3) && k[3] >= '0' && k[3] <= '3') {
+            int i = k[3] - '0';
+            if (!strcmp(k + 4, "NAME")) snprintf(gDevName[i], sizeof(gDevName[i]), "%s", v);
+            else if (!strcmp(k + 4, "PORT")) gDevPort[i] = atoi(v);
+        } else if (k[0] == 'M' && k[1] == 'A' && k[2] == 'P') {
+            int p = atoi(k + 3) - 1;
+            if (p >= 0 && p < MAXP)
+                sscanf(v, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
+                       &gMap[p][0], &gMap[p][1], &gMap[p][2],  &gMap[p][3],
+                       &gMap[p][4], &gMap[p][5], &gMap[p][6],  &gMap[p][7],
+                       &gMap[p][8], &gMap[p][9], &gMap[p][10], &gMap[p][11]);
+        }
+    }
+    config_save();
+
+    /* 已在线的设备按新表重新分配端口 */
+    for (int s = 0; s < MAXP; s++) {
+        Pad *p = &gPads[s];
+        if (!p->present) continue;
+        int np = port_for_name(p->name);
+        if (np != p->port) {
+            p->pkts = 0;
+            logf("%s 端口 %d → %d", p->name, p->port, np);
+            p->port = np;
+        }
+    }
+    pthread_mutex_unlock(&gCfgLock);
+}
+
+/* ---------------- 控制端口 ---------------- */
+static void build_status(char *out, size_t cap)
+{
+    int n = 0;
+    char body[1600] = "";
+    for (int s = 0; s < MAXP; s++) {
+        Pad *p = &gPads[s];
+        if (!p->present) continue;
+        char one[160];
+        snprintf(one, sizeof(one), "\nDEV %d %ld %s", p->port, p->pkts, p->name);
+        strncat(body, one, sizeof(body) - strlen(body) - 1);
+        n++;
+    }
+    snprintf(out, cap, "STATUS run=%d pads=%d timeout=%d fwd=%d%s", gRunning, n, gTimeout, gRun, body);
+}
+
+static void build_log(char *out, size_t cap)
+{
+    char body[3600] = "LOG";
+    pthread_mutex_lock(&gLogLock);
+    int cnt = gLogCount < 40 ? gLogCount : 40;
+    int start = (gLogNext - cnt + RING) % RING;
+    for (int i = 0; i < cnt; i++) {
+        int idx = (start + i) % RING;
+        strncat(body, "\n", sizeof(body) - strlen(body) - 1);
+        strncat(body, gLogRing[idx], sizeof(body) - strlen(body) - 1);
+    }
+    pthread_mutex_unlock(&gLogLock);
+    snprintf(out, cap, "%s", body);
+}
+
+static void *ctrl_thread(void *arg)
+{
+    (void)arg;
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_port = htons(CTRL_PORT);
+    if (bind(fd, (struct sockaddr *)&a, sizeof(a)) < 0) {
+        fprintf(stderr, "控制端口 %d 绑定失败（已有实例在跑？）\n", CTRL_PORT);
+        exit(1);
+    }
+    logf("控制端口 %d 就绪", CTRL_PORT);
+
+    char buf[4096], rep[4096];
+    for (;;) {
+        struct sockaddr_in from;
+        socklen_t fl = sizeof(from);
+        ssize_t n = recvfrom(fd, buf, sizeof(buf) - 1, 0, (struct sockaddr *)&from, &fl);
+        if (n <= 0) continue;
+        buf[n] = 0;
+
+        if (!strncmp(buf, "PING", 4)) {
+            build_status(rep, sizeof(rep));
+            sendto(fd, rep, strlen(rep), 0, (struct sockaddr *)&from, fl);
+        } else if (!strncmp(buf, "CONF ", 5)) {
+            config_apply(buf + 5);
+            logf("已应用配置");
+            build_status(rep, sizeof(rep));
+            sendto(fd, rep, strlen(rep), 0, (struct sockaddr *)&from, fl);
+        } else if (!strncmp(buf, "LOG", 3)) {
+            build_log(rep, sizeof(rep));
+            sendto(fd, rep, strlen(rep), 0, (struct sockaddr *)&from, fl);
+        } else if (!strncmp(buf, "SAVE", 4)) {
+            config_save();
+            sendto(fd, "OK", 2, 0, (struct sockaddr *)&from, fl);
+        }
+    }
+    return NULL;
+}
+
+/* ---------------- 发送器 ---------------- */
+static void *send_thread(void *arg)
+{
+    (void)arg;
+    long seq = 0;
+    time_t last = time(NULL);
+
+    while (1) {
+        char ip[64];
+        int port;
+        pthread_mutex_lock(&gCfgLock);
+        snprintf(ip, sizeof(ip), "%s", gIP);
+        port = gPort;
+        pthread_mutex_unlock(&gCfgLock);
+
+        struct sockaddr_in addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(port);
+        inet_pton(AF_INET, ip, &addr.sin_addr);
+
+        char buf[200];
+        if (gRun)
+        for (int s = 0; s < MAXP; s++) {
+            Pad *pd = &gPads[s];
+            if (!pd->present || pd->port < 1) continue;
+
+            snprintf(buf, sizeof(buf),
+                     "DS4P %d %ld %x %.3f %.3f %.3f %.3f %.3f %.3f %d %d",
+                     pd->port - 1, seq,
+                     pack_bits(pd),
+                     norm_stick(&pd->ax,  pd->lx), norm_stick(&pd->ay,  pd->ly),
+                     norm_stick(&pd->arx, pd->rx), norm_stick(&pd->ary, pd->ry),
+                     norm_trigger(&pd->az, pd->l2), norm_trigger(&pd->arz, pd->r2),
+                     pd->hatX, pd->hatY);
+            sendto(gSock, buf, strlen(buf), 0, (struct sockaddr *)&addr, sizeof(addr));
+            pd->pkts++;
+        }
+        seq++;
+
+        time_t now = time(NULL);
+        if (now - last >= 60) {
+            last = now;
+            for (int s = 0; s < MAXP; s++) {
+                Pad *pd = &gPads[s];
+                if (pd->present && pd->port >= 1)
+                    logf("P%d %s seq=%ld bits=0x%x L=%d/%d R=%d/%d",
+                         pd->port, pd->name, seq, pack_bits(pd),
+                         pd->lx, pd->ly, pd->rx, pd->ry);
+            }
+        }
+        usleep(16000);
+    }
+    return NULL;
+}
+
+/* ---------------- 主入口 ---------------- */
+int main(int argc, char **argv)
+{
+    config_defaults();
+    config_load();
+    if (argc > 1) snprintf(gIP, sizeof(gIP), "%s", argv[1]);
+    if (argc > 2) gPort = atoi(argv[2]);
+
+    for (int s = 0; s < MAXP; s++) gPads[s].fd = -1;
+
+    gSock = socket(AF_INET, SOCK_DGRAM, 0);
+    gRunning = 1;
+
+    pthread_t ct, mt, st;
+    pthread_create(&ct, NULL, ctrl_thread, NULL);
+    pthread_create(&mt, NULL, monitor_thread, NULL);
+    pthread_create(&st, NULL, send_thread, NULL);
+    pthread_join(st, NULL);
+    return 0;
+}
