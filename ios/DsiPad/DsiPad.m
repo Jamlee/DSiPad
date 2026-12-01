@@ -1,0 +1,1156 @@
+#import <UIKit/UIKit.h>
+#import <math.h>
+#import <sys/sysctl.h>
+#import <sys/socket.h>
+#import <netinet/in.h>
+#import <errno.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#import <dlfcn.h>
+#import <arpa/inet.h>
+#import <QuartzCore/QuartzCore.h>
+
+static int find_pid(const char *name) {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+    size_t sz = 0;
+    if (sysctl(mib, 4, NULL, &sz, NULL, 0) != 0) return -1;
+    struct kinfo_proc *p = malloc(sz);
+    if (!p) return -1;
+    if (sysctl(mib, 4, p, &sz, NULL, 0) != 0) { free(p); return -1; }
+    int n = (int)(sz / sizeof(struct kinfo_proc)), pid = -1;
+    for (int i = 0; i < n; i++)
+        if (strcmp(p[i].kp_proc.p_comm, name) == 0) { pid = p[i].kp_proc.p_pid; break; }
+    free(p);
+    return pid;
+}
+
+static int isJailbroken(void) {
+    const char *marks[] = {"/chimera", "/usr/lib/TweakInject", "/usr/bin/ldid", "/var/jb", NULL};
+    int hits = 0;
+    for (int i = 0; marks[i]; i++) if (access(marks[i], F_OK) == 0) hits++;
+    return hits;
+}
+
+static void openApp(NSString *bundleID) {
+    void *h = dlopen("/System/Library/Frameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_LAZY);
+    if (!h) h = dlopen("/System/Library/PrivateFrameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_LAZY);
+    if (!h) return;
+    Class cls = (Class)objc_getClass("LSApplicationWorkspace");
+    if (!cls) return;
+    id ws = ((id (*)(id, SEL))objc_msgSend)((id)cls, sel_registerName("defaultWorkspace"));
+    ((BOOL (*)(id, SEL, id))objc_msgSend)(ws, sel_registerName("openApplicationWithBundleID:"), bundleID);
+}
+
+/* ---------- shared state ---------- */
+static NSMutableDictionary *gDevices;
+static NSMutableArray *gLog;
+static NSString *gLastHex;
+static BOOL gRelay;
+static int gRelayPort = 0;
+static int gRAPid = -1;
+static NSDate *gRALast = nil;
+
+static NSString *gLogPath = nil;
+static void logLine(NSString *s) {
+    if (!gLogPath) {
+        NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+        gLogPath = [docs stringByAppendingPathComponent:@"dsipad.log"];
+    }
+    NSString *plain = s;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSDateFormatter *f = [NSDateFormatter new];
+        f.dateFormat = @"HH:mm:ss";
+        NSString *line = [NSString stringWithFormat:@"%@  %@", [f stringFromDate:[NSDate date]], plain];
+        static int writes = 0;
+        writes++;
+        if (writes % 200 == 0) {
+            NSFileManager *fm = [NSFileManager defaultManager];
+            NSDictionary *attr = [fm attributesOfItemAtPath:gLogPath error:nil];
+            if ([attr fileSize] > 1024 * 1024) {
+                NSString *bak = [gLogPath stringByAppendingString:@".1"];
+                [fm removeItemAtPath:bak error:nil];
+                [fm moveItemAtPath:gLogPath toPath:bak error:nil];
+            }
+        }
+        FILE *lf = fopen([gLogPath UTF8String], "a");
+        if (lf) { fprintf(lf, "%s\n", [line UTF8String]); fclose(lf); }
+        [gLog insertObject:line atIndex:0];
+        if (gLog.count > 200) [gLog removeLastObject];
+    });
+}
+
+static int allocSlot(NSMutableDictionary *devs) {
+    for (int s = 1; s <= 8; s++) {
+        BOOL used = NO;
+        for (NSString *k in devs) if ([devs[k][@"slot"] intValue] == s) { used = YES; break; }
+        if (!used) return s;
+    }
+    return 8;
+}
+
+/* 一包数据的分发：要么是 relay 状态报文，要么是手柄报文 */
+static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, int port) {
+    char ip[64]; inet_ntop(AF_INET, &from.sin_addr, ip, sizeof(ip));
+    /* 守护进程镜像时会加 "@<真实来源IP>#" 前缀，剥掉它，后面的报文按原协议解析 */
+    if (n > 2 && buf[0] == '@') {
+        const char *h = memchr(buf, '#', (size_t)n);
+        if (h && h > buf + 1 && (size_t)(h - buf) < sizeof(ip)) {
+            size_t l = (size_t)(h - buf - 1);
+            memcpy(ip, buf + 1, l); ip[l] = 0;
+            n -= (ssize_t)(h + 1 - buf);
+            buf = h + 1;
+        }
+    }
+
+    if (memcmp(buf, "DSIPAD|", 7) == 0) {
+        NSString *line = [NSString stringWithUTF8String:buf];
+        NSArray *ps = [line componentsSeparatedByString:@" "];
+        NSString *cmd = ps.count ? ps[0] : @"";
+        NSString *ipv = ps.count > 1 ? ps[1] : @"?";
+        int sport = ps.count > 2 ? [ps[2] intValue] : 0;
+        BOOL isPkt = [cmd isEqualToString:@"DSIPAD|PKT"];
+        NSString *hexv = (isPkt && ps.count > 3) ? ps[3] : @"";
+        int cnt = (!isPkt && ps.count > 3) ? [ps[3] intValue] : 0;
+        NSString *key = sport > 0 ? [NSString stringWithFormat:@"%@:%d", ipv, sport] : ipv;
+        BOOL up = [cmd isEqualToString:@"DSIPAD|RELAY_UP"];
+        BOOL alive = [cmd isEqualToString:@"DSIPAD|ALIVE"];
+        BOOL dev = [cmd isEqualToString:@"DSIPAD|DEV"] || isPkt;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (up) {
+                int lp = ps.count > 2 ? [ps[2] intValue] : 0;
+                if (lp > 0) {
+                    gRelayPort = lp;
+                    gRAPid = [ps[1] intValue];
+                    gRALast = [NSDate date];
+                    logLine([NSString stringWithFormat:@"relay 已就绪 pid=%d 回发端口=%d", gRAPid, lp]);
+                }
+            } else if (alive) {
+                int p = [ipv intValue];
+                if (gRAPid != p) logLine([NSString stringWithFormat:@"relay 心跳：RetroArch pid=%d", p]);
+                gRAPid = p; gRALast = [NSDate date];
+                [[NSNotificationCenter defaultCenter] postNotificationName:@"DsiPadUpdate" object:nil];
+            } else if (dev) {
+                NSMutableDictionary *info = gDevices[key];
+                if (!info) {
+                    info = [NSMutableDictionary dictionary];
+                    info[@"n"] = @0;
+                    info[@"slot"] = @(allocSlot(gDevices));
+                    info[@"ip"] = ipv;
+                    info[@"sport"] = @(sport);
+                    gDevices[key] = info;
+                }
+                info[@"last"] = [NSDate date];
+                info[@"src"] = @"9002";
+                if (sport) info[@"sport"] = @(sport);
+                int cur = [info[@"n"] intValue];
+                info[@"n"] = @(cnt > cur ? cnt : cur + 1);
+                if (hexv.length) { info[@"hex"] = hexv; gLastHex = hexv; }
+                [[NSNotificationCenter defaultCenter] postNotificationName:@"DsiPadUpdate" object:nil];
+            } else {
+                logLine(line);
+            }
+        });
+        return;
+    }
+
+    NSMutableString *hex = [NSMutableString string];
+    for (int i = 0; i < n && i < 16; i++) [hex appendFormat:@"%02X ", (unsigned char)buf[i]];
+    NSMutableString *hexAll = [NSMutableString string];
+    for (int i = 0; i < n && i < 64; i++) [hexAll appendFormat:@"%02X", (unsigned char)buf[i]];
+
+    /* 转发已移交给 dsipadd 守护进程，这里只管显示 */
+    int sport = ntohs(from.sin_port);
+    BOOL isDs4 = (strncmp(buf, "DS4P ", 5) == 0);
+    int padNo = 0, btn = 0, fA = 0, fB = 0;
+    double ax = 0, ay = 0;
+    char src = 0;
+    size_t blen = strlen(buf);
+    if (blen > 0 && (buf[blen - 1] == 'K' || buf[blen - 1] == 'V')) src = buf[blen - 1];
+    if (isDs4) sscanf(buf, "DS4P %d %*ld %x %lf %lf %*lf %*lf %*lf %*lf %d %d",
+                      &padNo, &btn, &ax, &ay, &fA, &fB);
+
+    /* 身份=IP+手柄号；源端口每次重连都会变，不能当主键 */
+    /* 非 DS4P 的杂包一律不建卡（守护进程会镜像所有流量，别让协议杂包冒出 P3） */
+    if (!isDs4) return;
+
+    /* 现在所有设备数据都来自本机守护进程镜像（源 IP 恒为 127.0.0.1），
+       所以主键只能用手柄号 + 来源标记，否则同 IP 下会重复建卡 */
+    NSString *key = isDs4 ? [NSString stringWithFormat:@"pad%d%c", padNo, src ? src : 'K']
+                          : [NSString stringWithFormat:@"raw%d", port];
+    NSString *ipStr = [NSString stringWithUTF8String:ip];
+    NSString *first = [NSString stringWithFormat:@"端口 %d 收到 %zd 字节 from %s:%d  %@", port, n, ip, sport, hex];
+    NSString *ascii = [NSString stringWithUTF8String:buf] ?: @"<bin>";
+    NSString *dump = [NSString stringWithFormat:@"RX %s:%d %zdB %@ | %@", ip, sport, n, ascii, hexAll];
+    static int rxCount = 0;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSMutableDictionary *info = gDevices[key];
+        BOOL isNew = (info == nil);
+        if (isNew) logLine([NSString stringWithFormat:@"新设备 key=%@ pad=%d src=%c port=%d", key, padNo, src ? src : '?', port]);
+        if (!info) {
+            info = [NSMutableDictionary dictionary];
+            info[@"n"] = @0;
+            info[@"slot"] = @((src == 'V') ? 2 : 1);   /* 实体=1 屏幕=2，按来源定死，不再靠 pad 猜 */
+            info[@"ip"] = ipStr;
+            gDevices[key] = info;
+        }
+        info[@"last"] = [NSDate date];
+        /* 每包刷新来源 IP：设备清单从 NSUserDefaults 复原时可能是旧的 127.0.0.1 */
+        if (ipStr.length && ![info[@"ip"] isEqualToString:ipStr]) info[@"ip"] = ipStr;
+
+        /* 状态串与上一包完全相同 → 判定为心跳，不进"变化"计数 */
+        NSString *stateStr = [NSString stringWithFormat:@"%d/%d/%d/%.3f/%.3f",
+                              (int)(btn & 0x0FFF), fA, fB, ax, ay];
+        BOOL hb = [stateStr isEqualToString:(info[@"st"] ?: @"")];
+        info[@"st"] = stateStr;
+        if (!hb) info[@"n"] = @([info[@"n"] intValue] + 1);
+
+        /* 每秒一个桶：cur=本秒字节数，sec=本秒序号，bars=最近 24 个桶 */
+        long sec = (long)([[NSDate date] timeIntervalSince1970] / 3.0);   /* 3 秒一桶 */
+        NSMutableArray *bars = info[@"bars"];
+        if (!bars) { bars = [NSMutableArray array]; info[@"bars"] = bars; }
+        long cs = [info[@"sec"] longValue];
+        BOOL firstBucket = isNew || cs == 0;   /* 首包只当基线，不画柱子 */
+        if (cs > 0 && sec != cs) {
+            [bars addObject:(info[@"cur"] ?: @0)];
+            for (long g = cs + 1; g < sec && bars.count < 40; g++) [bars addObject:@0];
+            while (bars.count > 40) [bars removeObjectAtIndex:0];
+            info[@"cur"] = @0;
+            info[@"sec"] = @(sec);
+        } else if (cs == 0) {
+            info[@"sec"] = @(sec);
+            info[@"cur"] = @0;
+        }
+        if (!hb && !firstBucket) info[@"cur"] = @([info[@"cur"] longValue] + (long)n);
+        info[@"hex"] = hex;
+        info[@"port"] = @(port);
+        info[@"sport"] = @(sport);
+        if (isDs4) {
+            /* 槽位每包重算：带来源标记就按来源固定分槽，实体=1P、屏幕=2P */
+            if (src == 'K')      info[@"slot"] = @1;
+            else if (src == 'V') info[@"slot"] = @2;
+            else if (padNo >= 0 && padNo < 8) info[@"slot"] = @(padNo + 1);
+            info[@"srcTag"] = (src == 'K') ? @"实体" : ((src == 'V') ? @"屏幕" : @"");
+            info[@"btn"] = @(btn & 0x0FFF);
+            info[@"padNo"] = @(padNo);
+            info[@"proto"] = @"DS4P";
+            info[@"fA"] = @(fA);
+            info[@"fB"] = @(fB);
+            info[@"lx"] = @(ax);
+            info[@"ly"] = @(ay);
+        }
+        gLastHex = hex;
+        if (isNew) {
+            logLine(first);
+            logLine([NSString stringWithFormat:@"识别为 DS4P：pad=%d 首包 btn=%d", padNo, btn]);
+        } else {
+            rxCount++;
+            static int lastBtn[16], lastA[16], lastB[16];
+            if (isDs4 && padNo >= 0 && padNo < 16 && lastBtn[padNo] != btn) {
+                lastBtn[padNo] = btn;
+                logLine([NSString stringWithFormat:@"按键 P%d(slot%u) port=%d btn=0x%03X fA=%d fB=%d", padNo + 1, padNo + 1, sport, btn, fA, fB]);
+            }
+            if (isDs4 && padNo >= 0 && padNo < 16 && (lastA[padNo] != fA || lastB[padNo] != fB)) {
+                lastA[padNo] = fA; lastB[padNo] = fB;
+                logLine([NSString stringWithFormat:@"尾部 P%d port=%d fA=%d fB=%d btn=0x%03X", padNo + 1, sport, fA, fB, btn]);
+            }
+            if ((rxCount % 400) == 1) logLine(dump);
+        }
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"DsiPadUpdate" object:nil];
+    });
+}
+
+/* 每 3 秒向安卓控制端口 9101 发 PING，量 RTT 当作链路延时（指数平滑） */
+static void startLatencyProbe(void) {
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{
+        int s = socket(AF_INET, SOCK_DGRAM, 0);
+        if (s < 0) return;
+        struct timeval tv; tv.tv_sec = 0; tv.tv_usec = 250000;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        while (1) {
+            __block NSArray *ips = nil;
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                NSMutableSet *set = [NSMutableSet set];
+                for (NSString *k in gDevices) {
+                    NSString *ip = gDevices[k][@"ip"];
+                    if (ip.length) [set addObject:ip];
+                }
+                ips = [set allObjects];
+            });
+            for (NSString *ip in ips) {
+                struct sockaddr_in a; memset(&a, 0, sizeof(a));
+                a.sin_family = AF_INET;
+                a.sin_port = htons(9000);   /* 探针走数据口，安卓在同一端口回 STATUS */
+                inet_pton(AF_INET, ip.UTF8String, &a.sin_addr);
+                char junk[256]; struct sockaddr_in jf; socklen_t jl = sizeof(jf);
+                while (recvfrom(s, junk, sizeof(junk) - 1, 0, (struct sockaddr *)&jf, &jl) > 0) { }
+                NSDate *t0 = [NSDate date];
+                sendto(s, "PING", 4, 0, (struct sockaddr *)&a, sizeof(a));
+                char rb[128]; struct sockaddr_in from; socklen_t fl = sizeof(from);
+                ssize_t rn = recvfrom(s, rb, sizeof(rb) - 1, 0, (struct sockaddr *)&from, &fl);
+                double ms = (rn > 0) ? [[NSDate date] timeIntervalSinceDate:t0] * 1000.0 : 200.0;
+                logLine([NSString stringWithFormat:@"PING %@ %@ %.1f ms", ip, rn > 0 ? @"rtt" : @"lost", ms]);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    for (NSString *k in gDevices) {
+                        if (![gDevices[k][@"ip"] isEqualToString:ip]) continue;
+                        NSMutableArray *win = gDevices[k][@"win"];
+                        if (!win) { win = [NSMutableArray array]; gDevices[k][@"win"] = win; }
+                        [win addObject:@(ms)];
+                        while (win.count > 8) [win removeObjectAtIndex:0];
+                        double sum = 0; for (NSNumber *v in win) sum += v.doubleValue;
+                        gDevices[k][@"rtt"] = @(sum / (double)win.count);
+                    }
+                });
+            }
+            [NSThread sleepForTimeInterval:1.0];
+        }
+    });
+}
+
+static void listen_on(int port) {
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) return;
+    struct sockaddr_in a; memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    a.sin_port = htons(port);
+    if (bind(s, (struct sockaddr *)&a, sizeof(a)) != 0) {
+        logLine([NSString stringWithFormat:@"UDP %d 被占用 errno=%d", port, errno]);
+        close(s);
+        return;
+    }
+    logLine([NSString stringWithFormat:@"开始监听 UDP %d", port]);
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{
+        char buf[2048];
+        while (1) {
+            struct sockaddr_in from; socklen_t fl = sizeof(from);
+            memset(&from, 0, sizeof(from));
+            ssize_t n = recvfrom(s, buf, sizeof(buf), 0, (struct sockaddr *)&from, &fl);
+            if (n <= 0) continue;
+            buf[n < (ssize_t)sizeof(buf) - 1 ? n : (ssize_t)sizeof(buf) - 1] = 0;
+            dsipadHandle(buf, n, from, port);
+        }
+    });
+}
+
+static void startListener(void) {
+    static BOOL started = NO;
+    if (started) return;
+    started = YES;
+    /* 9001 是虚拟手柄的实际目标，App 独占；relay 改到 9002 收转发 */
+    /* 设备数据统一由后台守护进程 dsipadd 收（9000），它再镜像一份到 9009 给界面；
+       DsiPad 自己不再占 9000，也不再转发——它被系统挂起也不影响手柄 */
+    int ports[] = {9009};
+    for (int i = 0; i < 1; i++) listen_on(ports[i]);
+}
+
+/* ---------- pill ---------- */
+@interface Pill : UIView
+@property (nonatomic, strong) UIView *dot;
+@property (nonatomic, strong) UILabel *label;
+@property (nonatomic, strong) UILabel *icon;
+- (instancetype)initWithIcon:(NSString *)icon title:(NSString *)title;
+- (void)setOn:(BOOL)on color:(UIColor *)color text:(NSString *)text;
+@end
+
+@implementation Pill
+- (instancetype)initWithIcon:(NSString *)icon title:(NSString *)title {
+    self = [super initWithFrame:CGRectMake(0, 0, 0, 0)];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
+    self.layer.cornerRadius = 17;
+    self.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
+    self.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.14].CGColor;
+
+    _icon = [[UILabel alloc] initWithFrame:CGRectMake(12, 0, 22, 34)];
+    _icon.text = icon;
+    _icon.font = [UIFont systemFontOfSize:15];
+    _icon.textAlignment = NSTextAlignmentCenter;
+    [self addSubview:_icon];
+
+    _dot = [[UIView alloc] initWithFrame:CGRectMake(36, 14, 6, 6)];
+    _dot.layer.cornerRadius = 3;
+    [self addSubview:_dot];
+
+    _label = [[UILabel alloc] initWithFrame:CGRectMake(46, 0, 10, 34)];
+    _label.font = [UIFont fontWithName:@"AvenirNext-Medium" size:12] ?: [UIFont systemFontOfSize:12];
+    _label.textColor = [UIColor colorWithWhite:0.85 alpha:1];
+    [self addSubview:_label];
+    return self;
+}
+- (void)setOn:(BOOL)on color:(UIColor *)color text:(NSString *)text {
+    _dot.backgroundColor = on ? color : [UIColor colorWithWhite:0.4 alpha:1];
+    _label.text = text;
+    _label.textColor = on ? [UIColor whiteColor] : [UIColor colorWithWhite:0.6 alpha:1];
+    CGFloat fixed = 46 + 6;
+    [_label sizeToFit];
+    CGFloat w = fixed + _label.frame.size.width + 14;
+    CGRect f = self.frame; f.size.width = w; self.frame = f;
+    _label.frame = CGRectMake(46, 0, _label.frame.size.width, 34);
+    if (on) {
+        CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        a.fromValue = @1; a.toValue = @0.3; a.duration = 1.0; a.autoreverses = YES; a.repeatCount = HUGE_VALF;
+        [_dot.layer addAnimation:a forKey:@"p"];
+    } else [_dot.layer removeAnimationForKey:@"p"];
+}
+@end
+
+/* ---------- device card ---------- */
+/* 每 1 秒一根柱子，保留最近 24 秒；对数刻度，1 包/秒和 60 包/秒都能看出来 */
+@interface TrafficBars : UIView
+@property (nonatomic, strong) NSArray *vals;
+@end
+
+@implementation TrafficBars
+- (void)setVals:(NSArray *)v {
+    _vals = v;
+    [self setNeedsDisplay];
+}
+- (void)drawRect:(CGRect)r {
+    [[UIColor colorWithWhite:1 alpha:0.03] setFill];
+    UIRectFill(r);
+    if (self.vals.count == 0) return;
+    double mx = 0;
+    for (NSNumber *n in self.vals) mx = MAX(mx, n.doubleValue);
+    if (mx <= 0) mx = 1;
+    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+
+    /* 每格 22pt、柱宽 20pt（只剩 2pt 缝）；能放几根放几根，横屏自然更多 */
+    CGFloat slotW = 22.0, barW = 20.0;
+    NSInteger fit = (NSInteger)(w / slotW);
+    NSInteger total = (NSInteger)self.vals.count;
+    NSInteger show = MIN(fit, total);
+    CGFloat x0 = w - show * slotW;
+    for (NSInteger j = 0; j < show; j++) {
+        NSUInteger i = total - show + j;
+        double v = [self.vals[i] doubleValue];
+        if (v <= 0) continue;                       /* 没按键就不画柱 */
+        double k = log10(v + 1) / log10(mx + 1);
+        CGFloat bh = MAX(2.0, k * (h - 4));
+        CGRect b = CGRectMake(x0 + j * slotW, h - bh - 1, barW, bh);
+        [[UIColor colorWithRed:0.35 green:0.8 blue:1 alpha:0.8] setFill];
+        UIRectFill(b);
+    }
+}
+@end
+
+@interface DevCard : UIView
+@property (nonatomic, strong) UILabel *ip, *meta, *badge;
+@property (nonatomic, strong) UILabel *hex;
+@property (nonatomic, strong) UIView *pulse;
+@property (nonatomic, strong) UIButton *forget;
+@property (nonatomic, copy) void (^onForget)(void);
+@property (nonatomic, strong) NSMutableArray *chips;
+@property (nonatomic, strong) UILabel *extra;
+@property (nonatomic, strong) NSMutableArray *dpad;
+@property (nonatomic, strong) UIView *stickBase;
+@property (nonatomic, strong) UIView *knob;
+@property (nonatomic, strong) NSMutableArray *pills;
+@property (nonatomic, strong) TrafficBars *chart;
+@property (nonatomic) CFTimeInterval lastPulse;
+@property (nonatomic, strong) NSString *ipKey;
+- (void)setHexText:(NSString *)hex pulse:(BOOL)pulse;
+- (void)setOnline:(BOOL)online;
+- (void)setButtons:(int)btn;
+- (void)setDpadX:(int)ax y:(int)ay;
+- (void)setStickX:(double)ax y:(double)ay;
+- (void)setTraffic:(NSArray *)bars;
+- (void)setLatency:(double)ms online:(BOOL)online;
+@end
+
+@implementation DevCard
+- (instancetype)initWithFrame:(CGRect)frame ip:(NSString *)ip {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor colorWithWhite:1 alpha:0.07];
+    self.layer.cornerRadius = 14;
+    self.layer.borderWidth = 1.0;
+    self.layer.borderColor = [UIColor colorWithRed:0.35 green:0.8 blue:1 alpha:0.28].CGColor;
+    self.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
+    self.layer.borderColor = [UIColor colorWithRed:0.35 green:0.8 blue:1 alpha:0.28].CGColor;
+
+    _badge = [[UILabel alloc] initWithFrame:CGRectMake(14, 12, 34, 34)];
+    _badge.text = @"P1";
+    _badge.font = [UIFont fontWithName:@"AvenirNext-Bold" size:13] ?: [UIFont boldSystemFontOfSize:13];
+    _badge.textColor = [UIColor colorWithRed:0.45 green:0.9 blue:1 alpha:1];
+    _badge.textAlignment = NSTextAlignmentLeft;
+    [self addSubview:_badge];
+
+    _pulse = [[UIView alloc] initWithFrame:CGRectMake(44, 14, 8, 8)];
+    _pulse.layer.cornerRadius = 4;
+    _pulse.backgroundColor = [UIColor colorWithRed:0.3 green:0.9 blue:0.55 alpha:1];
+    _pulse.hidden = YES;
+    [self addSubview:_pulse];
+
+    _ip = [[UILabel alloc] initWithFrame:CGRectMake(54, 9, frame.size.width - 180, 20)];
+    _ip.text = ip;
+    _ip.font = [UIFont fontWithName:@"Menlo-Bold" size:13] ?: [UIFont boldSystemFontOfSize:13];
+    _ip.textColor = [UIColor whiteColor];
+    [self addSubview:_ip];
+
+    _meta = [[UILabel alloc] initWithFrame:CGRectMake(54, 29, frame.size.width - 180, 16)];
+    _meta.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
+    _meta.textColor = [UIColor colorWithWhite:0.55 alpha:1];
+    [self addSubview:_meta];
+
+    _hex = [[UILabel alloc] initWithFrame:CGRectMake(frame.size.width - 170, 14, 106, 26)];
+    _hex.textAlignment = NSTextAlignmentRight;
+    _hex.font = [UIFont fontWithName:@"Menlo" size:10] ?: [UIFont systemFontOfSize:10];
+    _hex.textColor = [UIColor colorWithWhite:0.45 alpha:1];
+    _hex.text = @"—";
+    [self addSubview:_hex];
+
+    _forget = [UIButton buttonWithType:UIButtonTypeCustom];
+    _forget.frame = CGRectMake(frame.size.width - 40, 13, 28, 28);
+    [_forget setTitle:@"\u2715" forState:UIControlStateNormal];
+    [_forget setTitleColor:[UIColor colorWithWhite:0.45 alpha:1] forState:UIControlStateNormal];
+    _forget.titleLabel.font = [UIFont systemFontOfSize:16];
+    [_forget addTarget:self action:@selector(tapForget) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:_forget];
+
+    self.chips = [NSMutableArray array];
+    NSArray *sym = @[@"△", @"○", @"✕", @"□"];
+    CGFloat x0 = 14, cw = 20, gap = 8;
+    for (int i = 0; i < 4; i++) {
+        UILabel *v = [[UILabel alloc] initWithFrame:CGRectMake(x0 + i * (cw + gap), 42, cw, cw)];
+        v.text = sym[i];
+        v.textAlignment = NSTextAlignmentCenter;
+        v.font = [UIFont boldSystemFontOfSize:13];
+        v.textColor = [UIColor colorWithWhite:1 alpha:0.35];
+        v.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
+        v.layer.cornerRadius = 5;
+        v.layer.masksToBounds = YES;
+        [self addSubview:v];
+        [self.chips addObject:v];
+    }
+
+    self.chart = [[TrafficBars alloc] initWithFrame:CGRectMake(14, 124, 200, 66)];
+    self.chart.layer.cornerRadius = 5;
+    self.chart.layer.masksToBounds = YES;
+    [self addSubview:self.chart];
+
+    self.pills = [NSMutableArray array];
+    NSArray *plabels = @[@"L1", @"R1", @"SEL", @"STA"];
+    CGFloat px = 132, pw = 30;
+    for (int i = 0; i < 4; i++) {
+        UILabel *v = [[UILabel alloc] initWithFrame:CGRectMake(px, 86, pw, 22)];
+        v.text = plabels[i];
+        v.textAlignment = NSTextAlignmentCenter;
+        v.font = [UIFont boldSystemFontOfSize:10];
+        v.textColor = [UIColor colorWithWhite:1 alpha:0.32];
+        v.backgroundColor = [UIColor colorWithWhite:1 alpha:0.06];
+        v.layer.cornerRadius = 11;
+        v.layer.masksToBounds = YES;
+        [self addSubview:v];
+        [self.pills addObject:v];
+        px += pw + 6;
+    }
+
+    self.stickBase = [[UIView alloc] initWithFrame:CGRectMake(0, 44, 88, 56)];
+    self.stickBase.backgroundColor = [UIColor colorWithWhite:1 alpha:0.05];
+    self.stickBase.layer.cornerRadius = 10;
+    self.stickBase.layer.borderWidth = 0.5;
+    self.stickBase.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.12].CGColor;
+    [self addSubview:self.stickBase];
+
+    self.knob = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 18, 18)];
+    self.knob.backgroundColor = [UIColor colorWithRed:0.35 green:0.8 blue:1 alpha:0.9];
+    self.knob.layer.cornerRadius = 9;
+    [self.stickBase addSubview:self.knob];
+
+    self.dpad = [NSMutableArray array];
+    NSArray *arrows = @[@"▲", @"▼", @"◀", @"▶"];
+    CGFloat dy = 86, dw = 22, dgap = 6;
+    for (int i = 0; i < 4; i++) {
+        UILabel *v = [[UILabel alloc] initWithFrame:CGRectMake(14 + i * (dw + dgap), dy, dw, dw)];
+        v.text = arrows[i];
+        v.textAlignment = NSTextAlignmentCenter;
+        v.font = [UIFont boldSystemFontOfSize:12];
+        v.textColor = [UIColor colorWithWhite:1 alpha:0.3];
+        v.backgroundColor = [UIColor colorWithWhite:1 alpha:0.06];
+        v.layer.cornerRadius = 4;
+        v.layer.masksToBounds = YES;
+        [self addSubview:v];
+        [self.dpad addObject:v];
+    }
+    return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat cw = self.bounds.size.width;
+    self.stickBase.frame = CGRectMake(cw - 14 - 88, 44, 88, 56);
+    self.forget.frame = CGRectMake(cw - 40, 8, 28, 28);
+    self.chart.frame = CGRectMake(14, 124, cw - 28, 66);
+}
+
+- (void)tapForget { if (self.onForget) self.onForget(); }
+
+- (void)setButtons:(int)btn {
+    NSArray *sym = @[@"△", @"○", @"✕", @"□"];
+    for (int i = 0; i < 4; i++) {
+        UILabel *v = self.chips[i];
+        BOOL on = (btn & (1 << i)) != 0;
+        v.backgroundColor = on ? [UIColor colorWithRed:1 green:0.72 blue:0.3 alpha:1]
+                               : [UIColor colorWithWhite:1 alpha:0.10];
+        v.textColor = on ? [UIColor colorWithRed:0.1 green:0.08 blue:0.05 alpha:1]
+                         : [UIColor colorWithWhite:1 alpha:0.35];
+        v.text = sym[i];
+    }
+    int st[4] = { (btn & 0x1000) != 0, (btn & 0x0800) != 0, (btn & 0x0010) != 0, (btn & 0x0020) != 0 };
+    /* SEL=bit11(0x800) STA=bit10(0x400) L1=bit4 R1=bit5 → 顺序对上 */
+    st[0] = (btn & 0x0010) != 0;
+    st[1] = (btn & 0x0020) != 0;
+    st[2] = (btn & 0x0800) != 0;
+    st[3] = (btn & 0x0400) != 0;
+    NSArray *pl = @[@"L1", @"R1", @"SEL", @"STA"];
+    for (int i = 0; i < 4; i++) {
+        UILabel *v = self.pills[i];
+        v.backgroundColor = st[i] ? [UIColor colorWithRed:1 green:0.72 blue:0.3 alpha:1]
+                                  : [UIColor colorWithWhite:1 alpha:0.06];
+        v.textColor = st[i] ? [UIColor colorWithRed:0.1 green:0.08 blue:0.05 alpha:1]
+                           : [UIColor colorWithWhite:1 alpha:0.32];
+        v.text = pl[i];
+    }
+
+}
+- (void)setTraffic:(NSArray *)bars {
+    [self.chart setVals:bars];
+}
+
+/* 延时 → 卡片描边/底色：≤20ms 青，20→80ms 过渡到琥珀，80→200ms 过渡到红，>200ms 全红 */
+- (void)setLatency:(double)ms online:(BOOL)online {
+    UIColor *c;
+    if (ms <= 0 || !online) {
+        c = [UIColor colorWithRed:0.35 green:0.8 blue:1 alpha:0.28];
+    } else if (ms <= 30) {
+        c = [UIColor colorWithRed:0.35 green:0.8 blue:1 alpha:0.55];
+    } else if (ms <= 70) {
+        CGFloat k = (ms - 30) / 40.0;
+        c = [UIColor colorWithRed:0.35 + 0.65 * k
+                             green:0.8 - 0.08 * k
+                              blue:1 - 0.7 * k
+                             alpha:0.55];
+    } else if (ms <= 130) {
+        CGFloat k = MIN(1.0, (ms - 70) / 60.0);
+        c = [UIColor colorWithRed:1.0
+                             green:0.72 - 0.37 * k
+                              blue:0.3 - 0.0 * k
+                             alpha:0.6];
+    } else {
+        c = [UIColor colorWithRed:1 green:0.35 blue:0.3 alpha:0.65];
+    }
+    self.layer.borderWidth = 1.0;
+    self.layer.borderColor = c.CGColor;
+    self.backgroundColor = [c colorWithAlphaComponent:online ? 0.10 : 0.05];
+}
+- (void)setStickX:(double)ax y:(double)ay {
+    CGFloat bx = self.stickBase.bounds.size.width;
+    CGFloat by = self.stickBase.bounds.size.height;
+    CGFloat k = 9;
+    CGFloat cx = bx / 2 + ax * (bx / 2 - k - 2);
+    CGFloat cy = by / 2 + ay * (by / 2 - k - 2);
+    self.knob.center = CGPointMake(cx, cy);
+}
+- (void)setDpadX:(int)ax y:(int)ay {
+    int st[4] = { (ay < 0), (ay > 0), (ax < 0), (ax > 0) };
+    for (int i = 0; i < 4; i++) {
+        UILabel *v = self.dpad[i];
+        v.backgroundColor = st[i] ? [UIColor colorWithRed:0.45 green:0.9 blue:1 alpha:0.9]
+                                  : [UIColor colorWithWhite:1 alpha:0.06];
+        v.textColor = st[i] ? [UIColor colorWithRed:0.03 green:0.1 blue:0.14 alpha:1]
+                            : [UIColor colorWithWhite:1 alpha:0.3];
+    }
+}
+- (void)setOnline:(BOOL)online {
+    UIColor *c = online ? [UIColor colorWithRed:0.35 green:0.8 blue:1 alpha:0.5]
+                        : [UIColor colorWithWhite:1 alpha:0.12];
+    self.layer.borderColor = c.CGColor;
+    self.pulse.backgroundColor = online ? [UIColor colorWithRed:0.3 green:0.9 blue:0.55 alpha:1]
+                                        : [UIColor colorWithWhite:0.4 alpha:1];
+    self.badge.textColor = online ? [UIColor colorWithRed:0.45 green:0.9 blue:1 alpha:1]
+                                  : [UIColor colorWithWhite:0.45 alpha:1];
+    self.alpha = online ? 1.0 : 0.55;
+}
+- (void)setHexText:(NSString *)hex pulse:(BOOL)pulse {
+    self.hex.text = hex.length ? hex : @"—";
+    if (!pulse) return;
+    /* 高包率时每包都放动画会变成抽搐，限频 0.5s 一跳 */
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - _lastPulse < 0.5) { self.pulse.hidden = NO; return; }
+    _lastPulse = now;
+    self.pulse.hidden = NO;
+    [self.pulse.layer removeAllAnimations];
+    CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+    a.fromValue = @1.0; a.toValue = @1.45;
+    a.duration = 0.12; a.autoreverses = YES;
+    [self.pulse.layer addAnimation:a forKey:@"p"];
+}
+@end
+
+/* ---------- settings ---------- */
+@interface SettingsVC : UIViewController <UITableViewDataSource>
+@property (nonatomic, strong) UITableView *table;
+@property (nonatomic, strong) UISwitch *relaySwitch;
+@property (nonatomic, strong) UIView *header;
+@end
+
+@implementation SettingsVC
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    CGFloat w = self.view.bounds.size.width;
+    self.view.backgroundColor = [UIColor colorWithRed:0.06 green:0.06 blue:0.10 alpha:1];
+
+    self.header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 60)];
+    self.header.backgroundColor = [UIColor colorWithRed:0.09 green:0.09 blue:0.15 alpha:1];
+    [self.view addSubview:self.header];
+
+    UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(20, 14, 240, 32)];
+    t.text = @"设置 · 日志";
+    t.font = [UIFont fontWithName:@"AvenirNext-Bold" size:20] ?: [UIFont boldSystemFontOfSize:20];
+    t.textColor = [UIColor whiteColor];
+    [self.header addSubview:t];
+
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeCustom];
+    close.tag = 99;
+    close.frame = CGRectMake(w - 96, 14, 76, 32);
+    [close setTitle:@"关闭 ✕" forState:UIControlStateNormal];
+    [close setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    close.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+    close.backgroundColor = [UIColor colorWithRed:0.25 green:0.5 blue:0.95 alpha:1];
+    close.layer.cornerRadius = 14;
+    [close addTarget:self action:@selector(done) forControlEvents:UIControlEventTouchUpInside];
+    [self.header addSubview:close];
+
+    self.relaySwitch = [[UISwitch alloc] initWithFrame:CGRectMake(20, 74, 60, 30)];
+    self.relaySwitch.on = gRelay;
+    [self.relaySwitch addTarget:self action:@selector(toggleRelay) forControlEvents:UIControlEventValueChanged];
+    [self.view addSubview:self.relaySwitch];
+    UILabel *rl = [[UILabel alloc] initWithFrame:CGRectMake(96, 78, w - 120, 24)];
+    rl.text = @"转发到 RetroArch 内的 relay";
+    rl.font = [UIFont systemFontOfSize:14];
+    rl.textColor = [UIColor colorWithWhite:0.8 alpha:1];
+    [self.view addSubview:rl];
+
+    UILabel *lt = [[UILabel alloc] initWithFrame:CGRectMake(20, 112, w - 40, 18)];
+    lt.text = @"事件日志（最新在上）";
+    lt.font = [UIFont systemFontOfSize:12];
+    lt.textColor = [UIColor colorWithWhite:0.45 alpha:1];
+    [self.view addSubview:lt];
+
+    self.table = [[UITableView alloc] initWithFrame:CGRectMake(0, 136, w, self.view.bounds.size.height - 136)
+                                               style:UITableViewStylePlain];
+    self.table.dataSource = self;
+    self.table.backgroundColor = [UIColor clearColor];
+    self.table.separatorStyle = UITableViewCellSeparatorStyleNone;
+    self.table.rowHeight = 26;
+    [self.view addSubview:self.table];
+
+    UISwipeGestureRecognizer *sw = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(done)];
+    sw.direction = UISwipeGestureRecognizerDirectionDown;
+    [self.view addGestureRecognizer:sw];
+
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reload) name:@"DsiPadUpdate" object:nil];
+}
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat w = self.view.bounds.size.width, h = self.view.bounds.size.height;
+    self.header.frame = CGRectMake(0, 0, w, 60);
+    self.table.frame = CGRectMake(0, 136, w, h - 136);
+    for (UIView *v in self.header.subviews) {
+        if (v.tag == 99) v.frame = CGRectMake(w - 96, 14, 76, 32);
+    }
+}
+
+- (void)toggleRelay { gRelay = self.relaySwitch.isOn; logLine(gRelay ? @"转发已开启 → relay" : @"转发已关闭"); }
+- (void)done {
+    id p = self.presentingViewController;
+    if (p) [p dismissViewControllerAnimated:YES completion:nil];
+    else [self dismissViewControllerAnimated:YES completion:nil];
+}
+- (void)reload { [self.table reloadData]; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return (NSInteger)gLog.count; }
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *c = [tv dequeueReusableCellWithIdentifier:@"l"];
+    if (!c) {
+        c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"l"];
+        c.backgroundColor = [UIColor clearColor];
+        c.textLabel.font = [UIFont fontWithName:@"Menlo" size:10] ?: [UIFont systemFontOfSize:10];
+        c.textLabel.textColor = [UIColor colorWithWhite:0.7 alpha:1];
+        c.selectionStyle = UITableViewCellSelectionStyleNone;
+    }
+    c.textLabel.text = gLog[ip.row];
+    return c;
+}
+@end
+
+/* ---------- home ---------- */
+@interface PadVC : UIViewController
+@property (nonatomic, strong) CAGradientLayer *bg;
+@property (nonatomic, strong) Pill *pJB, *pRA, *pDev;
+@property (nonatomic, strong) UIView *emptyWrap;
+@property (nonatomic, strong) UILabel *emptyLabel;
+@property (nonatomic, strong) NSMutableArray *radars;
+@property (nonatomic, strong) UIView *listWrap;
+@property (nonatomic, strong) NSMutableDictionary *cards;
+@property (nonatomic, strong) NSTimer *timer;
+@property (nonatomic, strong) UIButton *launch;
+@property (nonatomic, strong) UILabel *titleLabel, *subLabel, *emptyHint;
+@property (nonatomic, strong) UIButton *gear;
+@property (nonatomic, strong) UIImageView *core;
+@property (nonatomic, strong) CAGradientLayer *launchGrad;
+@property (nonatomic) CFTimeInterval lastRender;
+@end
+
+@implementation PadVC
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    gDevices = [NSMutableDictionary dictionary];
+    for (NSDictionary *d in [[NSUserDefaults standardUserDefaults] arrayForKey:@"dsipad.devices.v2"]) {
+        NSString *k = d[@"key"];
+        if (!k) continue;
+        NSMutableDictionary *m2 = [d mutableCopy];
+        m2[@"last"] = [NSDate dateWithTimeIntervalSince1970:[d[@"ts"] doubleValue]];
+        m2[@"n"] = d[@"n"] ?: @0;
+        gDevices[k] = m2;
+    }
+    gLog = [NSMutableArray array];
+    gRelay = YES;
+    self.cards = [NSMutableDictionary dictionary];
+    self.view.backgroundColor = [UIColor blackColor];
+
+    self.bg = [CAGradientLayer layer];
+    self.bg.colors = @[(id)[UIColor colorWithRed:0.03 green:0.08 blue:0.15 alpha:1].CGColor,
+                       (id)[UIColor colorWithRed:0.12 green:0.04 blue:0.20 alpha:1].CGColor,
+                       (id)[UIColor colorWithRed:0.02 green:0.02 blue:0.05 alpha:1].CGColor];
+    self.bg.startPoint = CGPointMake(0, 0); self.bg.endPoint = CGPointMake(1, 1);
+    [self.view.layer addSublayer:self.bg];
+
+    CGFloat w = self.view.bounds.size.width;
+
+    self.titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(24, 24, 240, 40)];
+    self.titleLabel.text = @"DsiPad";
+    self.titleLabel.font = [UIFont fontWithName:@"AvenirNext-Heavy" size:30] ?: [UIFont boldSystemFontOfSize:30];
+    self.titleLabel.textColor = [UIColor colorWithRed:0.55 green:0.92 blue:1 alpha:1];
+    [self.view addSubview:self.titleLabel];
+
+    self.subLabel = [[UILabel alloc] initWithFrame:CGRectMake(24, 62, 300, 16)];
+    self.subLabel.text = @"iPad4,4 · iOS 12.5.8";
+    self.subLabel.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
+    self.subLabel.textColor = [UIColor colorWithWhite:0.5 alpha:1];
+    [self.view addSubview:self.subLabel];
+
+    self.gear = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.gear.frame = CGRectMake(w - 62, 24, 44, 44);
+    [self.gear setTitle:@"⚙" forState:UIControlStateNormal];
+    self.gear.titleLabel.font = [UIFont systemFontOfSize:24];
+    [self.gear setTitleColor:[UIColor colorWithWhite:0.8 alpha:1] forState:UIControlStateNormal];
+    [self.gear addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.gear];
+
+    self.pJB = [[Pill alloc] initWithIcon:@"🛡" title:@"越狱"];
+    self.pJB.frame = CGRectMake(24, 104, 110, 34);
+    [self.view addSubview:self.pJB];
+
+    self.pRA = [[Pill alloc] initWithIcon:@"🕹" title:@"RA"];
+    self.pRA.frame = CGRectMake(142, 104, 110, 34);
+    [self.view addSubview:self.pRA];
+
+    self.pDev = [[Pill alloc] initWithIcon:@"📶" title:@"设备"];
+    self.pDev.frame = CGRectMake(260, 104, 110, 34);
+    [self.view addSubview:self.pDev];
+
+    CGFloat top = 158;
+    self.emptyWrap = [[UIView alloc] initWithFrame:CGRectMake(0, top, w, 300)];
+    [self.view addSubview:self.emptyWrap];
+
+    self.radars = [NSMutableArray array];
+    for (int i = 0; i < 3; i++) {
+        UIView *c = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 150, 150)];
+        c.center = CGPointMake(w / 2, 130);
+        c.layer.cornerRadius = 75;
+        c.layer.borderWidth = 1;
+        c.layer.borderColor = [UIColor colorWithRed:0.35 green:0.8 blue:1 alpha:0.35].CGColor;
+        c.userInteractionEnabled = NO;
+        [self.emptyWrap addSubview:c];
+        [self.radars addObject:c];
+    }
+    UIImageView *core = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 54, 54)];
+    self.core = core;
+    core.center = CGPointMake(w / 2, 130);
+    core.image = nil;
+    core.backgroundColor = [UIColor colorWithRed:0.2 green:0.6 blue:1 alpha:0.25];
+    core.layer.cornerRadius = 27;
+    core.layer.borderWidth = 1;
+    core.layer.borderColor = [UIColor colorWithRed:0.5 green:0.85 blue:1 alpha:0.8].CGColor;
+    [self.emptyWrap addSubview:core];
+    UILabel *ic = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 54, 54)];
+    ic.text = @"🎮"; ic.textAlignment = NSTextAlignmentCenter; ic.font = [UIFont systemFontOfSize:24];
+    [core addSubview:ic];
+
+    self.emptyLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 218, w, 22)];
+    self.emptyLabel.text = @"等待设备上线";
+    self.emptyLabel.textAlignment = NSTextAlignmentCenter;
+    self.emptyLabel.font = [UIFont fontWithName:@"AvenirNext-Medium" size:16] ?: [UIFont systemFontOfSize:16];
+    self.emptyLabel.textColor = [UIColor colorWithWhite:0.65 alpha:1];
+    [self.emptyWrap addSubview:self.emptyLabel];
+
+    self.emptyHint = [[UILabel alloc] initWithFrame:CGRectMake(0, 242, w, 18)];
+    self.emptyHint.text = @"UDP 9001 / 9000 · 收到首个报文后自动出现";
+    self.emptyHint.textAlignment = NSTextAlignmentCenter;
+    self.emptyHint.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
+    self.emptyHint.textColor = [UIColor colorWithWhite:0.4 alpha:1];
+    [self.emptyWrap addSubview:self.emptyHint];
+
+    self.listWrap = [[UIView alloc] initWithFrame:CGRectMake(0, top, w, 360)];
+    [self.view addSubview:self.listWrap];
+
+    self.launch = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.launch.frame = CGRectMake(24, self.view.bounds.size.height - 96, w - 48, 56);
+    [self.launch setTitle:@"▶  打开 RetroArch" forState:UIControlStateNormal];
+    self.launch.titleLabel.font = [UIFont fontWithName:@"AvenirNext-DemiBold" size:17] ?: [UIFont boldSystemFontOfSize:17];
+    [self.launch setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    self.launch.layer.cornerRadius = 28;
+    self.launch.layer.borderWidth = 1;
+    self.launch.layer.borderColor = [UIColor colorWithRed:0.45 green:0.75 blue:1 alpha:0.6].CGColor;
+    CAGradientLayer *gl = [CAGradientLayer layer];
+    gl.frame = self.launch.bounds;
+    gl.cornerRadius = 28;
+    gl.colors = @[(id)[UIColor colorWithRed:0.16 green:0.38 blue:0.85 alpha:0.85].CGColor,
+                  (id)[UIColor colorWithRed:0.42 green:0.18 blue:0.72 alpha:0.85].CGColor];
+    gl.startPoint = CGPointMake(0, 0); gl.endPoint = CGPointMake(1, 1);
+    [self.launch.layer insertSublayer:gl atIndex:0];
+    self.launchGrad = gl;
+    [self.launch addTarget:self action:@selector(tapLaunch) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.launch];
+
+    [self startRadar];
+    [self layoutUI];
+    startListener();
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(render) name:@"DsiPadUpdate" object:nil];
+    [self refreshPills];
+    self.timer = [NSTimer scheduledTimerWithTimeInterval:1.5 target:self selector:@selector(refreshPills) userInfo:nil repeats:YES];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    self.bg.frame = self.view.bounds;
+    [self layoutUI];
+}
+
+- (void)layoutUI {
+    CGFloat w = self.view.bounds.size.width, h = self.view.bounds.size.height;
+    self.titleLabel.frame = CGRectMake(24, 20, 240, 40);
+    self.subLabel.frame = CGRectMake(24, 58, 300, 16);
+    self.gear.frame = CGRectMake(w - 62, 22, 44, 44);
+
+    self.pJB.frame = CGRectMake(24, 82, 110, 34);
+    self.pRA.frame = CGRectMake(142, 82, 110, 34);
+    self.pDev.frame = CGRectMake(260, 82, 110, 34);
+    [self layoutPills];
+
+    CGFloat top = 132;
+    CGFloat bottomBar = 92;
+    self.emptyWrap.frame = CGRectMake(0, top, w, h - top - bottomBar);
+    CGPoint center = CGPointMake(w / 2, MIN(140, (h - top - bottomBar) / 2 - 30));
+    for (UIView *v in self.radars) v.center = center;
+    self.core.center = center;
+    self.emptyLabel.frame = CGRectMake(0, center.y + 76, w, 22);
+    self.emptyHint.frame = CGRectMake(0, center.y + 100, w, 18);
+
+    self.listWrap.frame = CGRectMake(0, top, w, h - top - bottomBar);
+    self.launch.frame = CGRectMake(24, h - 76, w - 48, 56);
+    self.launchGrad.frame = self.launch.bounds;
+    self.launchGrad.cornerRadius = 28;
+
+    /* 卡片宽度随屏幕变 */
+    for (NSString *k in self.cards) {
+        DevCard *c = self.cards[k];
+        CGRect f = c.frame; f.size.width = w - 48; c.frame = f;
+    }
+    self.lastRender = 0;
+    [self render];
+}
+- (void)tapLaunch { openApp(@"com.libretro.dist.RetroArch"); logLine(@"请求打开 RetroArch"); }
+
+- (void)forgetDevice:(NSString *)key {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"忘记这台设备？"
+                                                              message:key preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"忘记" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
+        [self.cards[key] removeFromSuperview];
+        [self.cards removeObjectForKey:key];
+        [gDevices removeObjectForKey:key];
+        logLine([NSString stringWithFormat:@"已忘记 %@", key]);
+        self.lastRender = 0;
+        [self render];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)startRadar {
+    for (int i = 0; i < self.radars.count; i++) {
+        UIView *v = self.radars[i];
+        CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+        a.fromValue = @0.45; a.toValue = @1.55;
+        a.duration = 3.0; a.beginTime = CACurrentMediaTime() + i * 1.0;
+        a.repeatCount = HUGE_VALF;
+        CABasicAnimation *o = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        o.fromValue = @0.55; o.toValue = @0.0; o.duration = 3.0;
+        o.beginTime = CACurrentMediaTime() + i * 1.0; o.repeatCount = HUGE_VALF;
+        [v.layer addAnimation:a forKey:@"s"];
+        [v.layer addAnimation:o forKey:@"o"];
+    }
+}
+
+- (void)openSettings {
+    SettingsVC *s = [[SettingsVC alloc] init];
+    s.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:s animated:YES completion:nil];
+}
+
+- (void)refreshPills {
+    int jb = isJailbroken();
+    BOOL raAlive = gRALast && -[gRALast timeIntervalSinceNow] < 4.0;
+    int pid = raAlive ? gRAPid : find_pid("RetroArch");
+
+
+    UIColor *green = [UIColor colorWithRed:0.3 green:0.9 blue:0.55 alpha:1];
+    UIColor *blue  = [UIColor colorWithRed:0.35 green:0.72 blue:1 alpha:1];
+    UIColor *amber = [UIColor colorWithRed:1 green:0.72 blue:0.3 alpha:1];
+
+    [self.pJB setOn:(jb > 0) color:green text:(jb > 0 ? @"已越狱" : @"未越狱")];
+    NSString *raText = pid > 0 ? [NSString stringWithFormat:@"RA %d", pid] : @"RA 未运行";
+    [self.pRA setOn:(pid > 0) color:blue text:raText];
+    [self.pDev setOn:(gDevices.count > 0) color:amber
+                 text:[NSString stringWithFormat:@"%lu 台", (unsigned long)gDevices.count]];
+    [self layoutPills];
+    [self render];
+
+    static int persistTick = 0;
+    if (++persistTick % 5 == 0) {
+        NSMutableArray *arr = [NSMutableArray array];
+        for (NSString *k in gDevices) {
+            NSDictionary *info = gDevices[k];
+            [arr addObject:@{@"key": k,
+                             @"ip": info[@"ip"] ?: @"?",
+                             @"sport": info[@"sport"] ?: @0,
+                             @"slot": info[@"slot"] ?: @1,
+                             @"n": info[@"n"] ?: @0,
+                             @"btn": info[@"btn"] ?: @0,
+                             @"ts": @([(info[@"last"] ?: [NSDate date]) timeIntervalSince1970])}];
+        }
+        [[NSUserDefaults standardUserDefaults] setObject:arr forKey:@"dsipad.devices.v2"];
+    }
+}
+- (void)layoutPills {
+    CGFloat x = 24;
+    for (Pill *p in @[self.pJB, self.pRA, self.pDev]) {
+        CGRect f = p.frame; f.origin.x = x; p.frame = f;
+        x += f.size.width + 8;
+    }
+}
+
+- (void)render {
+    @try {
+        [self renderInner];
+    } @catch (NSException *e) {
+        logLine([NSString stringWithFormat:@"!! render 异常 %@: %@", e.name, e.reason]);
+    }
+}
+
+- (void)renderInner {
+    /* 60Hz 报文时别每次重排，压到 ~8fps */
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - self.lastRender < 0.12) return;
+    self.lastRender = now;
+    if (gDevices.count == 0) {
+        self.emptyWrap.hidden = NO;
+        self.listWrap.hidden = YES;
+        return;
+    }
+    self.emptyWrap.hidden = YES;
+    self.listWrap.hidden = NO;
+
+    CGFloat w = self.view.bounds.size.width;
+    NSArray *ips = [gDevices.allKeys sortedArrayUsingComparator:^(id a, id b) {
+        int sa = [gDevices[a][@"slot"] intValue], sb = [gDevices[b][@"slot"] intValue];
+        if (sa != sb) return sa < sb ? NSOrderedAscending : NSOrderedDescending;
+        return [(NSString *)a compare:(NSString *)b];
+    }];
+    CGFloat y = 6;
+    for (NSString *ip in ips) {
+        DevCard *c = self.cards[ip];
+        if (!c) {
+            c = [[DevCard alloc] initWithFrame:CGRectMake(24, y, w - 48, 200) ip:ip];
+            c.ipKey = ip;
+            c.alpha = 0;
+            [self.listWrap addSubview:c];
+            self.cards[ip] = c;
+            c.transform = (CGAffineTransform){1, 0, 0, 1, 0, 8};
+            [UIView animateWithDuration:0.3 animations:^{ c.alpha = 1; c.transform = (CGAffineTransform){1, 0, 0, 1, 0, 0}; }];
+        }
+        NSDictionary *info = gDevices[ip];
+        c.frame = CGRectMake(24, y, w - 48, 200);
+        double age = -[info[@"last"] timeIntervalSinceNow];
+        int slot = [info[@"slot"] intValue];
+        BOOL online = age < 3.0;
+        NSString *tag = info[@"srcTag"] ?: @"";
+        c.badge.text = tag.length ? [NSString stringWithFormat:@"P%d %@", slot ? slot : 1, tag]
+                                  : [NSString stringWithFormat:@"P%d", slot ? slot : 1];
+        c.ip.text = @"";   /* 全部来自本机镜像，IP 恒为 127.0.0.1，没有意义 */
+        double rtt = [info[@"rtt"] doubleValue];
+        if (online) {
+            c.meta.text = (rtt > 0)
+                ? [NSString stringWithFormat:@"在线 · %d 次变化 · 延时 %.1f ms", [info[@"n"] intValue], rtt]
+                : [NSString stringWithFormat:@"在线 · %d 次变化 · 延时 —", [info[@"n"] intValue]];
+        }
+        else
+            c.meta.text = [NSString stringWithFormat:@"离线 · 最后 %.0f 秒前 · %d 次变化 · 延时 —", age, [info[@"n"] intValue]];
+        [c setHexText:info[@"hex"] pulse:(online && age < 0.4)];
+        [c setOnline:online];
+        [c setButtons:[info[@"btn"] intValue]];
+        [c setDpadX:[info[@"fA"] intValue] y:[info[@"fB"] intValue]];
+        [c setStickX:[info[@"lx"] doubleValue] y:[info[@"ly"] doubleValue]];
+        [c setTraffic:(info[@"bars"] ?: @[])];
+        [c setLatency:rtt online:online];
+        NSString *kkey = ip;
+        c.onForget = ^{ [self forgetDevice:kkey]; };
+        y += 208;
+    }
+    NSMutableArray *gone = [NSMutableArray array];
+    for (NSString *ip in self.cards) {
+        if (!gDevices[ip]) [gone addObject:ip];
+    }
+    for (NSString *ip in gone) {
+        [self.cards[ip] removeFromSuperview];
+        [self.cards removeObjectForKey:ip];
+    }
+}
+
+@end
+
+@interface AppDelegate : UIResponder <UIApplicationDelegate>
+@property (nonatomic, strong) UIWindow *window;
+@end
+@implementation AppDelegate
+- (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)o {
+    self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
+    self.window.rootViewController = [[PadVC alloc] init];
+    [[UIApplication sharedApplication] setIdleTimerDisabled:YES];
+    startLatencyProbe();
+    [self.window makeKeyAndVisible];
+    return YES;
+}
+- (void)applicationDidEnterBackground:(UIApplication *)app {
+    logLine(@"进入后台");
+}
+- (void)applicationWillEnterForeground:(UIApplication *)app {
+    logLine(@"回到前台");
+}
+@end
+
+int main(int argc, char *argv[]) {
+    @autoreleasepool { return UIApplicationMain(argc, argv, nil, NSStringFromClass([AppDelegate class])); }
+}
+
+

@@ -1,0 +1,26 @@
+# dsipadd（iPad 端数据面守护进程）
+
+由 launchd 常驻拉起，绑定 `9000` 收安卓报文：一路原样送 `127.0.0.1:9003`（rdmfi），一路加 `@<来源IP>#` 前缀镜像到 `127.0.0.1:9009`（DsiPad 界面）。只处理 `DS4P` 报文。
+
+## 编译
+
+```sh
+clang -O2 -o dsipadd dsipadd.c
+```
+
+## 安装为 LaunchDaemon
+
+```sh
+cp dsipadd /chimera/demo/dsipadd
+ldid -S -S/chimera/demo/ent3.plist /chimera/demo/dsipadd     # 必须在最终路径上签名
+cp com.jamlee.dsipadd.plist /Library/LaunchDaemons/
+launchctl unload /Library/LaunchDaemons/com.jamlee.dsipadd.plist 2>/dev/null
+launchctl load -w /Library/LaunchDaemons/com.jamlee.dsipadd.plist
+launchctl list | grep dsipadd      # 应为 <pid> 0 com.jamlee.dsipadd
+```
+
+排错：
+
+- `launchctl list` 显示 `-  -9` 且没有进程 → 二进制签名没落在最终文件上，重新 `ldid` 后重载。
+- 日志 `bind 9000 失败 errno=48` → 端口被 DsiPad 旧实例占着，先 `killall -9 DsiPad`。
+- 运行日志 `/chimera/demo/dsipadd.log`，每 200 包记一行 `转发 #N →9003+9009`。
