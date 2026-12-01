@@ -8,7 +8,7 @@
 //   - @available(iOS 12.1) 会读 leftThumbstickButton/rightThumbstickButton.pressed
 //   - iOS<13 register 只设 controllerPausedHandler（Start/Select 靠这个回调出脉冲）
 //
-// 输入来源：局域网 UDP 9000
+// 输入来源：本机 UDP 9003（DsiPad 在 9000 收包后转发过来）
 //   DS4P <port> <seq> <bits_hex> <lx> <ly> <rx> <ry> <l2> <r2> <hatX> <hatY>
 //   兼容旧格式 DS4 <seq> <bits> <lx> <ly> <rx> <ry> <l2> <r2> <hatX> <hatY>（按 port 0）
 // 端口按“首次收到包”动态创建，避免给 RetroArch 塞 4 个空手柄。
@@ -29,7 +29,7 @@
 #import <sys/stat.h>
 #import <pthread.h>
 
-#define UDP_PORT   9000
+#define UDP_PORT   9003
 #define N_PORTS    4
 #define STALL_SEC  15
 
@@ -350,8 +350,11 @@ static void (^gPaused[N_PORTS])(id);
 typedef NSArray *(*CtrlIMP)(id, SEL);
 static CtrlIMP gOrigControllers;
 
+static volatile int gQueries;
+
 static NSArray *rd_controllers_imp(id self, SEL _cmd)
 {
+    gQueries++;
     NSArray *real = gOrigControllers ? gOrigControllers(self, _cmd) : nil;
     if (!gUseFake) return real;
 
@@ -475,16 +478,12 @@ static void rd_udp_thread(void)
 static void rd_watchdog(void)
 {
     time_t t0 = time(NULL);
-    int reported = 0;
     for (;;) {
-        sleep(2);
+        sleep(5);
         if (!gUseFake) continue;
-        if (!reported) {
-            RDLog("[v5] watchdog: %.0fs，读取计数 %d/%d/%d/%d",
-                  (double)(time(NULL) - t0),
-                  gPorts[0].reads, gPorts[1].reads, gPorts[2].reads, gPorts[3].reads);
-            reported = 1;
-        }
+        RDLog("[v5] watchdog: %.0fs，读取计数 %d/%d/%d/%d，controllers 查询 %d",
+              (double)(time(NULL) - t0),
+              gPorts[0].reads, gPorts[1].reads, gPorts[2].reads, gPorts[3].reads, gQueries);
         int any = 0;
         for (int p = 0; p < N_PORTS; p++) {
             if (gPorts[p].have) any = 1;
@@ -498,11 +497,7 @@ static void rd_watchdog(void)
             if (gPorts[p].reads > 0) stall = 0;
         }
         if (stall && (time(NULL) - t0) > STALL_SEC) {
-            RDLog("[v5] watchdog: %ds 内无读取，回滚 probe", STALL_SEC);
-            gUseFake = 0;
-            for (int p = 0; p < N_PORTS; p++) gCtls[p] = nil;
-            rd_write_mode(@"probe");
-            return;
+            RDLog("[v5] 注意：%ds 无读取，但保留 fake（回滚会让手柄消失）", STALL_SEC);
         }
     }
 }
@@ -559,7 +554,22 @@ static void rdmfi_init(void)
 
     if ([mode isEqualToString:@"fake"]) {
         gUseFake = 1;
-        RDLog("[v5] fake 已启用，等待各端口首包后动态创建手柄");
+        /* 关键：RetroArch 的 mfi 驱动在初始化时缓存控制器列表，
+           等首包才创建就太晚了，所以启动先把 P1/P2 建出来并反复补通知 */
+        for (int p = 0; p < 2; p++) {
+            if (!gCtls[p]) {
+                gCtls[p] = [[RDController alloc] initPort:p];
+                RDLog("[v5] 启动预建 P%d 假手柄", p + 1);
+            }
+        }
+        for (double d = 1.0; d <= 9.0; d += 1.5) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                rd_post_connect(0);
+                rd_post_connect(1);
+            });
+        }
+        RDLog("[v5] fake 已启用（预建 P1/P2）");
         rd_spawn(rd_watchdog);
     } else {
         RDLog("[v5] probe：只挂钩与收包");

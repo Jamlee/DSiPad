@@ -18,6 +18,7 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
     private String ip;
     private int udpPort;
     private volatile int bits, hatX, hatY;
+    private volatile float lx, ly;
     private volatile boolean running = true;
     private final java.util.concurrent.atomic.AtomicLong seq =
             new java.util.concurrent.atomic.AtomicLong();
@@ -50,41 +51,77 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
 
+        /* 顶部并排：操控切换 + 退出 */
+        android.widget.LinearLayout bar = new android.widget.LinearLayout(this);
+        bar.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        bar.setGravity(android.view.Gravity.CENTER);
+
+        final TextView modeBtn = Ui.button(this, "\u6447\u6746", false);
+        modeBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                int m = pad.getMode() == PadView.MODE_STICK ? PadView.MODE_DPAD : PadView.MODE_STICK;
+                pad.setMode(m);
+                modeBtn.setText(m == PadView.MODE_STICK ? "\u6447\u6746" : "\u5341\u5b57");
+            }
+        });
+
         TextView exit = Ui.button(this, "\u9000\u51fa", false);
         exit.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { finish(); }
         });
-        FrameLayout.LayoutParams elp = new FrameLayout.LayoutParams(
-                Ui.dp(this, 108), Ui.dp(this, 40));
-        elp.gravity = android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL;
-        elp.topMargin = Ui.dp(this, 12);
-        root.addView(exit, elp);
+
+        bar.addView(modeBtn, new android.widget.LinearLayout.LayoutParams(
+                Ui.dp(this, 96), Ui.dp(this, 40)));
+        android.widget.LinearLayout.LayoutParams gap = new android.widget.LinearLayout.LayoutParams(
+                Ui.dp(this, 10), 1);
+        bar.addView(new View(this), gap);
+        bar.addView(exit, new android.widget.LinearLayout.LayoutParams(
+                Ui.dp(this, 96), Ui.dp(this, 40)));
+
+        FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 40));
+        barLp.gravity = android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL;
+        barLp.topMargin = Ui.dp(this, 12);
+        root.addView(bar, barLp);
 
         setContentView(root);
         startSender();
     }
 
     @Override
-    public void onState(int b, int hx, int hy) {
-        bits = b; hatX = hx; hatY = hy;
+    public void onState(int b, int hx, int hy, float ax, float ay) {
+        bits = b; hatX = hx; hatY = hy; lx = ax; ly = ay;
     }
 
     private void startSender() {
         new Thread(new Runnable() {
             public void run() {
                 try (DatagramSocket s = new DatagramSocket()) {
+                    String lastState = null;
+                    long lastMs = 0;
+                    InetAddress dst = InetAddress.getByName(ip);
                     while (running) {
-                        String msg = "DS4P " + port + " " + seq.getAndIncrement() + " "
-                                + Integer.toHexString(bits) + " 0.000 0.000 0.000 0.000 "
-                                + "0.000 0.000 " + hatX + " " + hatY;
-                        byte[] out = msg.getBytes();
-                        s.send(new DatagramPacket(out, out.length,
-                                InetAddress.getByName(ip), udpPort));
+                        String state = Integer.toHexString(bits) + " "
+                                + fmt(lx) + " " + fmt(ly) + " 0.000 0.000 0.000 0.000 "
+                                + hatX + " " + hatY;
+                        long now = System.currentTimeMillis();
+                        /* 只在状态变化时发；静止时 1 秒一次心跳，够 iPad 判在线 */
+                        if (!state.equals(lastState) || now - lastMs >= 1000) {
+                            String msg = "DS4P " + port + " " + seq.getAndIncrement() + " " + state + " V";
+                            byte[] out = msg.getBytes();
+                            s.send(new DatagramPacket(out, out.length, dst, udpPort));
+                            lastState = state;
+                            lastMs = now;
+                        }
                         Thread.sleep(16);
                     }
                 } catch (Exception ignored) { }
             }
         }).start();
+    }
+
+    private static String fmt(float v) {
+        return String.format(java.util.Locale.US, "%.3f", v);
     }
 
     @Override

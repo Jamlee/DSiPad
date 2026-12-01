@@ -13,21 +13,30 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 全屏虚拟手柄：左侧十字键、右侧 ○△□✕、上方 L1/R1、下方 START/SELECT。
- * 多点触控，纯几何绘制，暗色半透明，按下去亮蓝。
+ * 全屏虚拟手柄：右侧 ○△□✕、上方 L1/R1、下方 START/SELECT。
+ * 左侧是「摇杆 / 十字」二选一的操控区，由顶部切换按钮决定当前用哪个。
  *
- * 命中编码：100..103 十字键上下左右；0..3 面键；4/5 L1/R1；10/11 START/SELECT。
+ * 摇杆手感（王者荣耀式）：
+ * 1. 按下即定位，底盘跟着手指走；
+ * 2. 认领后绑定 pointerId，滑出圆圈也不脱离；
+ * 3. 越界只限幅，不回弹归零；死区按合向量扣。
  */
 public class PadView extends View {
 
     public interface Listener {
-        void onState(int bits, int hatX, int hatY);
+        void onState(int bits, int hatX, int hatY, float lx, float ly);
     }
 
-    private static final int BIT_X = 0, BIT_O = 1, BIT_TRI = 2, BIT_SQ = 3;
+    public static final int MODE_STICK = 0;
+    public static final int MODE_DPAD = 1;
+
+    private static final int BIT_TRI = 0, BIT_O = 1, BIT_X = 2, BIT_SQ = 3;
     private static final int BIT_L1 = 4, BIT_R1 = 5, BIT_START = 10, BIT_SEL = 11;
 
     private static final int DPAD_UP = 100, DPAD_DOWN = 101, DPAD_LEFT = 102, DPAD_RIGHT = 103;
+    private static final int STICK = 200;
+
+    private static final float DEAD = 0.12f;
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -35,14 +44,23 @@ public class PadView extends View {
     private final Path path = new Path();
 
     private final Map<Integer, Integer> pointerCode = new HashMap<>();
+    private final Map<Integer, float[]> pointerPos = new HashMap<>();
 
-    private float dpadX, dpadY, dpadR;
+    private int mode = MODE_STICK;
+
+    /* 摇杆：home 是没事时停在哪，origin 是这次落指的位置 */
+    private int stickPtr = -1;
+    private float stickHomeX, stickHomeY, stickOX, stickOY;
+
+    private float dpadX, dpadY, dpadR, stickR;
+    private float zoneL, zoneT, zoneR, zoneB;
     private final RectF[] face = new RectF[4];
     private final RectF l1 = new RectF(), r1 = new RectF();
     private final RectF start = new RectF(), sel = new RectF();
 
     private Listener listener;
     private int bits, hatX, hatY;
+    private float lx, ly;
 
     public PadView(Context c, Listener l) {
         super(c);
@@ -54,18 +72,45 @@ public class PadView extends View {
         setBackgroundColor(Color.TRANSPARENT);
     }
 
+    /** 切换左侧操控区：摇杆 ↔ 十字，二选一 */
+    public void setMode(int m) {
+        if (m != MODE_STICK && m != MODE_DPAD) return;
+        mode = m;
+        /* 切换时清掉残留按压，避免切过去还挂着一个方向 */
+        pointerCode.clear();
+        pointerPos.clear();
+        stickPtr = -1;
+        stickOX = stickHomeX;
+        stickOY = stickHomeY;
+        bits = 0; hatX = 0; hatY = 0; lx = 0; ly = 0;
+        if (listener != null) listener.onState(0, 0, 0, 0, 0);
+        invalidate();
+    }
+
+    public int getMode() { return mode; }
+
     @Override
     protected void onSizeChanged(int w, int h, int ow, int oh) {
         float u = (float) h;
         text.setTextSize(u * 0.070f);
         stroke.setStrokeWidth(u * 0.007f);
 
-        /* 左：十字键 */
-        dpadR = u * 0.315f;
-        dpadX = w * 0.155f;
-        dpadY = h * 0.60f;
+        stickR = u * 0.170f;
+        stickHomeX = w * 0.180f;
+        stickHomeY = h * 0.52f;
+        stickOX = stickHomeX;
+        stickOY = stickHomeY;
 
-        /* 右：面键十字布局 */
+        /* 左侧整块都归操控区，摇杆按下即定位，不必点中小圆圈 */
+        zoneL = 0;
+        zoneT = h * 0.16f;
+        zoneR = w * 0.46f;
+        zoneB = h * 0.94f;
+
+        dpadR = u * 0.200f;
+        dpadX = w * 0.180f;
+        dpadY = h * 0.52f;
+
         float br = u * 0.088f;
         float off = u * 0.185f;
         float cx = w * 0.825f, cy = h * 0.56f;
@@ -74,16 +119,13 @@ public class PadView extends View {
         face[BIT_X]   = box(cx, cy + off, br);
         face[BIT_SQ]  = box(cx - off, cy, br);
 
-        /* 上：L1 / R1 */
-        /* 上：L1 贴左上角，R1 贴右上角 */
         float bw = u * 0.20f, bh = u * 0.115f;
         l1.set(w * 0.10f - bw / 2, h * 0.07f, w * 0.10f + bw / 2, h * 0.07f + bh);
         r1.set(w * 0.94f - bw / 2, h * 0.07f, w * 0.94f + bw / 2, h * 0.07f + bh);
 
-        /* 下：SELECT / START */
         float sw = u * 0.165f, sh = u * 0.098f;
-        sel.set(w * 0.375f - sw / 2, h * 0.86f - sh / 2, w * 0.375f + sw / 2, h * 0.86f + sh / 2);
-        start.set(w * 0.555f - sw / 2, h * 0.86f - sh / 2, w * 0.555f + sw / 2, h * 0.86f + sh / 2);
+        sel.set(w * 0.375f - sw / 2, h * 0.90f - sh / 2, w * 0.375f + sw / 2, h * 0.90f + sh / 2);
+        start.set(w * 0.555f - sw / 2, h * 0.90f - sh / 2, w * 0.555f + sw / 2, h * 0.90f + sh / 2);
     }
 
     private RectF box(float cx, float cy, float r) {
@@ -92,16 +134,8 @@ public class PadView extends View {
 
     @Override
     protected void onDraw(Canvas c) {
-        fill.setColor(0x14FFFFFF);
-        c.drawCircle(dpadX, dpadY, dpadR, fill);
-        c.drawCircle(dpadX, dpadY, dpadR, stroke);
-        fill.setStyle(Paint.Style.FILL);
-        stroke.setStyle(Paint.Style.STROKE);
-
-        drawDpad(c, DPAD_UP);
-        drawDpad(c, DPAD_DOWN);
-        drawDpad(c, DPAD_LEFT);
-        drawDpad(c, DPAD_RIGHT);
+        if (mode == MODE_STICK) drawStick(c);
+        else drawDpadPad(c);
 
         drawFace(c, BIT_TRI, "\u25B3");
         drawFace(c, BIT_O, "\u25CB");
@@ -112,6 +146,53 @@ public class PadView extends View {
         drawPill(c, r1, "R1", isOn(BIT_R1));
         drawPill(c, sel, "SELECT", isOn(BIT_SEL));
         drawPill(c, start, "START", isOn(BIT_START));
+    }
+
+    private void drawStick(Canvas c) {
+        boolean held = stickPtr >= 0;
+        float bx = held ? stickOX : stickHomeX;
+        float by = held ? stickOY : stickHomeY;
+
+        fill.setStyle(Paint.Style.FILL);
+        fill.setColor(held ? 0x18FFFFFF : 0x10FFFFFF);
+        c.drawCircle(bx, by, stickR, fill);
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setColor(held ? 0xBBFFFFFF : 0x99FFFFFF);
+        c.drawCircle(bx, by, stickR, stroke);
+        c.drawCircle(bx, by, stickR * 0.55f, stroke);
+
+        float kx = bx + lx * stickR * 0.62f;
+        float ky = by + ly * stickR * 0.62f;
+
+        if (held) {
+            stroke.setColor(0x554C8DFF);
+            c.drawLine(bx, by, kx, ky, stroke);
+            stroke.setColor(0xBBFFFFFF);
+        }
+
+        Paint knob = new Paint(Paint.ANTI_ALIAS_FLAG);
+        knob.setStyle(Paint.Style.FILL);
+        knob.setColor(0xFF4C8DFF);
+        c.drawCircle(kx, ky, stickR * 0.30f, knob);
+        Paint kn = new Paint(Paint.ANTI_ALIAS_FLAG);
+        kn.setStyle(Paint.Style.STROKE);
+        kn.setStrokeWidth(stroke.getStrokeWidth());
+        kn.setColor(0xFF8FBEFF);
+        c.drawCircle(kx, ky, stickR * 0.30f, kn);
+    }
+
+    private void drawDpadPad(Canvas c) {
+        fill.setStyle(Paint.Style.FILL);
+        fill.setColor(0x14FFFFFF);
+        c.drawCircle(dpadX, dpadY, dpadR, fill);
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setColor(0x99FFFFFF);
+        c.drawCircle(dpadX, dpadY, dpadR, stroke);
+
+        drawDpad(c, DPAD_UP);
+        drawDpad(c, DPAD_DOWN);
+        drawDpad(c, DPAD_LEFT);
+        drawDpad(c, DPAD_RIGHT);
     }
 
     private boolean isOn(int bit) { return ((bits >> bit) & 1) != 0; }
@@ -187,21 +268,45 @@ public class PadView extends View {
     public boolean onTouchEvent(MotionEvent e) {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-            case MotionEvent.ACTION_POINTER_DOWN:
-                pointerCode.put(e.getPointerId(e.getActionIndex()),
-                        hit(e.getX(e.getActionIndex()), e.getY(e.getActionIndex())));
+            case MotionEvent.ACTION_POINTER_DOWN: {
+                int idx = e.getActionIndex();
+                int id = e.getPointerId(idx);
+                float x = e.getX(idx), y = e.getY(idx);
+                pointerPos.put(id, new float[] { x, y });
+
+                int code = hit(x, y);
+                if (code == STICK && stickPtr < 0) {
+                    stickPtr = id;
+                    stickOX = clamp(x, stickR * 0.5f, getWidth() - stickR * 0.5f);
+                    stickOY = clamp(y, stickR * 0.5f, getHeight() - stickR * 0.5f);
+                }
+                pointerCode.put(id, code);
                 break;
-            case MotionEvent.ACTION_MOVE:
-                for (int i = 0; i < e.getPointerCount(); i++) {
-                    pointerCode.put(e.getPointerId(i), hit(e.getX(i), e.getY(i)));
+            }
+            case MotionEvent.ACTION_MOVE: {
+                /* 只更新坐标，不改认领关系——这是“不拉脱”的关键 */
+                for (int i = 0; i < e.getPointerCount(); i++)
+                    pointerPos.put(e.getPointerId(i), new float[] { e.getX(i), e.getY(i) });
+                break;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP: {
+                int id = e.getPointerId(e.getActionIndex());
+                pointerPos.remove(id);
+                pointerCode.remove(id);
+                if (id == stickPtr) {
+                    stickPtr = -1;
+                    stickOX = stickHomeX;
+                    stickOY = stickHomeY;
                 }
                 break;
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_POINTER_UP:
-                pointerCode.remove(e.getPointerId(e.getActionIndex()));
-                break;
+            }
             case MotionEvent.ACTION_CANCEL:
                 pointerCode.clear();
+                pointerPos.clear();
+                stickPtr = -1;
+                stickOX = stickHomeX;
+                stickOY = stickHomeY;
                 break;
         }
         recompute();
@@ -209,26 +314,47 @@ public class PadView extends View {
         return true;
     }
 
+    private static float clamp(float v, float lo, float hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
+    }
+
     private int hit(float x, float y) {
-        float dx = x - dpadX, dy = y - dpadY;
-        if (dx * dx + dy * dy <= dpadR * dpadR) {
-            if (Math.abs(dx) > Math.abs(dy)) return dx < 0 ? DPAD_LEFT : DPAD_RIGHT;
-            return dy < 0 ? DPAD_UP : DPAD_DOWN;
-        }
         for (int i = 0; i < 4; i++)
             if (face[i] != null && face[i].contains(x, y)) return i;
         if (l1.contains(x, y)) return BIT_L1;
         if (r1.contains(x, y)) return BIT_R1;
         if (start.contains(x, y)) return BIT_START;
         if (sel.contains(x, y)) return BIT_SEL;
+
+        if (x >= zoneL && x <= zoneR && y >= zoneT && y <= zoneB) {
+            if (mode == MODE_STICK) return STICK;
+            float dx = x - dpadX, dy = y - dpadY;
+            if (Math.abs(dx) > Math.abs(dy)) return dx < 0 ? DPAD_LEFT : DPAD_RIGHT;
+            return dy < 0 ? DPAD_UP : DPAD_DOWN;
+        }
         return -1;
     }
 
     private void recompute() {
         int b = 0, hx = 0, hy = 0;
-        for (Integer code : pointerCode.values()) {
-            if (code == null || code < 0) continue;
-            if (code == DPAD_UP) hy = -1;
+        float ax = 0, ay = 0;
+        for (Map.Entry<Integer, Integer> en : pointerCode.entrySet()) {
+            int code = en.getValue();
+            if (code < 0) continue;
+            if (code == STICK) {
+                float[] p = pointerPos.get(en.getKey());
+                if (p == null) continue;
+                float dx = p[0] - stickOX;
+                float dy = p[1] - stickOY;
+                float len = (float) Math.hypot(dx, dy);
+                if (len < 1) continue;
+                float mag = Math.min(1.0f, len / (stickR * 0.75f));
+                if (mag < DEAD) { ax = 0; ay = 0; continue; }
+                /* 死区按合向量扣，方向不变，斜向不会被压成直角 */
+                float out = (mag - DEAD) / (1 - DEAD);
+                ax = dx / len * out;
+                ay = dy / len * out;
+            } else if (code == DPAD_UP) hy = -1;
             else if (code == DPAD_DOWN) hy = 1;
             else if (code == DPAD_LEFT) hx = -1;
             else if (code == DPAD_RIGHT) hx = 1;
@@ -237,6 +363,8 @@ public class PadView extends View {
         bits = b;
         hatX = hx;
         hatY = hy;
-        if (listener != null) listener.onState(bits, hatX, hatY);
+        lx = ax;
+        ly = ay;
+        if (listener != null) listener.onState(bits, hatX, hatY, lx, ly);
     }
 }
