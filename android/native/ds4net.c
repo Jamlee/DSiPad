@@ -123,9 +123,6 @@ static unsigned int pack_bits(Pad *p)
         if (b >= 0 && b < 32 && ((src >> b) & 1u))
             out |= (1u << t);
     }
-    if (p->hatY < 0) out |= (1u << 29);
-    if (p->hatY > 0) out |= (1u << 30);
-    if (p->hatX < 0) out |= (1u << 31);
     return out;
 }
 
@@ -482,7 +479,7 @@ static void *ctrl_thread(void *arg)
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_addr.s_addr = htonl(INADDR_ANY);   /* 对外监听，iPad 才能发 PING 量延时 */
     a.sin_port = htons(CTRL_PORT);
     if (bind(fd, (struct sockaddr *)&a, sizeof(a)) < 0) {
         fprintf(stderr, "控制端口 %d 绑定失败（已有实例在跑？）\n", CTRL_PORT);
@@ -523,6 +520,8 @@ static void *send_thread(void *arg)
     (void)arg;
     long seq = 0;
     time_t last = time(NULL);
+    static char lastSent[MAXP][200];
+    static long lastMs[MAXP];
 
     while (1) {
         char ip[64];
@@ -538,22 +537,49 @@ static void *send_thread(void *arg)
         addr.sin_port = htons(port);
         inet_pton(AF_INET, ip, &addr.sin_addr);
 
+        /* 先应答可能到达的 PING（同一端口，非阻塞） */
+        {
+            char in[64];
+            struct sockaddr_in frm;
+            socklen_t fl = sizeof(frm);
+            ssize_t rn;
+            char rep[4096];
+            while ((rn = recvfrom(gSock, in, sizeof(in) - 1, 0, (struct sockaddr *)&frm, &fl)) > 0) {
+                in[rn] = 0;
+                if (!strncmp(in, "PING", 4)) {
+                    build_status(rep, sizeof(rep));
+                    sendto(gSock, rep, strlen(rep), 0, (struct sockaddr *)&frm, fl);
+                }
+            }
+        }
+
         char buf[200];
         if (gRun)
         for (int s = 0; s < MAXP; s++) {
             Pad *pd = &gPads[s];
             if (!pd->present || pd->port < 1) continue;
 
-            snprintf(buf, sizeof(buf),
-                     "DS4P %d %ld %x %.3f %.3f %.3f %.3f %.3f %.3f %d %d",
-                     pd->port - 1, seq,
+            char state[160];
+            snprintf(state, sizeof(state),
+                     "%x %.3f %.3f %.3f %.3f %.3f %.3f %d %d",
                      pack_bits(pd),
                      norm_stick(&pd->ax,  pd->lx), norm_stick(&pd->ay,  pd->ly),
                      norm_stick(&pd->arx, pd->rx), norm_stick(&pd->ary, pd->ry),
                      norm_trigger(&pd->az, pd->l2), norm_trigger(&pd->arz, pd->r2),
                      pd->hatX, pd->hatY);
-            sendto(gSock, buf, strlen(buf), 0, (struct sockaddr *)&addr, sizeof(addr));
-            pd->pkts++;
+            snprintf(buf, sizeof(buf), "DS4P %d %ld %s K",
+                     pd->port - 1, seq, state);
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            long ms = (long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+
+            /* 只在状态变化时发包；静止时每 1000ms 一次心跳，够 DsiPad 判在线 */
+            if (strcmp(state, lastSent[s]) != 0 || ms - lastMs[s] >= 1000) {
+                sendto(gSock, buf, strlen(buf), 0, (struct sockaddr *)&addr, sizeof(addr));
+                pd->pkts++;
+                snprintf(lastSent[s], sizeof(lastSent[s]), "%s", state);
+                lastMs[s] = ms;
+            }
         }
         seq++;
 
@@ -584,6 +610,20 @@ int main(int argc, char **argv)
     for (int s = 0; s < MAXP; s++) gPads[s].fd = -1;
 
     gSock = socket(AF_INET, SOCK_DGRAM, 0);
+    /* 数据口也是控制口：iPad 往 9000 打 PING，这里就地回 STATUS，
+       这样探针和手柄数据共用同一个端口，不需要额外的 9101 */
+    {
+        struct sockaddr_in da;
+        memset(&da, 0, sizeof(da));
+        da.sin_family = AF_INET;
+        da.sin_addr.s_addr = htonl(INADDR_ANY);
+        da.sin_port = htons(9000);
+        if (bind(gSock, (struct sockaddr *)&da, sizeof(da)) < 0)
+            logf("数据口 9000 绑定失败: %s", strerror(errno));
+        else
+            logf("数据口 9000 就绪（兼作答 PING）");
+    }
+    fcntl(gSock, F_SETFL, fcntl(gSock, F_GETFL, 0) | O_NONBLOCK);
     gRunning = 1;
 
     pthread_t ct, mt, st;
