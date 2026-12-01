@@ -10,6 +10,11 @@
 - 排障：[docs/troubleshooting.md](docs/troubleshooting.md)
 - 变更记录：[CHANGELOG.md](CHANGELOG.md)
 
+仓库里的 iOS 端由两部分组成，各自有单独的编译/安装说明：
+
+- 界面 App：`ios/DsiPad/` —— 拉起 RetroArch、设备卡片、流量与延时
+- 数据面守护进程：`ios/dsipadd/` —— launchd 常驻，收包后分发到 rdmfi 与界面
+
 ---
 
 ## 快速上手（TL;DR）
