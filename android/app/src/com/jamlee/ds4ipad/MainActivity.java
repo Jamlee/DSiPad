@@ -277,7 +277,7 @@ public class MainActivity extends Activity {
             return;
         }
         final String prefix = my.substring(0, my.lastIndexOf('.') + 1);
-        Toast.makeText(this, L.s("正在扫描 ", "Scanning ") + prefix + "0/24 …", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, L.s("正在扫描局域网…", "Scanning your network…"), Toast.LENGTH_SHORT).show();
         new Thread(new Runnable() {
             public void run() {
                 final List<String> ips = new ArrayList<>();
@@ -322,8 +322,11 @@ public class MainActivity extends Activity {
             return;
         }
         final String[] items = new String[ips.size()];
-        for (int i = 0; i < ips.size(); i++)
-            items[i] = ips.get(i) + "   " + names.get(ips.get(i));
+        /* 只给人看设备名，IP 是给程序用的，别摆在界面上 */
+        for (int i = 0; i < ips.size(); i++) {
+            String nm = names.get(ips.get(i));
+            items[i] = (nm == null || nm.length() == 0) ? "iPad" : nm;
+        }
         new AlertDialog.Builder(this)
                 .setTitle(L.s("找到这些设备", "Devices found"))
                 .setItems(items, new DialogInterface.OnClickListener() {
