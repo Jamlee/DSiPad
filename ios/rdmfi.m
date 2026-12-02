@@ -114,6 +114,7 @@ typedef struct {
 } RDPort;
 
 static RDPort gPorts[N_PORTS];
+static double gRttMs = 0;          /* dsipadd 推进来的平滑 RTT */
 static volatile int gUseFake;
 static volatile int gForceLS[N_PORTS];
 static volatile int gStartPrev[N_PORTS], gSelPrev[N_PORTS];

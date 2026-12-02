@@ -11,12 +11,17 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#include <pthread.h>
 
 #define LOG_PATH  "/chimera/demo/dsipadd.log"
 #define LOG_MAX   (2 * 1024 * 1024)
 
+#define RTT_PERIOD_US 500000      /* 0.5s 一次，指数平滑后 2 秒内收敛 */
+
 static int gLog = -1;
 static long gLogLines = 0;
+static char gSrcIp[64];           /* 最近一个数据来源，PING 打这里 */
+static double gRttMs = 0;         /* 平滑后的往返延时 */
 
 /* 日志超过上限就轮转成 .1。不做 fsync：收包线程只有这一条，
    一次 fsync 在闪存上可能几十毫秒，期间到达的包只能堆在 socket 缓冲 */
@@ -36,6 +41,55 @@ static void L(const char *fmt, ...) {
     time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
     dprintf(gLog, "%02d:%02d:%02d %s\n", tm.tm_hour, tm.tm_min, tm.tm_sec, b);
     if ((++gLogLines % 2000) == 0) rotate_if_needed();
+}
+
+/* 独立线程量链路 RTT，量完把数值推给 rdmfi(9003)，由它在 RetroArch 里画悬浮条。
+   不放在收包循环里：一次 recvfrom 阻塞 200ms 会把这期间的手柄包全堆在缓冲里。 */
+static void *rtt_thread(void *arg)
+{
+    (void)arg;
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) return NULL;
+    struct timeval tv = { 0, 200000 };
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+
+    struct sockaddr_in out3;
+    memset(&out3, 0, sizeof out3);
+    out3.sin_family = AF_INET;
+    out3.sin_port = htons(9003);
+    out3.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+    while (1) {
+        char ip[64];
+        snprintf(ip, sizeof ip, "%s", gSrcIp);
+        if (ip[0]) {
+            struct sockaddr_in tgt;
+            memset(&tgt, 0, sizeof tgt);
+            tgt.sin_family = AF_INET;
+            tgt.sin_port = htons(9000);
+            inet_pton(AF_INET, ip, &tgt.sin_addr);
+
+            char j[512]; struct sockaddr_in jf; socklen_t jl = sizeof jf;
+            while (recvfrom(s, j, sizeof j, 0, (struct sockaddr *)&jf, &jl) > 0) { }
+
+            struct timespec t0, t1;
+            clock_gettime(CLOCK_MONOTONIC, &t0);
+            sendto(s, "PING", 4, 0, (struct sockaddr *)&tgt, sizeof tgt);
+            char rb[512]; struct sockaddr_in rf; socklen_t rl = sizeof rf;
+            ssize_t rn = recvfrom(s, rb, sizeof rb, 0, (struct sockaddr *)&rf, &rl);
+            if (rn > 0) {
+                clock_gettime(CLOCK_MONOTONIC, &t1);
+                double ms = (t1.tv_sec - t0.tv_sec) * 1000.0
+                          + (t1.tv_nsec - t0.tv_nsec) / 1000000.0;
+                gRttMs = (gRttMs > 0) ? gRttMs * 0.7 + ms * 0.3 : ms;
+                char b[64];
+                int bl = snprintf(b, sizeof b, "RTT %.1f", gRttMs);
+                sendto(s, b, bl, 0, (struct sockaddr *)&out3, sizeof out3);
+            }
+        }
+        usleep(RTT_PERIOD_US);
+    }
+    return NULL;
 }
 
 int main(void) {
@@ -60,6 +114,8 @@ int main(void) {
 
     char buf[2048];
     long cnt = 0;
+    pthread_t rt;
+    if (pthread_create(&rt, NULL, rtt_thread, NULL) == 0) pthread_detach(rt);
     while (1) {
         struct sockaddr_in from; socklen_t fl = sizeof from;
         memset(&from, 0, sizeof from);
@@ -67,6 +123,9 @@ int main(void) {
         if (n <= 0) continue;
         int isDs4 = (n > 5 && memcmp(buf, "DS4P ", 5) == 0);
         if (!isDs4) continue;   /* 只处理 DS4P，杂包（PING/STATUS）不转发也不镜像 */
+        char sip[64];
+        snprintf(sip, sizeof sip, "%s", inet_ntoa(from.sin_addr));
+        if (strcmp(gSrcIp, sip) != 0) snprintf(gSrcIp, sizeof gSrcIp, "%s", sip);
         sendto(f, buf, n, 0, (struct sockaddr *)&ra, sizeof ra);
         /* 镜像给界面时带上真实来源 IP，界面拿它算延时（否则到界面只剩 127.0.0.1） */
         char mb[2100];
