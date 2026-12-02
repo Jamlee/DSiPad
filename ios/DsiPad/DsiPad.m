@@ -50,6 +50,74 @@ static int gRelayPort = 0;
 static int gRAPid = -1;
 static NSDate *gRALast = nil;
 
+/* ---------------- 收包线程 → UI 的窄快照 ----------------
+   60pps 的包不再逐包往主线程 dispatch，收包线程只写这块纯 C 数据，
+   UI 用 0.12s 定时器一次取走。写方只有一个，读方用 seqlock 防撕裂。 */
+typedef struct {
+    volatile unsigned long long seq;
+    int  used;
+    int  padNo, btn, fA, fB, sport, port, plen;
+    char src;
+    double ax, ay;
+    long n;              /* 累计"变化"次数，心跳不计 */
+    long bucket;         /* 3 秒桶序号 */
+    long bucketBytes;    /* 本桶累计字节 */
+    int  lb, lfa, lfb, lax, lay;   /* 上次状态，判变化用 */
+    int  firstDone;      /* 首包只当基线，不画柱子 */
+    char ip[48];
+    char hex[80];
+} DsSnap;
+
+static DsSnap gSnap[16];
+static volatile int gSnapAny = 0;
+
+static int snap_idx(int padNo, char src)
+{
+    int i = (padNo & 7) * 2;
+    return (src == 'V') ? i + 1 : i;
+}
+
+static int q1000(double v) { return (int)(v * 1000.0 + (v >= 0 ? 0.5 : -0.5)); }
+
+static void snap_push(int padNo, char src, int btn, int fA, int fB,
+                      double ax, double ay, const char *ip, int sport, int port,
+                      int plen, const char *hexc)
+{
+    DsSnap *s = &gSnap[snap_idx(padNo, src)];
+    int aq = q1000(ax), bq = q1000(ay);
+    long bk = (long)(time(NULL) / 3);
+
+    s->seq++;
+    if (!s->used) {
+        s->used = 1;
+        s->n = 0;
+        s->bucket = bk;
+        s->bucketBytes = 0;
+        s->lb = -999; s->lfa = -999; s->lfb = -999;
+        s->lax = -999999; s->lay = -999999;
+        s->firstDone = 0;
+    }
+    if (bk != s->bucket) { s->bucket = bk; s->bucketBytes = 0; }
+
+    int changed = (btn != s->lb || fA != s->lfa || fB != s->lfb ||
+                   aq != s->lax || bq != s->lay);
+    if (changed) {
+        s->n++;
+        s->lb = btn; s->lfa = fA; s->lfb = fB; s->lax = aq; s->lay = bq;
+    }
+    if (s->firstDone) s->bucketBytes += plen;
+    else s->firstDone = 1;
+
+    s->padNo = padNo; s->src = src;
+    s->btn = btn; s->fA = fA; s->fB = fB;
+    s->ax = ax; s->ay = ay;
+    s->sport = sport; s->port = port; s->plen = plen;
+    snprintf(s->ip, sizeof(s->ip), "%s", ip);
+    snprintf(s->hex, sizeof(s->hex), "%s", hexc);
+    s->seq++;
+    gSnapAny = 1;
+}
+
 static NSString *gLogPath = nil;
 static void logLine(NSString *s) {
     if (!gLogPath) {
@@ -153,12 +221,11 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         return;
     }
 
-    NSMutableString *hex = [NSMutableString string];
-    for (int i = 0; i < n && i < 16; i++) [hex appendFormat:@"%02X ", (unsigned char)buf[i]];
-
-    /* 转发已移交给 dsipadd 守护进程，这里只管显示 */
+    /* 收包线程只写 C 快照：不建 NSString、不碰字典、不往主线程 dispatch。
+       60pps 的包全在主线程外消化，UI 由 0.12s 定时器统一取走。 */
     int sport = ntohs(from.sin_port);
-    BOOL isDs4 = (strncmp(buf, "DS4P ", 5) == 0);
+    if (strncmp(buf, "DS4P ", 5) != 0) return;   /* 杂包不建卡（守护进程会镜像所有流量） */
+
     int padNo = 0, btn = 0, fA = 0, fB = 0;
     double ax = 0, ay = 0;
     char src = 0;
@@ -168,105 +235,18 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
     while (blen > 0 && (buf[blen - 1] == '\n' || buf[blen - 1] == '\r' ||
                         buf[blen - 1] == ' ' || buf[blen - 1] == '\t')) blen--;
     if (blen > 0 && (buf[blen - 1] == 'K' || buf[blen - 1] == 'V')) src = buf[blen - 1];
-    if (isDs4) sscanf(buf, "DS4P %d %*ld %x %lf %lf %*lf %*lf %*lf %*lf %d %d",
-                      &padNo, &btn, &ax, &ay, &fA, &fB);
+    sscanf(buf, "DS4P %d %*ld %x %lf %lf %*lf %*lf %*lf %*lf %d %d",
+           &padNo, &btn, &ax, &ay, &fA, &fB);
 
-    /* 身份=IP+手柄号；源端口每次重连都会变，不能当主键 */
-    /* 非 DS4P 的杂包一律不建卡（守护进程会镜像所有流量，别让协议杂包冒出 P3） */
-    if (!isDs4) return;
+    char hexc[80];
+    int hn = 0;
+    hexc[0] = 0;
+    for (int i = 0; i < n && i < 16 && hn < (int)sizeof(hexc) - 4; i++)
+        hn += snprintf(hexc + hn, sizeof(hexc) - hn, "%02X ", (unsigned char)buf[i]);
 
-    /* 现在所有设备数据都来自本机守护进程镜像（源 IP 恒为 127.0.0.1），
-       所以主键只能用手柄号 + 来源标记，否则同 IP 下会重复建卡 */
-    NSString *key = isDs4 ? [NSString stringWithFormat:@"pad%d%c", padNo, src ? src : 'K']
-                          : [NSString stringWithFormat:@"raw%d", port];
-    NSString *ipStr = [NSString stringWithUTF8String:ip];
-    static int rxCount = 0;
-    rxCount++;
-    /* 完整十六进制转储只每 400 包留一份：原来每包都跑 64 次 %02X，
-       60pps 下每秒上万次格式化，纯粹白烧 CPU */
-    NSString *dump = nil;
-    if ((rxCount % 400) == 1) {
-        NSMutableString *hexAll = [NSMutableString string];
-        for (int i = 0; i < n && i < 64; i++) [hexAll appendFormat:@"%02X", (unsigned char)buf[i]];
-        NSString *ascii = [NSString stringWithUTF8String:buf] ?: @"<bin>";
-        dump = [NSString stringWithFormat:@"RX %s:%d %zdB %@ | %@", ip, sport, n, ascii, hexAll];
-    }
-    dispatch_async(dispatch_get_main_queue(), ^{
-        NSMutableDictionary *info = gDevices[key];
-        BOOL isNew = (info == nil);
-        if (isNew) logLine([NSString stringWithFormat:@"新设备 key=%@ pad=%d src=%c port=%d", key, padNo, src ? src : '?', port]);
-        if (!info) {
-            info = [NSMutableDictionary dictionary];
-            info[@"n"] = @0;
-            info[@"slot"] = @((src == 'V') ? 2 : 1);   /* 实体=1 屏幕=2，按来源定死，不再靠 pad 猜 */
-            info[@"ip"] = ipStr;
-            gDevices[key] = info;
-        }
-        info[@"last"] = [NSDate date];
-        /* 每包刷新来源 IP：设备清单从 NSUserDefaults 复原时可能是旧的 127.0.0.1 */
-        if (ipStr.length && ![info[@"ip"] isEqualToString:ipStr]) info[@"ip"] = ipStr;
-
-        /* 状态串与上一包完全相同 → 判定为心跳，不进"变化"计数 */
-        NSString *stateStr = [NSString stringWithFormat:@"%d/%d/%d/%.3f/%.3f",
-                              (int)(btn & 0x0FFF), fA, fB, ax, ay];
-        BOOL hb = [stateStr isEqualToString:(info[@"st"] ?: @"")];
-        info[@"st"] = stateStr;
-        if (!hb) info[@"n"] = @([info[@"n"] intValue] + 1);
-
-        /* 每秒一个桶：cur=本秒字节数，sec=本秒序号，bars=最近 24 个桶 */
-        long sec = (long)([[NSDate date] timeIntervalSince1970] / 3.0);   /* 3 秒一桶 */
-        NSMutableArray *bars = info[@"bars"];
-        if (!bars) { bars = [NSMutableArray array]; info[@"bars"] = bars; }
-        long cs = [info[@"sec"] longValue];
-        BOOL firstBucket = isNew || cs == 0;   /* 首包只当基线，不画柱子 */
-        if (cs > 0 && sec != cs) {
-            [bars addObject:(info[@"cur"] ?: @0)];
-            for (long g = cs + 1; g < sec && bars.count < 40; g++) [bars addObject:@0];
-            while (bars.count > 40) [bars removeObjectAtIndex:0];
-            info[@"cur"] = @0;
-            info[@"sec"] = @(sec);
-        } else if (cs == 0) {
-            info[@"sec"] = @(sec);
-            info[@"cur"] = @0;
-        }
-        if (!hb && !firstBucket) info[@"cur"] = @([info[@"cur"] longValue] + (long)n);
-        info[@"hex"] = hex;
-        info[@"port"] = @(port);
-        info[@"sport"] = @(sport);
-        if (isDs4) {
-            /* 槽位每包重算：带来源标记就按来源固定分槽，实体=1P、屏幕=2P */
-            if (src == 'K')      info[@"slot"] = @1;
-            else if (src == 'V') info[@"slot"] = @2;
-            else if (padNo >= 0 && padNo < 8) info[@"slot"] = @(padNo + 1);
-            info[@"srcTag"] = (src == 'K') ? @"实体" : ((src == 'V') ? @"屏幕" : @"");
-            info[@"btn"] = @(btn & 0x0FFF);
-            info[@"padNo"] = @(padNo);
-            info[@"proto"] = @"DS4P";
-            info[@"fA"] = @(fA);
-            info[@"fB"] = @(fB);
-            info[@"lx"] = @(ax);
-            info[@"ly"] = @(ay);
-        }
-        gLastHex = hex;
-        if (isNew) {
-            /* 只有首次建卡才拼这行；用已捕获的 hex，别再摸 buf（block 是异步的，buf 已出栈） */
-            logLine([NSString stringWithFormat:@"端口 %d 收到 %zd 字节 from %@:%d  %@", port, n, ipStr, sport, hex]);
-            logLine([NSString stringWithFormat:@"识别为 DS4P：pad=%d 首包 btn=%d", padNo, btn]);
-        } else {
-            static int lastBtn[16], lastA[16], lastB[16];
-            if (isDs4 && padNo >= 0 && padNo < 16 && lastBtn[padNo] != btn) {
-                lastBtn[padNo] = btn;
-                logLine([NSString stringWithFormat:@"按键 P%d(slot%u) port=%d btn=0x%03X fA=%d fB=%d", padNo + 1, padNo + 1, sport, btn, fA, fB]);
-            }
-            if (isDs4 && padNo >= 0 && padNo < 16 && (lastA[padNo] != fA || lastB[padNo] != fB)) {
-                lastA[padNo] = fA; lastB[padNo] = fB;
-                logLine([NSString stringWithFormat:@"尾部 P%d port=%d fA=%d fB=%d btn=0x%03X", padNo + 1, sport, fA, fB, btn]);
-            }
-            if (dump) logLine(dump);
-        }
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"DsiPadUpdate" object:nil];
-    });
+    snap_push(padNo, src, btn, fA, fB, ax, ay, ip, sport, port, (int)n, hexc);
 }
+
 
 /* 每 3 秒向安卓控制端口 9101 发 PING，量 RTT 当作链路延时（指数平滑） */
 static void startLatencyProbe(void) {
@@ -296,21 +276,25 @@ static void startLatencyProbe(void) {
                 sendto(s, "PING", 4, 0, (struct sockaddr *)&a, sizeof(a));
                 char rb[128]; struct sockaddr_in from; socklen_t fl = sizeof(from);
                 ssize_t rn = recvfrom(s, rb, sizeof(rb) - 1, 0, (struct sockaddr *)&from, &fl);
-                double ms = (rn > 0) ? [[NSDate date] timeIntervalSinceDate:t0] * 1000.0 : 200.0;
+                double ms = (rn > 0) ? [[NSDate date] timeIntervalSinceDate:t0] * 1000.0 : -1.0;
                 logLine([NSString stringWithFormat:@"PING %@ %@ %.1f ms", ip, rn > 0 ? @"rtt" : @"lost", ms]);
                 dispatch_async(dispatch_get_main_queue(), ^{
                     for (NSString *k in gDevices) {
                         if (![gDevices[k][@"ip"] isEqualToString:ip]) continue;
-                        NSMutableArray *win = gDevices[k][@"win"];
-                        if (!win) { win = [NSMutableArray array]; gDevices[k][@"win"] = win; }
-                        [win addObject:@(ms)];
-                        while (win.count > 8) [win removeObjectAtIndex:0];
-                        double sum = 0; for (NSNumber *v in win) sum += v.doubleValue;
-                        gDevices[k][@"rtt"] = @(sum / (double)win.count);
+                        if (ms < 0) {   /* 丢包不写 200，保留上一次真值，只累加丢失计数 */
+                            gDevices[k][@"lostN"] = @([gDevices[k][@"lostN"] intValue] + 1);
+                            continue;
+                        }
+                        gDevices[k][@"lostN"] = @0;
+                        NSNumber *old = gDevices[k][@"rtt"];
+                        /* 指数平滑（α=0.3）：2 秒内就收敛，不用等 8 个样本 */
+                        double v = old ? old.doubleValue * 0.7 + ms * 0.3 : ms;
+                        gDevices[k][@"rtt"] = @(v);
+                        gDevices[k][@"win"] = @[@(v)];
                     }
                 });
             }
-            [NSThread sleepForTimeInterval:1.0];
+            [NSThread sleepForTimeInterval:0.5];
         }
     });
 }
@@ -807,6 +791,7 @@ static void startListener(void) {
 @property (nonatomic, strong) UIImageView *core;
 @property (nonatomic, strong) CAGradientLayer *launchGrad;
 @property (nonatomic) CFTimeInterval lastRender;
+@property (nonatomic, strong) NSTimer *snapTimer;
 @end
 
 @implementation PadVC
@@ -936,6 +921,8 @@ static void startListener(void) {
     [self layoutUI];
     startListener();
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(render) name:@"DsiPadUpdate" object:nil];
+    /* 收包线程不再逐包推 UI，这里 8fps 取一次快照 */
+    self.snapTimer = [NSTimer scheduledTimerWithTimeInterval:0.12 target:self selector:@selector(pumpSnapshots) userInfo:nil repeats:YES];
     [self refreshPills];
     self.timer = [NSTimer scheduledTimerWithTimeInterval:1.5 target:self selector:@selector(refreshPills) userInfo:nil repeats:YES];
 }
@@ -989,11 +976,92 @@ static void startListener(void) {
         [self.cards[key] removeFromSuperview];
         [self.cards removeObjectForKey:key];
         [gDevices removeObjectForKey:key];
+        /* 连同收包快照一起清掉，否则 8fps 的 pump 会马上把卡片建回来 */
+        for (int i = 0; i < 16; i++) {
+            DsSnap *s = &gSnap[i];
+            char kb[16];
+            snprintf(kb, sizeof(kb), "pad%d%c", s->padNo, s->src ? s->src : 'K');
+            if (!strcmp(kb, key.UTF8String)) { s->used = 0; s->seq++; }
+        }
         logLine([NSString stringWithFormat:@"已忘记 %@", key]);
         self.lastRender = 0;
         [self render];
     }]];
     [self presentViewController:a animated:YES completion:nil];
+}
+
+/* 8fps 把收包快照落进 UI 模型。60pps 的报文从此不进主线程。 */
+- (void)pumpSnapshots {
+    if (!gSnapAny) return;
+    gSnapAny = 0;
+    BOOL any = NO;
+    for (int i = 0; i < 16; i++) {
+        DsSnap *s = &gSnap[i];
+        unsigned long long q1 = s->seq;
+        if (!s->used || (q1 & 1ULL)) continue;
+        DsSnap c = *s;
+        if (s->seq != q1) continue;          /* 读到写一半，下一轮再说 */
+
+        char kb[16];
+        snprintf(kb, sizeof(kb), "pad%d%c", c.padNo, c.src ? c.src : 'K');
+        NSString *key = [NSString stringWithUTF8String:kb];
+        NSMutableDictionary *info = gDevices[key];
+        BOOL isNew = (info == nil);
+        if (!info) {
+            info = [NSMutableDictionary dictionary];
+            info[@"n"] = @0;
+            info[@"slot"] = @((c.src == 'V') ? 2 : 1);
+            gDevices[key] = info;
+            logLine([NSString stringWithFormat:@"新设备 key=%@ pad=%d src=%c port=%d", key, c.padNo, c.src ? c.src : '?', c.port]);
+            logLine([NSString stringWithFormat:@"识别为 DS4P：pad=%d 首包 btn=%d", c.padNo, c.btn]);
+        }
+        info[@"last"] = [NSDate date];
+        info[@"ip"] = [NSString stringWithUTF8String:c.ip];
+        info[@"n"] = @(c.n);
+        info[@"hex"] = [NSString stringWithUTF8String:c.hex];
+        info[@"port"] = @(c.port);
+        info[@"sport"] = @(c.sport);
+        info[@"btn"] = @(c.btn & 0x0FFF);
+        info[@"padNo"] = @(c.padNo);
+        info[@"proto"] = @"DS4P";
+        info[@"fA"] = @(c.fA);
+        info[@"fB"] = @(c.fB);
+        info[@"lx"] = @(c.ax);
+        info[@"ly"] = @(c.ay);
+        if (c.src == 'K') { info[@"slot"] = @1; info[@"srcTag"] = @"实体"; }
+        else if (c.src == 'V') { info[@"slot"] = @2; info[@"srcTag"] = @"屏幕"; }
+        else {
+            if (c.padNo >= 0 && c.padNo < 8) info[@"slot"] = @(c.padNo + 1);
+            info[@"srcTag"] = @"";
+        }
+        gLastHex = info[@"hex"];
+
+        /* 3 秒一桶：桶号变了就把上一桶推进 bars */
+        NSMutableArray *bars = info[@"bars"];
+        if (!bars) { bars = [NSMutableArray array]; info[@"bars"] = bars; }
+        long cs = [info[@"sec"] longValue];
+        if (cs == 0) {
+            info[@"sec"] = @(c.bucket);
+            info[@"cur"] = @0;
+        } else if (c.bucket != cs) {
+            [bars addObject:@([info[@"cur"] longValue])];
+            for (long g = cs + 1; g < c.bucket && bars.count < 40; g++) [bars addObject:@0];
+            while (bars.count > 40) [bars removeObjectAtIndex:0];
+            info[@"sec"] = @(c.bucket);
+        }
+        info[@"cur"] = @(c.bucketBytes);
+
+        static int lastBtn[16], lastA[16], lastB[16];
+        int hi = snap_idx(c.padNo, c.src);
+        if (!isNew && lastBtn[hi] != c.btn)
+            logLine([NSString stringWithFormat:@"按键 P%d btn=0x%03X fA=%d fB=%d",
+                     c.padNo + 1, c.btn, c.fA, c.fB]);
+        lastBtn[hi] = c.btn;
+        lastA[hi] = c.fA;
+        lastB[hi] = c.fB;
+        any = YES;
+    }
+    if (any) [self render];
 }
 
 - (void)startRadar {
@@ -1108,13 +1176,14 @@ static void startListener(void) {
                                   : [NSString stringWithFormat:@"P%d", slot ? slot : 1];
         c.ip.text = @"";   /* 全部来自本机镜像，IP 恒为 127.0.0.1，没有意义 */
         double rtt = [info[@"rtt"] doubleValue];
+        int lostN = [info[@"lostN"] intValue];
+        NSString *latStr = (rtt > 0) ? [NSString stringWithFormat:@"延时 %.1f ms", rtt]
+                                     : (lostN > 6 ? @"延时 无应答" : @"延时 —");
         if (online) {
-            c.meta.text = (rtt > 0)
-                ? [NSString stringWithFormat:@"在线 · %d 次变化 · 延时 %.1f ms", [info[@"n"] intValue], rtt]
-                : [NSString stringWithFormat:@"在线 · %d 次变化 · 延时 —", [info[@"n"] intValue]];
+            c.meta.text = [NSString stringWithFormat:@"在线 · %d 次变化 · %@", [info[@"n"] intValue], latStr];
         }
         else
-            c.meta.text = [NSString stringWithFormat:@"离线 · 最后 %.0f 秒前 · %d 次变化 · 延时 —", age, [info[@"n"] intValue]];
+            c.meta.text = [NSString stringWithFormat:@"离线 · 最后 %.0f 秒前 · %d 次变化 · %@", age, [info[@"n"] intValue], latStr];
         [c setHexText:info[@"hex"] pulse:(online && age < 0.4)];
         [c setOnline:online];
         [c setButtons:[info[@"btn"] intValue]];
