@@ -96,6 +96,7 @@ static pthread_cond_t  gSendCond = PTHREAD_COND_INITIALIZER;
 static int             gSendPing = 0;
 static char gLogRing[RING][192];
 static int  gLogNext, gLogCount;
+static char gLastConf[2048];   /* 上一次生效的 CONF 原文，用来判定「真的变了」 */
 
 /* ---------------- 日志（stderr + 环形缓冲，App 可读） ---------------- */
 static void logf(const char *fmt, ...)
@@ -727,7 +728,14 @@ static void *ctrl_thread(void *arg)
             sendto(fd, rep, strlen(rep), 0, (struct sockaddr *)&from, fl);
         } else if (!strncmp(buf, "CONF ", 5)) {
             config_apply(buf + 5);
-            logf("已应用配置");
+            /* 同一份配置被反复下发（每次打开 App、每次点按钮）不该刷日志，
+               只有内容真的变了才记一笔，并把目标 IP/端口写在里面 */
+            if (strcmp(gLastConf, buf + 5) != 0) {
+                snprintf(gLastConf, sizeof(gLastConf), "%s", buf + 5);
+                char ipv[64] = "", pv[16] = "";
+                sscanf(buf + 5, "IP=%63s PORT=%15s", ipv, pv);
+                logf("配置已更新 → %s:%s", ipv, pv);
+            }
             build_status(rep, sizeof(rep));
             sendto(fd, rep, strlen(rep), 0, (struct sockaddr *)&from, fl);
         } else if (!strncmp(buf, "LOG", 3)) {
