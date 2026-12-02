@@ -21,7 +21,15 @@
 static int gLog = -1;
 static long gLogLines = 0;
 static char gSrcIp[64];           /* 最近一个数据来源，PING 打这里 */
-static double gRttMs = 0;         /* 平滑后的往返延时 */
+static volatile long long gPadSeen[4];   /* 各端口最近一次收到包的时刻(ms) */
+static volatile double gRtt[4];          /* 各端口分别平滑的往返延时 */
+
+static long long now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
 
 /* 日志超过上限就轮转成 .1。不做 fsync：收包线程只有这一条，
    一次 fsync 在闪存上可能几十毫秒，期间到达的包只能堆在 socket 缓冲 */
@@ -43,14 +51,15 @@ static void L(const char *fmt, ...) {
     if ((++gLogLines % 2000) == 0) rotate_if_needed();
 }
 
-/* 独立线程量链路 RTT，量完把数值推给 rdmfi(9003)，由它在 RetroArch 里画悬浮条。
-   不放在收包循环里：一次 recvfrom 阻塞 200ms 会把这期间的手柄包全堆在缓冲里。 */
+/* 按端口分别量链路 RTT，量完把 "RTT <port> <ms>" 推给 rdmfi(9003)，
+   由它在 RetroArch 里画悬浮条。不放在收包循环里：一次 recvfrom 阻塞
+   会把这期间的手柄包全堆在缓冲里。 */
 static void *rtt_thread(void *arg)
 {
     (void)arg;
     int s = socket(AF_INET, SOCK_DGRAM, 0);
     if (s < 0) return NULL;
-    struct timeval tv = { 0, 200000 };
+    struct timeval tv = { 0, 40000 };        /* 40ms 就够，局域网 RTT 通常 <15ms */
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
 
     struct sockaddr_in out3;
@@ -69,22 +78,37 @@ static void *rtt_thread(void *arg)
             tgt.sin_port = htons(9000);
             inet_pton(AF_INET, ip, &tgt.sin_addr);
 
-            char j[512]; struct sockaddr_in jf; socklen_t jl = sizeof jf;
-            while (recvfrom(s, j, sizeof j, 0, (struct sockaddr *)&jf, &jl) > 0) { }
+            long long now = now_ms();
+            for (int p = 0; p < 4; p++) {
+                if (now - gPadSeen[p] > 3000) { gRtt[p] = 0; continue; }
 
-            struct timespec t0, t1;
-            clock_gettime(CLOCK_MONOTONIC, &t0);
-            sendto(s, "PING", 4, 0, (struct sockaddr *)&tgt, sizeof tgt);
-            char rb[512]; struct sockaddr_in rf; socklen_t rl = sizeof rf;
-            ssize_t rn = recvfrom(s, rb, sizeof rb, 0, (struct sockaddr *)&rf, &rl);
-            if (rn > 0) {
-                clock_gettime(CLOCK_MONOTONIC, &t1);
-                double ms = (t1.tv_sec - t0.tv_sec) * 1000.0
-                          + (t1.tv_nsec - t0.tv_nsec) / 1000000.0;
-                gRttMs = (gRttMs > 0) ? gRttMs * 0.7 + ms * 0.3 : ms;
-                char b[64];
-                int bl = snprintf(b, sizeof b, "RTT %.1f", gRttMs);
-                sendto(s, b, bl, 0, (struct sockaddr *)&out3, sizeof out3);
+                char j[64]; struct sockaddr_in jf; socklen_t jl = sizeof jf;
+                while (recvfrom(s, j, sizeof j, 0, (struct sockaddr *)&jf, &jl) > 0) { }
+
+                char q[16];
+                int ql = snprintf(q, sizeof q, "PING %d", p);
+                struct timespec t0, t1;
+                clock_gettime(CLOCK_MONOTONIC, &t0);
+                sendto(s, q, ql, 0, (struct sockaddr *)&tgt, sizeof tgt);
+
+                int hit = 0;
+                for (int try = 0; try < 2 && !hit; try++) {
+                    char rb[64]; struct sockaddr_in rf; socklen_t rl = sizeof rf;
+                    ssize_t rn = recvfrom(s, rb, sizeof rb - 1, 0, (struct sockaddr *)&rf, &rl);
+                    if (rn <= 0) break;
+                    rb[rn] = 0;
+                    int back = -1;
+                    if (sscanf(rb, "PONG %d", &back) == 1 && back == p) hit = 1;
+                }
+                if (hit) {
+                    clock_gettime(CLOCK_MONOTONIC, &t1);
+                    double ms = (t1.tv_sec - t0.tv_sec) * 1000.0
+                              + (t1.tv_nsec - t0.tv_nsec) / 1000000.0;
+                    gRtt[p] = (gRtt[p] > 0) ? gRtt[p] * 0.7 + ms * 0.3 : ms;
+                    char b[64];
+                    int bl = snprintf(b, sizeof b, "RTT %d %.1f", p, gRtt[p]);
+                    sendto(s, b, bl, 0, (struct sockaddr *)&out3, sizeof out3);
+                }
             }
         }
         usleep(RTT_PERIOD_US);
@@ -126,6 +150,9 @@ int main(void) {
         char sip[64];
         snprintf(sip, sizeof sip, "%s", inet_ntoa(from.sin_addr));
         if (strcmp(gSrcIp, sip) != 0) snprintf(gSrcIp, sizeof gSrcIp, "%s", sip);
+        int pp = 0;
+        if (sscanf(buf, "DS4P %d", &pp) == 1 && pp >= 0 && pp < 4)
+            gPadSeen[pp] = now_ms();
         sendto(f, buf, n, 0, (struct sockaddr *)&ra, sizeof ra);
         /* 镜像给界面时带上真实来源 IP，界面拿它算延时（否则到界面只剩 127.0.0.1） */
         char mb[2100];
