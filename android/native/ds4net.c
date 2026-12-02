@@ -256,6 +256,23 @@ static int name_is_off(const char *name)
     return 0;
 }
 
+/* 端口变了立刻告诉 iPad "这一格搬走了"，让它当场删旧卡，
+   不用等 3 秒离线判定（否则同一支手柄会短暂出现两张卡） */
+static void notify_moved(const char *name, int oldPort, int newPort)
+{
+    if (gSock < 0 || oldPort < 1) return;
+    struct sockaddr_in to;
+    memset(&to, 0, sizeof(to));
+    to.sin_family = AF_INET;
+    to.sin_port = htons(gPort);
+    inet_pton(AF_INET, gIP, &to.sin_addr);
+    char b[160];
+    int n = snprintf(b, sizeof(b), "MOVED %d %d K %s",
+                     oldPort - 1, (newPort >= 1 ? newPort - 1 : -1), name);
+    sendto(gSock, b, n, 0, (struct sockaddr *)&to, sizeof(to));
+    logf("通知 iPad：%s 从 P%d 搬走（新位置 P%d）", name, oldPort, newPort);
+}
+
 /* ---------------- 每设备读取线程 ---------------- */
 static void build_status(char *out, size_t cap);
 
@@ -479,6 +496,7 @@ static void *monitor_thread(void *arg)
                 if (gPads[s].present) { n++; idx = s; }
             if (n == 1 && idx >= 0 && gPads[idx].port != 1) {
                 logf("%s 是唯一在线手柄，端口 %d → 1", gPads[idx].name, gPads[idx].port);
+                notify_moved(gPads[idx].name, gPads[idx].port, 1);
                 gPads[idx].port = 1;
             }
         }
@@ -643,6 +661,7 @@ static void config_apply(const char *text)
         if (np != p->port) {
             p->pkts = 0;
             logf("%s 端口 %d → %d", p->name, p->port, np);
+            notify_moved(p->name, p->port, np);
             p->port = np;
         }
     }

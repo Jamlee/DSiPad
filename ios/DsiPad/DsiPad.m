@@ -262,6 +262,32 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         }
         return;
     }
+    /* 安卓主动通知"这一格搬走了"：换端口时立刻删旧卡，不等 3 秒离线判定 */
+    if (strncmp(buf, "MOVED ", 6) == 0) {
+        int a = -1, b = -1;
+        char sc = 'K';
+        if (sscanf(buf, "MOVED %d %d %c", &a, &b, &sc) >= 2 && a >= 0 && a < 8) {
+            if (sc != 'V') sc = 'K';
+            char kb[16];
+            snprintf(kb, sizeof(kb), "pad%d%c", a, sc);
+            NSString *key = [NSString stringWithUTF8String:kb];
+            NSString *newKey = nil;
+            if (b >= 0 && b < 8) {
+                char nb[16];
+                snprintf(nb, sizeof(nb), "pad%d%c", b, sc);
+                newKey = [NSString stringWithUTF8String:nb];
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                /* 旧卡的数据整条丢掉；新位置由随后的数据包重新建卡（含名字） */
+                if (gDevices[key]) {
+                    [gDevices removeObjectForKey:key];
+                    logLine([NSString stringWithFormat:@"%@ 搬家，删旧卡（新位置 %@）",
+                             key, newKey ?: @"无"]);
+                }
+            });
+        }
+        return;
+    }
     if (strncmp(buf, "DS4P ", 5) != 0) return;   /* 杂包不建卡（守护进程会镜像所有流量） */
 
     int padNo = 0, btn = 0, fA = 0, fB = 0;

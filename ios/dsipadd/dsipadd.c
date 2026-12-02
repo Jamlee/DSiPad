@@ -147,7 +147,8 @@ int main(void) {
         if (n <= 0) continue;
         int isDs4 = (n > 5 && memcmp(buf, "DS4P ", 5) == 0);
         int isName = (n > 5 && memcmp(buf, "NAME ", 5) == 0);   /* 手柄真名，低频 */
-        if (!isDs4 && !isName) continue;   /* 杂包（PING/STATUS）不转发也不镜像 */
+        int isMoved = (n > 6 && memcmp(buf, "MOVED ", 6) == 0); /* 换端口通知，低频 */
+        if (!isDs4 && !isName && !isMoved) continue;   /* 杂包（PING/STATUS）不转发也不镜像 */
         char sip[64];
         snprintf(sip, sizeof sip, "%s", inet_ntoa(from.sin_addr));
         if (strcmp(gSrcIp, sip) != 0) snprintf(gSrcIp, sizeof gSrcIp, "%s", sip);
