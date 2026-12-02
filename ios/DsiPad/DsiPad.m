@@ -210,11 +210,13 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
                     gRelayPort = lp;
                     gRAPid = [ps[1] intValue];
                     gRALast = [NSDate date];
-                    logLine([NSString stringWithFormat:@"relay 已就绪 pid=%d 回发端口=%d", gRAPid, lp]);
+                    logLine([NSString stringWithFormat:T(@"relay 已就绪 pid=%d 回发端口=%d",
+                                                        @"relay ready, pid=%d replies on %d"), gRAPid, lp]);
                 }
             } else if (alive) {
                 int p = [ipv intValue];
-                if (gRAPid != p) logLine([NSString stringWithFormat:@"relay 心跳：RetroArch pid=%d", p]);
+                if (gRAPid != p) logLine([NSString stringWithFormat:T(@"relay 心跳：RetroArch pid=%d",
+                                                                      @"relay heartbeat: RetroArch pid=%d"), p]);
                 gRAPid = p; gRALast = [NSDate date];
                 [[NSNotificationCenter defaultCenter] postNotificationName:@"DsiPadUpdate" object:nil];
             } else if (dev) {
@@ -285,8 +287,9 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
                 /* 旧卡的数据整条丢掉；新位置由随后的数据包重新建卡（含名字） */
                 if (gDevices[key]) {
                     [gDevices removeObjectForKey:key];
-                    logLine([NSString stringWithFormat:@"%@ 搬家，删旧卡（新位置 %@）",
-                             key, newKey ?: @"无"]);
+                    logLine([NSString stringWithFormat:T(@"%@ 搬家，删旧卡（新位置 %@）",
+                                                        @"%@ moved, old card dropped (now %@)"),
+                             key, newKey ?: T(@"无", @"none")]);
                 }
             });
         }
@@ -353,9 +356,11 @@ static void startLatencyProbe(void) {
                 if (ms < 0) {
                     lost++;
                     lostMap[ip] = @(lost);
-                    if (lost == 6) logLine([NSString stringWithFormat:@"链路中断 · 安卓 %@ 连续无应答", ip]);
+                    if (lost == 6) logLine([NSString stringWithFormat:T(@"链路中断 · 安卓 %@ 连续无应答",
+                                                                        @"link down · Android %@ not answering"), ip]);
                 } else {
-                    if (lost >= 6) logLine([NSString stringWithFormat:@"链路恢复 · 安卓 %@ %.0f ms", ip, ms]);
+                    if (lost >= 6) logLine([NSString stringWithFormat:T(@"链路恢复 · 安卓 %@ %.0f ms",
+                                                                        @"link back · Android %@ %.0f ms"), ip, ms]);
                     lostMap[ip] = @0;
                 }
 
@@ -388,11 +393,11 @@ static void listen_on(int port) {
     a.sin_addr.s_addr = htonl(INADDR_ANY);
     a.sin_port = htons(port);
     if (bind(s, (struct sockaddr *)&a, sizeof(a)) != 0) {
-        logLine([NSString stringWithFormat:@"UDP %d 被占用 errno=%d", port, errno]);
+        logLine([NSString stringWithFormat:T(@"UDP %d 被占用 errno=%d", @"UDP %d busy, errno=%d"), port, errno]);
         close(s);
         return;
     }
-    logLine([NSString stringWithFormat:@"开始监听 UDP %d", port]);
+    logLine([NSString stringWithFormat:T(@"开始监听 UDP %d", @"listening on UDP %d"), port]);
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
         char buf[2048];
         while (1) {
@@ -887,14 +892,21 @@ static void startListener(void) {
     NSString *line = gLog[ip.row];
     c.textLabel.text = line;
     /* 出问题的行给个颜色，扫一眼就知道哪几行不是例行通报 */
+    /* 中文/英文两套关键词都要认，否则切到英文后着色就失效了 */
     BOOL bad = ([line rangeOfString:@"中断"].location != NSNotFound ||
                 [line rangeOfString:@"失败"].location != NSNotFound ||
                 [line rangeOfString:@"异常"].location != NSNotFound ||
                 [line rangeOfString:@"!!"].location != NSNotFound ||
-                [line rangeOfString:@"errno"].location != NSNotFound);
+                [line rangeOfString:@"errno"].location != NSNotFound ||
+                [line rangeOfString:@"lost"].location != NSNotFound ||
+                [line rangeOfString:@"fail"].location != NSNotFound ||
+                [line rangeOfString:@"error"].location != NSNotFound);
     BOOL good = ([line rangeOfString:@"恢复"].location != NSNotFound ||
                  [line rangeOfString:@"就绪"].location != NSNotFound ||
-                 [line rangeOfString:@"开始监听"].location != NSNotFound);
+                 [line rangeOfString:@"开始监听"].location != NSNotFound ||
+                 [line rangeOfString:@"recover"].location != NSNotFound ||
+                 [line rangeOfString:@"ready"].location != NSNotFound ||
+                 [line rangeOfString:@"listening"].location != NSNotFound);
     c.textLabel.textColor = bad ? [UIColor colorWithRed:1 green:0.45 blue:0.42 alpha:1]
                        : good ? [UIColor colorWithRed:0.4 green:0.85 blue:0.6 alpha:1]
                               : [UIColor colorWithWhite:0.7 alpha:1];
@@ -1021,8 +1033,8 @@ static void startListener(void) {
     [self.emptyWrap addSubview:self.emptyLabel];
 
     self.emptyHint = [[UILabel alloc] initWithFrame:CGRectMake(0, 242, w, 18)];
-    self.emptyHint.text = T(@"UDP 9001 / 9000 · 收到首个报文后自动出现",
-                            @"UDP 9001 / 9000 · appears after the first packet");
+    self.emptyHint.text = T(@"UDP 9009 · 收到首个报文后自动出现",
+                            @"UDP 9009 · appears after the first packet");
     self.emptyHint.textAlignment = NSTextAlignmentCenter;
     self.emptyHint.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
     self.emptyHint.textColor = [UIColor colorWithWhite:0.4 alpha:1];
@@ -1107,7 +1119,7 @@ static void startListener(void) {
     self.lastRender = 0;
     [self render];
 }
-- (void)tapLaunch { openApp(@"com.libretro.dist.RetroArch"); logLine(@"请求打开 RetroArch"); }
+- (void)tapLaunch { openApp(@"com.libretro.dist.RetroArch"); logLine(T(@"请求打开 RetroArch", @"asked to open RetroArch")); }
 
 - (void)forgetDevice:(NSString *)key {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:T(@"忘记这台设备？", @"Forget this pad?")
@@ -1124,7 +1136,7 @@ static void startListener(void) {
             snprintf(kb, sizeof(kb), "pad%d%c", s->padNo, s->src ? s->src : 'K');
             if (!strcmp(kb, key.UTF8String)) { s->used = 0; s->seq++; }
         }
-        logLine([NSString stringWithFormat:@"已忘记 %@", key]);
+        logLine([NSString stringWithFormat:T(@"已忘记 %@", @"forgot %@"), key]);
         self.lastRender = 0;
         [self render];
     }]];
@@ -1151,7 +1163,7 @@ static void startListener(void) {
             info[@"slot"] = @((c.src == 'V') ? 2 : 1);
             gDevices[key] = info;
             /* 一行说清「谁、在哪一位、什么类型」，别拆成两条无人称的技术行 */
-            logLine([NSString stringWithFormat:@"新设备 · P%d · %@%@",
+            logLine([NSString stringWithFormat:T(@"新设备 · P%d · %@%@", @"new pad · P%d · %@%@"),
                      c.padNo + 1,
                      (c.src == 'V') ? T(@"屏幕手柄", @"on-screen") : T(@"实体手柄", @"physical"),
                      c.name[0] ? [NSString stringWithFormat:@" · %s", c.name] : @""]);
@@ -1173,9 +1185,9 @@ static void startListener(void) {
                 [info removeObjectForKey:@"lostN"];
                 /* ds4net 侧的累计计数不会因为你重连就归零，记个基准做差 */
                 info[@"nb"] = @(c.n);
-                logLine([NSString stringWithFormat:@"%@ %@，重置该槽位数据",
-                         renamed ? @"同槽位换了手柄" : @"离线后重新上线",
-                         key]);
+                logLine([NSString stringWithFormat:T(@"%@ %@，重置该槽位数据", @"%@ %@, slot data reset"),
+                         key,
+                         renamed ? T(@"换了手柄", @"pad replaced") : T(@"重新上线", @"back online")]);
             }
         }
         if (c.src == 'K' && c.name[0]) {
@@ -1188,7 +1200,7 @@ static void startListener(void) {
                 if (-[o[@"last"] timeIntervalSinceNow] > 3.0) [drop addObject:k2];
             }
             for (NSString *k2 in drop) {
-                logLine([NSString stringWithFormat:@"%@ 换了端口，移除旧卡 %@", nm, k2]);
+                logLine([NSString stringWithFormat:T(@"%@ 换了端口，移除旧卡 %@", @"%@ changed port, dropped old card %@"), nm, k2]);
                 [gDevices removeObjectForKey:k2];
             }
         }
@@ -1312,7 +1324,7 @@ static void startListener(void) {
     @try {
         [self renderInner];
     } @catch (NSException *e) {
-        logLine([NSString stringWithFormat:@"!! render 异常 %@: %@", e.name, e.reason]);
+        logLine([NSString stringWithFormat:T(@"!! render 异常 %@: %@", @"!! render error %@: %@"), e.name, e.reason]);
     }
 }
 
@@ -1431,10 +1443,10 @@ static void startListener(void) {
     return YES;
 }
 - (void)applicationDidEnterBackground:(UIApplication *)app {
-    logLine(@"进入后台");
+    logLine(T(@"进入后台", @"entered background"));
 }
 - (void)applicationWillEnterForeground:(UIApplication *)app {
-    logLine(@"回到前台");
+    logLine(T(@"回到前台", @"back to foreground"));
 }
 @end
 
