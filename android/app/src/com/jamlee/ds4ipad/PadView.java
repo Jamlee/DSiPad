@@ -43,6 +43,17 @@ public class PadView extends View {
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
 
+    /* 绘制用画笔全部预分配：onDraw 里每帧 new Paint 会持续制造垃圾，
+       60fps 下每秒几百个对象，GC 停顿直接表现为摇杆发滞 */
+    private final Paint faceFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint faceStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint arrow = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint knob = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint knobRing = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    /* 摇杆脏区：MOVE 只刷这一块，不再整屏重绘 */
+    private final RectF dirty = new RectF();
+
     private final Map<Integer, Integer> pointerCode = new HashMap<>();
     private final Map<Integer, float[]> pointerPos = new HashMap<>();
 
@@ -170,15 +181,14 @@ public class PadView extends View {
             stroke.setColor(0xBBFFFFFF);
         }
 
-        Paint knob = new Paint(Paint.ANTI_ALIAS_FLAG);
-        knob.setStyle(Paint.Style.FILL);
-        knob.setColor(0xFF4C8DFF);
-        c.drawCircle(kx, ky, stickR * 0.30f, knob);
-        Paint kn = new Paint(Paint.ANTI_ALIAS_FLAG);
-        kn.setStyle(Paint.Style.STROKE);
-        kn.setStrokeWidth(stroke.getStrokeWidth());
-        kn.setColor(0xFF8FBEFF);
-        c.drawCircle(kx, ky, stickR * 0.30f, kn);
+        Paint knobP = knob;
+        knobP.setStyle(Paint.Style.FILL);
+        knobP.setColor(0xFF4C8DFF);
+        c.drawCircle(kx, ky, stickR * 0.30f, knobP);
+        knobRing.setStyle(Paint.Style.STROKE);
+        knobRing.setStrokeWidth(stroke.getStrokeWidth());
+        knobRing.setColor(0xFF8FBEFF);
+        c.drawCircle(kx, ky, stickR * 0.30f, knobRing);
     }
 
     private void drawDpadPad(Canvas c) {
@@ -223,26 +233,23 @@ public class PadView extends View {
         path.lineTo(-t * 0.72f, t * 0.55f);
         path.close();
 
-        Paint p = new Paint();
-        p.setStyle(Paint.Style.FILL);
-        p.setAntiAlias(true);
-        p.setColor(on ? 0xFF4C8DFF : 0x77FFFFFF);
-        c.drawPath(path, p);
+        arrow.setStyle(Paint.Style.FILL);
+        arrow.setAntiAlias(true);
+        arrow.setColor(on ? 0xFF4C8DFF : 0x77FFFFFF);
+        c.drawPath(path, arrow);
         c.restore();
     }
 
     private void drawFace(Canvas c, int bit, String label) {
         RectF r = face[bit];
         boolean on = isOn(bit);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(on ? 0xFF4C8DFF : 0x1AFFFFFF);
-        c.drawOval(r, p);
-        Paint s = new Paint(Paint.ANTI_ALIAS_FLAG);
-        s.setStyle(Paint.Style.STROKE);
-        s.setStrokeWidth(stroke.getStrokeWidth());
-        s.setColor(on ? 0xFF8FBEFF : 0x99FFFFFF);
-        c.drawOval(r, s);
+        faceFill.setStyle(Paint.Style.FILL);
+        faceFill.setColor(on ? 0xFF4C8DFF : 0x1AFFFFFF);
+        c.drawOval(r, faceFill);
+        faceStroke.setStyle(Paint.Style.STROKE);
+        faceStroke.setStrokeWidth(stroke.getStrokeWidth());
+        faceStroke.setColor(on ? 0xFF8FBEFF : 0x99FFFFFF);
+        c.drawOval(r, faceStroke);
 
         text.setTextSize(r.height() * 0.5f);
         c.drawText(label, r.centerX(), r.centerY() + text.getTextSize() * 0.34f, text);
@@ -272,7 +279,7 @@ public class PadView extends View {
                 int idx = e.getActionIndex();
                 int id = e.getPointerId(idx);
                 float x = e.getX(idx), y = e.getY(idx);
-                pointerPos.put(id, new float[] { x, y });
+                setPos(id, x, y);
 
                 int code = hit(x, y);
                 if (code == STICK && stickPtr < 0) {
@@ -286,7 +293,7 @@ public class PadView extends View {
             case MotionEvent.ACTION_MOVE: {
                 /* 只更新坐标，不改认领关系——这是“不拉脱”的关键 */
                 for (int i = 0; i < e.getPointerCount(); i++)
-                    pointerPos.put(e.getPointerId(i), new float[] { e.getX(i), e.getY(i) });
+                    setPos(e.getPointerId(i), e.getX(i), e.getY(i));
                 break;
             }
             case MotionEvent.ACTION_UP:
@@ -310,8 +317,25 @@ public class PadView extends View {
                 break;
         }
         recompute();
-        invalidate();
+        /* 摇杆按住时只有底盘附近在变，别整屏重绘 */
+        if (mode == MODE_STICK && stickPtr >= 0
+                && (e.getActionMasked() == MotionEvent.ACTION_MOVE)) {
+            float r = stickR * 1.12f;
+            dirty.set(stickOX - r, stickOY - r, stickOX + r, stickOY + r);
+            invalidate((int) dirty.left, (int) dirty.top,
+                       (int) dirty.right, (int) dirty.bottom);
+        } else {
+            invalidate();
+        }
         return true;
+    }
+
+    /** 坐标原地更新，避免每次 MOVE 都 new float[2]（高频触摸下是稳定的垃圾源） */
+    private void setPos(int id, float x, float y) {
+        float[] p = pointerPos.get(id);
+        if (p == null) { p = new float[2]; pointerPos.put(id, p); }
+        p[0] = x;
+        p[1] = y;
     }
 
     private static float clamp(float v, float lo, float hi) {
