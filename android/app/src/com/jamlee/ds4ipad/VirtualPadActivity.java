@@ -70,16 +70,17 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
         bar.setOrientation(android.widget.LinearLayout.HORIZONTAL);
         bar.setGravity(android.view.Gravity.CENTER);
 
-        final TextView modeBtn = Ui.button(this, "\u6447\u6746", false);
+        L.init(c.lang());
+        final TextView modeBtn = Ui.button(this, L.s("摇杆", "Stick"), false);
         modeBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 int m = pad.getMode() == PadView.MODE_STICK ? PadView.MODE_DPAD : PadView.MODE_STICK;
                 pad.setMode(m);
-                modeBtn.setText(m == PadView.MODE_STICK ? "\u6447\u6746" : "\u5341\u5b57");
+                modeBtn.setText(m == PadView.MODE_STICK ? L.s("摇杆", "Stick") : L.s("十字", "D-pad"));
             }
         });
 
-        TextView exit = Ui.button(this, "\u9000\u51fa", false);
+        TextView exit = Ui.button(this, L.s("退出", "Exit"), false);
         exit.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { finish(); }
         });

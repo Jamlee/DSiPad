@@ -31,6 +31,10 @@ public class Cfg {
     public int port() { return sp.getInt("port", 9000); }
     public void setPort(int v) { sp.edit().putInt("port", v).apply(); }
 
+    /** 界面语言：auto 跟随系统，zh / en 强制 */
+    public String lang() { return sp.getString("lang", "auto"); }
+    public void setLang(String v) { sp.edit().putString("lang", v == null ? "auto" : v).apply(); }
+
     /** 实体手柄断开后卡片再保留几秒 */
     public int timeout() { return sp.getInt("timeout", 10); }
     public void setTimeout(int v) { sp.edit().putInt("timeout", v).apply(); }
