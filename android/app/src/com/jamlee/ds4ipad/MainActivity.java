@@ -67,6 +67,11 @@ public class MainActivity extends Activity {
         L.init(cfg.lang());
         cfg.dedupeOwners();   /* 历史数据里同名手柄占多槽时先清干净 */
         cfg.setOff("虚拟手柄", false);   /* 屏幕手柄曾被误写进关闭名单，启动时清一次 */
+        /* 「关闭」会把这个名字钉进关闭名单，原生端从此扫到也不抓——表现就是"插着却扫不到"。
+           既然它已经有端口（说明早先被正常接管过），这份关闭记录就是残留，启动时清掉 */
+        for (String n : cfg.offNames()) {
+            if (cfg.portOf(n) > 0) cfg.setOff(n, false);
+        }
         trimVirtual();                   /* 屏幕手柄全机只留一路 */
         startService(new Intent(this, BridgeService.class));
         getWindow().setStatusBarColor(Ui.BG);
@@ -952,6 +957,12 @@ public class MainActivity extends Activity {
     private void applyStatus(String txt, boolean authoritative) {
         refreshing = false;
         alive = txt != null && txt.contains("run=1");
+        /* 以原生端的实际转发开关为准：SP 里的 RUN 可能和 conf 不同步，
+           不同步时按钮会显示"启动"而其实一直在转发，误导人 */
+        if (alive) {
+            boolean fwd = txt.contains("fwd=1");
+            if (fwd != cfg.running()) { cfg.setRunning(fwd); refreshRunBtn(); }
+        }
         dot.setTextColor(alive && cfg.running() ? Ui.GOOD
                 : (alive ? Ui.WARN : 0xFF39414F));
 
