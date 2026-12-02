@@ -97,6 +97,10 @@ static int             gSendPing = 0;
 static char gLogRing[RING][192];
 static int  gLogNext, gLogCount;
 static char gLastConf[2048];   /* 上一次生效的 CONF 原文，用来判定「真的变了」 */
+/* 下拉刷新用：让 monitor 线程立刻扫一轮，别干等那 2 秒 */
+static pthread_mutex_t gScanMtx  = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  gScanCond = PTHREAD_COND_INITIALIZER;
+static int             gScanNow = 0;
 
 /* ---------------- 日志（stderr + 环形缓冲，App 可读） ---------------- */
 static void logf(const char *fmt, ...)
@@ -523,7 +527,15 @@ static void *monitor_thread(void *arg)
                 }
             }
         }
-        sleep(2);
+        /* 平时的节奏是 2 秒一轮；收到 SCAN（下拉刷新）时立刻开始下一轮 */
+        struct timespec dl;
+        clock_gettime(CLOCK_REALTIME, &dl);
+        dl.tv_sec += 2;
+        pthread_mutex_lock(&gScanMtx);
+        if (!gScanNow)
+            pthread_cond_timedwait(&gScanCond, &gScanMtx, &dl);
+        gScanNow = 0;
+        pthread_mutex_unlock(&gScanMtx);
     }
     return NULL;
 }
@@ -741,6 +753,13 @@ static void *ctrl_thread(void *arg)
         } else if (!strncmp(buf, "LOG", 3)) {
             build_log(rep, sizeof(rep));
             sendto(fd, rep, strlen(rep), 0, (struct sockaddr *)&from, fl);
+        } else if (!strncmp(buf, "SCAN", 4)) {
+            /* 下拉刷新：叫醒 monitor 立刻重扫一次（插拔手柄不用等下一轮） */
+            pthread_mutex_lock(&gScanMtx);
+            gScanNow = 1;
+            pthread_cond_signal(&gScanCond);
+            pthread_mutex_unlock(&gScanMtx);
+            sendto(fd, "OK", 2, 0, (struct sockaddr *)&from, fl);
         } else if (!strncmp(buf, "SAVE", 4)) {
             config_save();
             sendto(fd, "OK", 2, 0, (struct sockaddr *)&from, fl);
