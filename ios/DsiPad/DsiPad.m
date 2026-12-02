@@ -1066,6 +1066,42 @@ static void startListener(void) {
             logLine([NSString stringWithFormat:@"新设备 key=%@ pad=%d src=%c port=%d", key, c.padNo, c.src ? c.src : '?', c.port]);
             logLine([NSString stringWithFormat:@"识别为 DS4P：pad=%d 首包 btn=%d", c.padNo, c.btn]);
         }
+        /* ---- 会话判定：离线再上来要覆盖这一格，不能把上次的残留混进来 ----
+           ① 同槽位断超过 3 秒又收到包 = 重新上线 → 柱子/延时/计数全清
+           ② 同槽位名字变了 = 换了另一支手柄 → 历史同样作废
+           ③ 同一支实体手柄换了端口（名字相同、旧位已离线）→ 删旧位那张卡 */
+        if (info[@"last"]) {
+            double offAge = -[info[@"last"] timeIntervalSinceNow];
+            BOOL renamed = info[@"name"] && c.name[0] &&
+                           ![info[@"name"] isEqualToString:[NSString stringWithUTF8String:c.name]];
+            if (offAge > 3.0 || renamed) {
+                [info removeObjectForKey:@"bars"];
+                [info removeObjectForKey:@"sec"];
+                [info removeObjectForKey:@"cur"];
+                [info removeObjectForKey:@"rtt"];
+                [info removeObjectForKey:@"win"];
+                [info removeObjectForKey:@"lostN"];
+                /* ds4net 侧的累计计数不会因为你重连就归零，记个基准做差 */
+                info[@"nb"] = @(c.n);
+                logLine([NSString stringWithFormat:@"%@ %@，重置该槽位数据",
+                         renamed ? @"同槽位换了手柄" : @"离线后重新上线",
+                         key]);
+            }
+        }
+        if (c.src == 'K' && c.name[0]) {
+            NSString *nm = [NSString stringWithUTF8String:c.name];
+            NSMutableArray *drop = [NSMutableArray array];
+            for (NSString *k2 in gDevices) {
+                if ([k2 isEqualToString:key]) continue;
+                NSDictionary *o = gDevices[k2];
+                if (![o[@"name"] isEqualToString:nm]) continue;
+                if (-[o[@"last"] timeIntervalSinceNow] > 3.0) [drop addObject:k2];
+            }
+            for (NSString *k2 in drop) {
+                logLine([NSString stringWithFormat:@"%@ 换了端口，移除旧卡 %@", nm, k2]);
+                [gDevices removeObjectForKey:k2];
+            }
+        }
         /* 用包的真实到达时间，不能用 now：设备断了以后 pump 还在跑，
            用 now 会让卡片永远显示"刚刚"、永远在线 */
         info[@"last"] = [NSDate dateWithTimeIntervalSince1970:(double)c.lastMs / 1000.0];
@@ -1244,14 +1280,14 @@ static void startListener(void) {
         NSString *latStr = (rtt > 0) ? [NSString stringWithFormat:@"延时 %.1f ms", rtt]
                                      : (lostN > 6 ? @"延时 无应答" : @"延时 —");
         if (online) {
-            c.meta.text = [NSString stringWithFormat:@"%@在线 · %d 次变化 · %@",
+            c.meta.text = [NSString stringWithFormat:@"%@在线 · %ld 次变化 · %@",
                            tag.length ? [tag stringByAppendingString:@" · "] : @"",
-                           [info[@"n"] intValue], latStr];
+                           (long)([info[@"n"] longValue] - [info[@"nb"] longValue]), latStr];
         }
         else
-            c.meta.text = [NSString stringWithFormat:@"%@离线 · 最后 %.0f 秒前 · %d 次变化 · %@",
+            c.meta.text = [NSString stringWithFormat:@"%@离线 · 最后 %.0f 秒前 · %ld 次变化 · %@",
                            tag.length ? [tag stringByAppendingString:@" · "] : @"",
-                           age, [info[@"n"] intValue], latStr];
+                           age, (long)([info[@"n"] longValue] - [info[@"nb"] longValue]), latStr];
         [c setHexText:info[@"hex"] pulse:(online && age < 0.4)];
         [c setOnline:online];
         [c setButtons:[info[@"btn"] intValue]];
