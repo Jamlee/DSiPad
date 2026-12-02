@@ -397,6 +397,18 @@ static void *monitor_thread(void *arg)
             else         logf("接入 %s（等待分配端口）", p->name);
         }
 
+        /* 只有一个手柄在线就钉死 P1。
+           App 里的端口绑定是历史残留（曾经虚拟手柄占了 P1/P2，实体被挤到 P3），
+           把实体顶到 P3 会让 iPad 和 RetroArch 的 Player 号全线错位 */
+        {
+            int n = 0, idx = -1;
+            for (int s = 0; s < MAXP; s++)
+                if (gPads[s].present) { n++; idx = s; }
+            if (n == 1 && idx >= 0 && gPads[idx].port != 1) {
+                logf("%s 是唯一在线手柄，端口 %d → 1", gPads[idx].name, gPads[idx].port);
+                gPads[idx].port = 1;
+            }
+        }
         sleep(2);
     }
     return NULL;

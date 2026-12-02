@@ -1166,7 +1166,8 @@ static void startListener(void) {
 
     CGFloat w = self.view.bounds.size.width;
     NSArray *ips = [gDevices.allKeys sortedArrayUsingComparator:^(id a, id b) {
-        int sa = [gDevices[a][@"slot"] intValue], sb = [gDevices[b][@"slot"] intValue];
+        /* 按安卓实际分配的端口号排，别再按"实体=1/屏幕=2"的假槽位 */
+        int sa = [gDevices[a][@"padNo"] intValue], sb = [gDevices[b][@"padNo"] intValue];
         if (sa != sb) return sa < sb ? NSOrderedAscending : NSOrderedDescending;
         return [(NSString *)a compare:(NSString *)b];
     }];
@@ -1185,11 +1186,14 @@ static void startListener(void) {
         NSDictionary *info = gDevices[ip];
         c.frame = CGRectMake(24, y, w - 48, 200);
         double age = -[info[@"last"] timeIntervalSinceNow];
-        int slot = [info[@"slot"] intValue];
+        /* 徽标用安卓真实分配的端口号（报文里的 pad 号），不是按来源猜的槽位。
+           安卓那边实体挂在 P3，这里就必须显示 P3 */
+        int padNo = [info[@"padNo"] intValue];
+        int badgeNo = (info[@"padNo"] != nil) ? (padNo + 1) : 1;
         BOOL online = age < 3.0;
         NSString *tag = info[@"srcTag"] ?: @"";
-        c.badge.text = tag.length ? [NSString stringWithFormat:@"P%d %@", slot ? slot : 1, tag]
-                                  : [NSString stringWithFormat:@"P%d", slot ? slot : 1];
+        c.badge.text = tag.length ? [NSString stringWithFormat:@"P%d %@", badgeNo, tag]
+                                  : [NSString stringWithFormat:@"P%d", badgeNo];
         c.ip.text = @"";   /* 全部来自本机镜像，IP 恒为 127.0.0.1，没有意义 */
         double rtt = [info[@"rtt"] doubleValue];
         int lostN = [info[@"lostN"] intValue];
