@@ -76,6 +76,8 @@ static int  gDevPort[MAXP];
 /* 用户显式"关闭"的手柄：扫到了也不打开、不独占、不发包，而且不参与自动分配 */
 static char gOffName[8][96];
 static int  gOffCnt;
+/* 按端口静音：手柄照抓、本地照用，只是不推给 iPad（P1..P4 各一位） */
+static volatile int gMute[MAXP];
 static int  gMap[MAXP][12];
 static char gIP[64]  = "192.168.31.123";
 static int  gPort    = 9000;
@@ -492,8 +494,9 @@ static void *monitor_thread(void *arg)
             for (int s = 0; s < MAXP; s++) {
                 Pad *p = &gPads[s];
                 if (!p->present || p->port < 1) continue;
+                if (gMute[p->port - 1]) continue;      /* 静音的位不发名字 */
                 char nb[160];
-                int nl = snprintf(nb, sizeof(nb), "NAME %d %s", p->port - 1, p->name);
+                int nl = snprintf(nb, sizeof(nb), "NAME %d K %s", p->port - 1, p->name);
                 sendto(gSock, nb, nl, 0, (struct sockaddr *)&to, sizeof(to));
                 if (!nameLogged) {
                     logf("透传手柄名 %s → P%d", p->name, p->port);
@@ -516,6 +519,7 @@ static void config_defaults(void)
     }
     gOffCnt = 0;
     memset(gOffName, 0, sizeof(gOffName));
+    memset((void *)gMute, 0, sizeof(gMute));
 }
 
 static void config_load(void)
@@ -541,6 +545,8 @@ static void config_load(void)
             int i = key[3] - '0';
             snprintf(gOffName[i], sizeof(gOffName[i]), "%s", val);
             if (i + 1 > gOffCnt) gOffCnt = i + 1;
+        } else if (!strncmp(key, "MUTE", 4) && key[4] >= '0' && key[4] <= '3') {
+            gMute[key[4] - '0'] = atoi(val) ? 1 : 0;
         } else if (key[0] == 'M' && key[1] == 'A' && key[2] == 'P') {
             int p = atoi(key + 3) - 1;
             if (p >= 0 && p < MAXP)
@@ -562,6 +568,8 @@ static void config_save(void)
         fprintf(f, "DEV%dNAME=%s\nDEV%dPORT=%d\n", i, gDevName[i], i, gDevPort[i]);
     for (int i = 0; i < gOffCnt; i++)
         fprintf(f, "OFF%d=%s\n", i, gOffName[i]);
+    for (int i = 0; i < MAXP; i++)
+        if (gMute[i]) fprintf(f, "MUTE%d=1\n", i);
     for (int p = 0; p < MAXP; p++) {
         fprintf(f, "MAP%d=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n", p + 1,
                 gMap[p][0], gMap[p][1], gMap[p][2],  gMap[p][3],
@@ -609,6 +617,8 @@ static void config_apply(const char *text)
             int i = k[3] - '0';
             snprintf(gOffName[i], sizeof(gOffName[i]), "%s", v);
             if (i + 1 > gOffCnt) gOffCnt = i + 1;
+        } else if (!strncmp(k, "MUTE", 4) && k[4] >= '0' && k[4] <= '3') {
+            gMute[k[4] - '0'] = atoi(v) ? 1 : 0;
         } else if (k[0] == 'M' && k[1] == 'A' && k[2] == 'P') {
             int p = atoi(k + 3) - 1;
             if (p >= 0 && p < MAXP)
@@ -767,6 +777,7 @@ static void *send_thread(void *arg)
         for (int s = 0; s < MAXP; s++) {
             Pad *pd = &gPads[s];
             if (!pd->present || pd->port < 1) continue;
+            if (gMute[pd->port - 1]) continue;   /* 这个位被"关闭"：识别到，但不推给 iPad */
 
             char state[160];
             snprintf(state, sizeof(state),

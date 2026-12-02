@@ -240,14 +240,25 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
     /* 收包线程只写 C 快照：不建 NSString、不碰字典、不往主线程 dispatch。
        60pps 的包全在主线程外消化，UI 由 0.12s 定时器统一取走。 */
     int sport = ntohs(from.sin_port);
-    /* 安卓透传的手柄真名：低频、小包，只更新名字，不影响柱子/在线判定 */
+    /* 安卓透传的手柄真名：低频、小包，只更新名字，不影响柱子/在线判定
+       格式 NAME <pad> <K|V> <名字>，K=实体、V=屏幕虚拟手柄 */
     if (strncmp(buf, "NAME ", 5) == 0) {
-        int pn = -1;
-        char nm[56] = {0};
-        if (sscanf(buf, "NAME %d %55[^\n]", &pn, nm) == 2 && pn >= 0 && pn < 8) {
-            size_t l = strlen(nm);
-            while (l > 0 && (nm[l - 1] == '\r' || nm[l - 1] == ' ')) nm[--l] = 0;
-            snap_name(pn, 'K', nm);
+        const char *q = buf + 5;
+        char *end = NULL;
+        int pn = (int)strtol(q, &end, 10);
+        if (end && *end == ' ' && pn >= 0 && pn < 8) {
+            q = end + 1;
+            char sc = *q;
+            if (sc == 'K' || sc == 'V') {
+                q++;
+                while (*q == ' ') q++;
+                char nm[56];
+                snprintf(nm, sizeof(nm), "%s", q);
+                size_t l = strlen(nm);
+                while (l > 0 && (nm[l - 1] == '\r' || nm[l - 1] == '\n' ||
+                                 nm[l - 1] == ' ')) nm[--l] = 0;
+                snap_name(pn, sc, nm);
+            }
         }
         return;
     }
@@ -1225,7 +1236,9 @@ static void startListener(void) {
         /* 徽标只留 "P3"：名字要占右边那条，"P3 实体" 会把位置吃掉 */
         c.badge.text = [NSString stringWithFormat:@"P%d", badgeNo];
         /* 原来这一行显示 IP（全是 127.0.0.1，没意义），改成安卓透传的手柄真名 */
-        c.ip.text = info[@"name"] ?: @"";
+        NSString *nm = info[@"name"];
+        if (!nm.length && [tag isEqualToString:@"屏幕"]) nm = @"屏幕手柄";
+        c.ip.text = nm ?: @"";
         double rtt = [info[@"rtt"] doubleValue];
         int lostN = [info[@"lostN"] intValue];
         NSString *latStr = (rtt > 0) ? [NSString stringWithFormat:@"延时 %.1f ms", rtt]

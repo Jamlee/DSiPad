@@ -30,6 +30,7 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
     private boolean dirty = true;
     private String lastState;
     private long lastSendMs;
+    private long lastNameMs;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -109,6 +110,17 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
         DatagramSocket s = sock;
         InetAddress d = dst;
         if (s == null || d == null || !running) return;
+
+        /* 名字也要告诉 iPad，否则那边卡片只有 "P1" 没有标题。
+           每 5 秒补一次：丢一个不影响，iPad 重启后也能自愈 */
+        long now0 = System.currentTimeMillis();
+        if (now0 - lastNameMs > 5000) {
+            try {
+                byte[] nm = ("NAME " + port + " V 屏幕手柄").getBytes("UTF-8");
+                s.send(new DatagramPacket(nm, nm.length, d, udpPort));
+            } catch (Exception ignored) { }
+            lastNameMs = now0;
+        }
 
         StringBuilder sb = new StringBuilder(96);
         sb.append(Integer.toHexString(bits)).append(' ');
