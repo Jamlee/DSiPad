@@ -118,7 +118,22 @@ public class MainActivity extends Activity {
         root.addView(buildNetCard());
         root.addView(spacer(18));
 
-        root.addView(Ui.label(this, L.s("手柄源", "Controllers"), 15, Ui.TEXT, true));
+        /* 「手柄源」这行右端挂一个小开关就够：虚拟手柄全机只有一路，不值得占一整个大按钮 */
+        LinearLayout srcRow = new LinearLayout(this);
+        srcRow.setOrientation(LinearLayout.HORIZONTAL);
+        srcRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView srcTitle = Ui.label(this, L.s("手柄源", "Controllers"), 15, Ui.TEXT, true);
+        srcRow.addView(srcTitle, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        addBtn = Ui.button(this, L.s("＋ 虚拟手柄", "+ On-screen"), false);
+        addBtn.setTextSize(12);
+        addBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { toggleVirtual(); }
+        });
+        srcRow.addView(addBtn, new LinearLayout.LayoutParams(
+                Ui.dp(this, 92), Ui.dp(this, 30)));
+        root.addView(srcRow);
 
         padsBox = new LinearLayout(this);
         padsBox.setOrientation(LinearLayout.VERTICAL);
@@ -128,20 +143,11 @@ public class MainActivity extends Activity {
         root.addView(padsBox, blp);
 
         empty = Ui.label(this,
-                L.s("还没有手柄。接上手柄会自动出现，或点下面开启虚拟手柄。",
-                    "No controllers yet. Plug one in, or start the on-screen pad below."),
+                L.s("还没有手柄。接上手柄会自动出现，或点右上角「虚拟手柄」。",
+                    "No controllers yet. Plug one in, or tap “On-screen” above."),
                 13, Ui.SUB, false);
         empty.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
         root.addView(empty);
-
-        addBtn = Ui.button(this, L.s("＋ 开启虚拟手柄", "+ On-screen pad"), false);
-        addBtn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { toggleVirtual(); }
-        });
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 42));
-        alp.topMargin = Ui.dp(this, 12);
-        root.addView(addBtn, alp);
 
         pull = new PullRefresh(this, sc);
         pull.setListener(new PullRefresh.Listener() {
@@ -751,12 +757,11 @@ public class MainActivity extends Activity {
     private void refreshAddBtn() {
         if (addBtn == null) return;
         boolean on = !cfg.virtPorts().isEmpty();
-        addBtn.setText(on ? L.s("关闭虚拟手柄", "Close on-screen pad")
-                          : L.s("＋ 开启虚拟手柄", "+ On-screen pad"));
-        addBtn.setTextColor(on ? Ui.TEXT : 0xFFFFFFFF);
+        addBtn.setText(on ? L.s("关闭", "Turn off") : L.s("＋ 虚拟手柄", "+ On-screen"));
+        addBtn.setTextColor(on ? Ui.TEXT : Ui.SUB);
         addBtn.setBackground(on
-                ? Ui.roundStroke(Ui.CARD_HI, 0xFF2C3543, 12, this, 1)
-                : Ui.round(Ui.ACCENT, 12, this));
+                ? Ui.roundStroke(Ui.CARD_HI, 0xFF3A4453, 12, this, 1)
+                : Ui.roundStroke(Ui.CARD_HI, 0xFF262E3B, 12, this, 1));
     }
 
     private void showSettings() {
