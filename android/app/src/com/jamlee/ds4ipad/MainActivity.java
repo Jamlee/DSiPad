@@ -90,12 +90,12 @@ public class MainActivity extends Activity {
         titleRow.addView(dot, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        TextView start = Ui.button(this, L.s("启动", "Start"), true);
+        TextView start = Ui.button(this, L.s("启动", "Start"), false);
         startBtn = start;
         start.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { toggleRun(); }
         });
-        LinearLayout.LayoutParams sp1 = new LinearLayout.LayoutParams(Ui.dp(this, 74), Ui.dp(this, 38));
+        LinearLayout.LayoutParams sp1 = new LinearLayout.LayoutParams(Ui.dp(this, 62), Ui.dp(this, 32));
         sp1.leftMargin = Ui.dp(this, 10);
         titleRow.addView(start, sp1);
 
@@ -103,7 +103,7 @@ public class MainActivity extends Activity {
         gear.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { showSettings(); }
         });
-        LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 38));
+        LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 32));
         sp2.leftMargin = Ui.dp(this, 8);
         titleRow.addView(gear, sp2);
         root.addView(titleRow);
@@ -179,10 +179,11 @@ public class MainActivity extends Activity {
         if (startBtn == null) return;
         boolean run = cfg.running();
         startBtn.setText(run ? L.s("停止", "Stop") : L.s("启动", "Start"));
-        startBtn.setTextColor(run ? Ui.TEXT : 0xFFFFFFFF);
+        /* 和右上角那颗虚拟手柄开关同一套弱化样式：标题行上的开关不该抢眼睛 */
+        startBtn.setTextColor(run ? Ui.SUB : Ui.TEXT);
         startBtn.setBackground(run
-                ? Ui.roundStroke(Ui.CARD_HI, 0xFF2C3543, 12, this, 1)
-                : Ui.round(Ui.ACCENT, 12, this));
+                ? Ui.roundStroke(Ui.CARD_HI, 0xFF262E3B, 12, this, 1)
+                : Ui.roundStroke(Ui.CARD_HI, 0xFF3A4453, 12, this, 1));
     }
 
     @Override
