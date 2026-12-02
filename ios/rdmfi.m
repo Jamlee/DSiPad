@@ -446,8 +446,9 @@ static void rd_udp_thread(void)
 
         RDPort *s = &gPorts[p];
         s->bits = bits; s->hatX = hx; s->hatY = hy;
-        /* DS4 的 ABS_Y 与 RetroArch yAxis 相反，这里翻一次 */
-        s->lx = lx; s->ly = -ly; s->rx = rx; s->ry = -ry;
+        /* 用户口径「前就是前」：安卓侧已把 ABS_X/ABS_Y 归一化成 -1..1，
+           这里原样交给 RetroArch，不再翻 Y（翻了街机里推上会变成下）。 */
+        s->lx = lx; s->ly = ly; s->rx = rx; s->ry = ry;
         s->l2 = l2; s->r2 = r2;
         s->have = 1;
         int cnt = ++s->pkts;
