@@ -881,6 +881,11 @@ static void startListener(void) {
         NSMutableDictionary *m2 = [d mutableCopy];
         m2[@"last"] = [NSDate dateWithTimeIntervalSince1970:[d[@"ts"] doubleValue]];
         m2[@"n"] = d[@"n"] ?: @0;
+        m2[@"nb"] = d[@"n"] ?: @0;
+        /* 恢复出来的卡一定是离线的，但名字、来源、端口号都得原样留着 */
+        m2[@"padNo"] = d[@"padNo"] ?: @0;
+        m2[@"name"] = d[@"name"] ?: @"";
+        m2[@"srcTag"] = d[@"srcTag"] ?: @"";
         gDevices[k] = m2;
     }
     gLog = [NSMutableArray array];
@@ -1236,6 +1241,11 @@ static void startListener(void) {
                              @"ip": info[@"ip"] ?: @"?",
                              @"sport": info[@"sport"] ?: @0,
                              @"slot": info[@"slot"] ?: @1,
+                             @"padNo": info[@"padNo"] ?: @0,
+                             /* 名字必须落盘：离线后 ds4net 不再发 NAME，
+                                没有这行，重开 DsiPad 就只剩一个空名字的离线卡 */
+                             @"name": info[@"name"] ?: @"",
+                             @"srcTag": info[@"srcTag"] ?: @"",
                              @"n": info[@"n"] ?: @0,
                              @"btn": info[@"btn"] ?: @0,
                              @"ts": @([(info[@"last"] ?: [NSDate date]) timeIntervalSince1970])}];
@@ -1293,7 +1303,7 @@ static void startListener(void) {
             c.transform = (CGAffineTransform){1, 0, 0, 1, 0, 8};
             [UIView animateWithDuration:0.3 animations:^{ c.alpha = 1; c.transform = (CGAffineTransform){1, 0, 0, 1, 0, 0}; }];
         }
-        NSDictionary *info = gDevices[ip];
+        NSMutableDictionary *info = gDevices[ip];
         c.frame = CGRectMake(24, y, w - 48, 200);
         double age = -[info[@"last"] timeIntervalSinceNow];
         /* 徽标用安卓真实分配的端口号（报文里的 pad 号），不是按来源猜的槽位。
@@ -1304,10 +1314,16 @@ static void startListener(void) {
         NSString *tag = info[@"srcTag"] ?: @"";
         /* 徽标只留 "P3"：名字要占右边那条，"P3 实体" 会把位置吃掉 */
         c.badge.text = [NSString stringWithFormat:@"P%d", badgeNo];
-        /* 原来这一行显示 IP（全是 127.0.0.1，没意义），改成安卓透传的手柄真名 */
+        /* 原来这一行显示 IP（全是 127.0.0.1，没意义），改成安卓透传的手柄真名。
+           名字一旦拿到就常驻：离线后 ds4net 不再发 NAME，这行不能跟着空掉 */
         NSString *nm = info[@"name"];
         if (!nm.length && [tag isEqualToString:T(@"屏幕", @"Screen")]) nm = T(@"屏幕手柄", @"On-screen pad");
-        c.ip.text = nm ?: @"";
+        if (nm.length) {
+            if (![info[@"name"] isEqualToString:nm]) info[@"name"] = nm;
+            c.ip.text = nm;
+        } else if (!c.ip.text.length) {
+            c.ip.text = [NSString stringWithFormat:@"P%d", badgeNo];   /* 从没见过名字的兜底 */
+        }
         double rtt = [info[@"rtt"] doubleValue];
         int lostN = [info[@"lostN"] intValue];
         NSString *latStr = (rtt > 0) ? (gZh ? [NSString stringWithFormat:@"延时 %.1f ms", rtt]
