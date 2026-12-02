@@ -412,6 +412,14 @@ static void *monitor_thread(void *arg)
 
     while (1) {
         int found = scan_devices(paths, names, 8);
+        /* 「扫不到手柄」这类问题只看日志就能定性：是内核没枚举出来，还是我们没认 */
+        {
+            static int lastFound = -1;
+            if (found != lastFound) {
+                logf("扫描：/dev/input 里认到 %d 个手柄", found);
+                lastFound = found;
+            }
+        }
 
         /* 1. 已拔掉 / 读失败的 */
         for (int s = 0; s < MAXP; s++) {
@@ -435,7 +443,16 @@ static void *monitor_thread(void *arg)
             for (int s = 0; s < MAXP; s++)
                 if (gPads[s].present && !strcmp(gPads[s].path, paths[i])) { has = 1; break; }
             if (has) continue;
-            if (name_is_off(names[i])) continue;   /* 用户指定关闭：整条链路都不碰 */
+            if (name_is_off(names[i])) {
+                /* 用户在 App 里「关闭」过它：扫到了也不碰，但必须留一行线索，
+                   否则表现就是"手柄插着却怎么都扫不到" */
+                static char skipped[96];
+                if (strcmp(skipped, names[i]) != 0) {
+                    snprintf(skipped, sizeof(skipped), "%s", names[i]);
+                    logf("%s 在关闭名单里，跳过（App 里点「恢复」可重新接管）", names[i]);
+                }
+                continue;
+            }
 
             int slot = -1;
             for (int s = 0; s < MAXP; s++) if (!gPads[s].present) { slot = s; break; }
@@ -697,8 +714,31 @@ static void build_status(char *out, size_t cap)
     snprintf(out, cap, "STATUS run=%d pads=%d timeout=%d fwd=%d%s", gRunning, n, gTimeout, gRun, body);
 }
 
-static void build_log(char *out, size_t cap)
+/* 排查用：把 /dev/input 逐个念一遍，说明为什么认/不认。
+   「扫不到手柄」时要能直接看到 open 有没有失败、名字是什么 */
+static void build_probe(char *out, size_t cap)
 {
+    char body[3800] = "PROBE";
+    for (int i = 0; i < 32; i++) {
+        char path[64], name[128], one[200];
+        snprintf(path, sizeof(path), "/dev/input/event%d", i);
+        int fd = open(path, O_RDONLY | O_NONBLOCK);
+        if (fd < 0) {
+            if (errno == ENOENT) continue;
+            snprintf(one, sizeof(one), "\n%s ERR open:%s", path, strerror(errno));
+        } else {
+            memset(name, 0, sizeof(name));
+            int r = ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
+            snprintf(one, sizeof(one), "\n%s ioctl=%d pad=%d name=%s",
+                     path, r, is_gamepad_name(name), name);
+            close(fd);
+        }
+        strncat(body, one, sizeof(body) - strlen(body) - 1);
+    }
+    snprintf(out, cap, "%s", body);
+}
+
+static void build_log(char *out, size_t cap){
     char body[3600] = "LOG";
     pthread_mutex_lock(&gLogLock);
     int cnt = gLogCount < 40 ? gLogCount : 40;
@@ -752,6 +792,9 @@ static void *ctrl_thread(void *arg)
             sendto(fd, rep, strlen(rep), 0, (struct sockaddr *)&from, fl);
         } else if (!strncmp(buf, "LOG", 3)) {
             build_log(rep, sizeof(rep));
+            sendto(fd, rep, strlen(rep), 0, (struct sockaddr *)&from, fl);
+        } else if (!strncmp(buf, "PROBE", 5)) {
+            build_probe(rep, sizeof(rep));
             sendto(fd, rep, strlen(rep), 0, (struct sockaddr *)&from, fl);
         } else if (!strncmp(buf, "SCAN", 4)) {
             /* 下拉刷新：叫醒 monitor 立刻重扫一次（插拔手柄不用等下一轮） */
