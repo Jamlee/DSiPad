@@ -231,6 +231,8 @@ static int port_for_name(const char *name)
 }
 
 /* ---------------- 每设备读取线程 ---------------- */
+static void build_status(char *out, size_t cap);
+
 static void *pad_thread(void *arg)
 {
     Pad *p = (Pad *)arg;
@@ -240,13 +242,36 @@ static void *pad_thread(void *arg)
         fd_set rfds;
         FD_ZERO(&rfds);
         FD_SET(p->fd, &rfds);
+        int maxfd = p->fd;
+        /* 数据口也挂进 select：PING 一到立刻醒着回 STATUS。
+           以前靠 send_thread 16ms 节拍顺手应答，探针平均被拖慢 8ms。 */
+        if (gSock >= 0) {
+            FD_SET(gSock, &rfds);
+            if (gSock > maxfd) maxfd = gSock;
+        }
         struct timeval tv = { 0, 200000 };   /* 事件由 select 本身唤醒，这里只管检查 present */
-        int r = select(p->fd + 1, &rfds, NULL, NULL, &tv);
+        int r = select(maxfd + 1, &rfds, NULL, NULL, &tv);
         if (r < 0) {
             if (errno == EBADF) break;
             continue;
         }
         if (r == 0) continue;
+
+        if (gSock >= 0 && FD_ISSET(gSock, &rfds)) {
+            char in[64], rep[4096];
+            struct sockaddr_in frm;
+            socklen_t fl = sizeof(frm);
+            ssize_t rn;
+            while ((rn = recvfrom(gSock, in, sizeof(in) - 1, 0,
+                                  (struct sockaddr *)&frm, &fl)) > 0) {
+                in[rn] = 0;
+                if (!strncmp(in, "PING", 4)) {
+                    build_status(rep, sizeof(rep));
+                    sendto(gSock, rep, strlen(rep), 0, (struct sockaddr *)&frm, fl);
+                }
+            }
+            if (!FD_ISSET(p->fd, &rfds)) continue;
+        }
 
         ssize_t got;
         int dirty = 0;
