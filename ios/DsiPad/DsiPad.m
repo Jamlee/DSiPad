@@ -816,7 +816,7 @@ static void startListener(void) {
 @property (nonatomic, strong) UIView *emptyWrap;
 @property (nonatomic, strong) UILabel *emptyLabel;
 @property (nonatomic, strong) NSMutableArray *radars;
-@property (nonatomic, strong) UIView *listWrap;
+@property (nonatomic, strong) UIScrollView *listWrap;
 @property (nonatomic, strong) NSMutableDictionary *cards;
 @property (nonatomic, strong) NSTimer *timer;
 @property (nonatomic, strong) UIButton *launch;
@@ -929,8 +929,16 @@ static void startListener(void) {
     self.emptyHint.textColor = [UIColor colorWithWhite:0.4 alpha:1];
     [self.emptyWrap addSubview:self.emptyHint];
 
-    self.listWrap = [[UIView alloc] initWithFrame:CGRectMake(0, top, w, 360)];
-    [self.view addSubview:self.listWrap];
+    /* 卡片区必须是可滚的：P1–P4 全在线时 4 张卡 4×208 = 832pt，竖屏放不下 */
+    UIScrollView *sv = [[UIScrollView alloc] initWithFrame:CGRectMake(0, top, w, self.view.bounds.size.height - top)];
+    sv.backgroundColor = [UIColor clearColor];
+    sv.showsVerticalScrollIndicator = YES;
+    sv.indicatorStyle = UIScrollViewIndicatorStyleWhite;
+    sv.alwaysBounceVertical = YES;
+    sv.contentInset = UIEdgeInsetsMake(0, 0, 30, 0);
+    sv.scrollIndicatorInsets = UIEdgeInsetsMake(0, 0, 30, 0);
+    [self.view addSubview:sv];
+    self.listWrap = sv;
 
     self.launch = [UIButton buttonWithType:UIButtonTypeCustom];
     self.launch.frame = CGRectMake(24, self.view.bounds.size.height - 96, w - 48, 56);
@@ -1250,6 +1258,8 @@ static void startListener(void) {
         [self.cards[ip] removeFromSuperview];
         [self.cards removeObjectForKey:ip];
     }
+    /* 卡片总高即内容高；手柄增减时 contentSize 跟着变，否则多出来的卡片滚不到 */
+    self.listWrap.contentSize = CGSizeMake(w, y + 8);
 }
 
 @end
