@@ -73,6 +73,9 @@ typedef struct {
 static Pad  gPads[MAXP];
 static char gDevName[MAXP][96];      /* 名字→端口 绑定表 */
 static int  gDevPort[MAXP];
+/* 用户显式"关闭"的手柄：扫到了也不打开、不独占、不发包，而且不参与自动分配 */
+static char gOffName[8][96];
+static int  gOffCnt;
 static int  gMap[MAXP][12];
 static char gIP[64]  = "192.168.31.123";
 static int  gPort    = 9000;
@@ -244,6 +247,13 @@ static int port_for_name(const char *name)
     return 0;
 }
 
+static int name_is_off(const char *name)
+{
+    for (int i = 0; i < gOffCnt; i++)
+        if (!strcmp(gOffName[i], name)) return 1;
+    return 0;
+}
+
 /* ---------------- 每设备读取线程 ---------------- */
 static void build_status(char *out, size_t cap);
 
@@ -401,6 +411,7 @@ static void *monitor_thread(void *arg)
             for (int s = 0; s < MAXP; s++)
                 if (gPads[s].present && !strcmp(gPads[s].path, paths[i])) { has = 1; break; }
             if (has) continue;
+            if (name_is_off(names[i])) continue;   /* 用户指定关闭：整条链路都不碰 */
 
             int slot = -1;
             for (int s = 0; s < MAXP; s++) if (!gPads[s].present) { slot = s; break; }
@@ -425,7 +436,7 @@ static void *monitor_thread(void *arg)
             p->port = port_for_name(p->name);
             /* 配置里没有这个手柄（比如刚插上的 Xbox），就地占一个没人用的端口，
                否则它会一直"等待分配端口"、一个包都不发 */
-            if (p->port == 0) {
+            if (p->port == 0 && !name_is_off(p->name)) {
                 int used[MAXP + 1] = {0};
                 for (int s = 0; s < MAXP; s++)
                     if (gPads[s].present && gPads[s].port >= 1 && gPads[s].port <= MAXP)
@@ -482,6 +493,8 @@ static void config_defaults(void)
         gDevPort[p] = 0;
         for (int t = 0; t < 12; t++) gMap[p][t] = t;
     }
+    gOffCnt = 0;
+    memset(gOffName, 0, sizeof(gOffName));
 }
 
 static void config_load(void)
@@ -503,6 +516,10 @@ static void config_load(void)
             int i = key[3] - '0';
             if (!strcmp(key + 4, "NAME")) snprintf(gDevName[i], sizeof(gDevName[i]), "%s", val);
             else if (!strcmp(key + 4, "PORT")) gDevPort[i] = atoi(val);
+        } else if (!strncmp(key, "OFF", 3) && key[3] >= '0' && key[3] <= '7') {
+            int i = key[3] - '0';
+            snprintf(gOffName[i], sizeof(gOffName[i]), "%s", val);
+            if (i + 1 > gOffCnt) gOffCnt = i + 1;
         } else if (key[0] == 'M' && key[1] == 'A' && key[2] == 'P') {
             int p = atoi(key + 3) - 1;
             if (p >= 0 && p < MAXP)
@@ -522,6 +539,8 @@ static void config_save(void)
     fprintf(f, "IP=%s\nPORT=%d\nTIMEOUT=%d\nRUN=%d\n", gIP, gPort, gTimeout, gRun);
     for (int i = 0; i < MAXP; i++)
         fprintf(f, "DEV%dNAME=%s\nDEV%dPORT=%d\n", i, gDevName[i], i, gDevPort[i]);
+    for (int i = 0; i < gOffCnt; i++)
+        fprintf(f, "OFF%d=%s\n", i, gOffName[i]);
     for (int p = 0; p < MAXP; p++) {
         fprintf(f, "MAP%d=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n", p + 1,
                 gMap[p][0], gMap[p][1], gMap[p][2],  gMap[p][3],
@@ -537,6 +556,8 @@ static void config_apply(const char *text)
     snprintf(buf, sizeof(buf), "%s", text);
 
     pthread_mutex_lock(&gCfgLock);
+    gOffCnt = 0;                       /* conf 是全量，每次重来，避免关掉的手柄"复活" */
+    memset(gOffName, 0, sizeof(gOffName));
     char *save = NULL;
     for (char *tok = strtok_r(buf, ";", &save); tok; tok = strtok_r(NULL, ";", &save)) {
         while (*tok == ' ') tok++;
@@ -563,6 +584,10 @@ static void config_apply(const char *text)
             int i = k[3] - '0';
             if (!strcmp(k + 4, "NAME")) snprintf(gDevName[i], sizeof(gDevName[i]), "%s", v);
             else if (!strcmp(k + 4, "PORT")) gDevPort[i] = atoi(v);
+        } else if (!strncmp(k, "OFF", 3) && k[3] >= '0' && k[3] <= '7') {
+            int i = k[3] - '0';
+            snprintf(gOffName[i], sizeof(gOffName[i]), "%s", v);
+            if (i + 1 > gOffCnt) gOffCnt = i + 1;
         } else if (k[0] == 'M' && k[1] == 'A' && k[2] == 'P') {
             int p = atoi(k + 3) - 1;
             if (p >= 0 && p < MAXP)
@@ -574,10 +599,15 @@ static void config_apply(const char *text)
     }
     config_save();
 
-    /* 已在线的设备按新表重新分配端口 */
+    /* 已在线的设备按新表重新分配端口；被用户关掉的当场释放 */
     for (int s = 0; s < MAXP; s++) {
         Pad *p = &gPads[s];
         if (!p->present) continue;
+        if (name_is_off(p->name)) {
+            logf("关闭 %s（用户指定，不抓不发包）", p->name);
+            release_pad(p);
+            continue;
+        }
         int np = port_for_name(p->name);
         if (np != p->port) {
             p->pkts = 0;

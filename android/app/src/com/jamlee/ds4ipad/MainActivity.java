@@ -232,9 +232,10 @@ public class MainActivity extends Activity {
 
     private static class Entry {
         String name;
-        int port;         /* 1..4 */
+        int port;         /* 1..4；关闭的条目为 0 */
         boolean online;
         boolean virt;
+        boolean off;      /* 用户显式关闭 */
     }
 
     private List<Entry> entries() {
@@ -258,6 +259,13 @@ public class MainActivity extends Activity {
                 l.add(e);
             }
         }
+        /* 被关掉的手柄也留一条，否则关了以后没地方再打开 */
+        for (String n : cfg.offNames()) {
+            if (cfg.portOf(n) > 0) continue;
+            Entry e = new Entry();
+            e.name = n; e.port = 0; e.off = true;
+            l.add(e);
+        }
         return l;
     }
 
@@ -277,7 +285,10 @@ public class MainActivity extends Activity {
         for (Entry e : list) {
             TextView st = stateViews.get(key(e));
             if (st == null) continue;
-            if (e.virt) {
+            if (e.off) {
+                st.setText("已关闭");
+                st.setTextColor(Ui.SUB);
+            } else if (e.virt) {
                 st.setText("屏幕");
                 st.setTextColor(Ui.ACCENT);
             } else if (e.online) {
@@ -308,8 +319,8 @@ public class MainActivity extends Activity {
         head.addView(t, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView st = Ui.label(this, e.virt ? "屏幕" : "在线", 12,
-                e.virt ? Ui.ACCENT : Ui.GOOD, false);
+        TextView st = Ui.label(this, e.off ? "已关闭" : (e.virt ? "屏幕" : "在线"), 12,
+                e.off ? Ui.SUB : (e.virt ? Ui.ACCENT : Ui.GOOD), false);
         stateViews.put(key(e), st);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -322,24 +333,36 @@ public class MainActivity extends Activity {
         foot.setGravity(Gravity.CENTER_VERTICAL);
         foot.setPadding(0, Ui.dp(this, 10), 0, 0);
 
-        TextView chip = Ui.button(this, "P" + e.port, false);
-        chip.setTextColor(Ui.ACCENT);
-        chip.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { showPortDialog(e); }
-        });
-        foot.addView(chip, new LinearLayout.LayoutParams(Ui.dp(this, 64), Ui.dp(this, 36)));
+        if (!e.off) {
+            TextView chip = Ui.button(this, "P" + e.port, false);
+            chip.setTextColor(Ui.ACCENT);
+            chip.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { showPortDialog(e); }
+            });
+            foot.addView(chip, new LinearLayout.LayoutParams(Ui.dp(this, 64), Ui.dp(this, 36)));
 
-        TextView map = Ui.button(this, "⚙ 映射", false);
-        map.setTextSize(13);
-        map.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { showMapDialog(e.port - 1); }
-        });
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
-                Ui.dp(this, 92), Ui.dp(this, 36));
-        mlp.leftMargin = Ui.dp(this, 8);
-        foot.addView(map, mlp);
+            TextView map = Ui.button(this, "⚙ 映射", false);
+            map.setTextSize(13);
+            map.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { showMapDialog(e.port - 1); }
+            });
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                    Ui.dp(this, 92), Ui.dp(this, 36));
+            mlp.leftMargin = Ui.dp(this, 8);
+            foot.addView(map, mlp);
+        }
 
-        if (e.virt) {
+        if (e.off) {
+            TextView back = Ui.button(this, "恢复", true);
+            back.setTextSize(13);
+            back.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { restore(e.name); }
+            });
+            LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                    Ui.dp(this, 72), Ui.dp(this, 36));
+            olp.leftMargin = Ui.dp(this, 8);
+            foot.addView(back, olp);
+        } else if (e.virt) {
             TextView open = Ui.button(this, "打开屏幕手柄", true);
             open.setTextSize(13);
             open.setOnClickListener(new View.OnClickListener() {
@@ -353,13 +376,10 @@ public class MainActivity extends Activity {
             olp.leftMargin = Ui.dp(this, 8);
             foot.addView(open, olp);
         } else {
-            TextView off = Ui.button(this, "移除", false);
+            TextView off = Ui.button(this, "关闭", false);
             off.setTextSize(13);
             off.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    cfg.freePortOf(e.port);
-                    pushConf(false);
-                }
+                public void onClick(View v) { shutdown(e.name, e.port); }
             });
             LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
                     Ui.dp(this, 72), Ui.dp(this, 36));
@@ -368,15 +388,14 @@ public class MainActivity extends Activity {
         }
         c.addView(foot);
 
-        c.setOnLongClickListener(new View.OnLongClickListener() {
-            public boolean onLongClick(View v) {
-                cfg.freePortOf(e.port);
-                Toast.makeText(MainActivity.this,
-                        "已移除 · P" + e.port, Toast.LENGTH_SHORT).show();
-                pushConf(false);
-                return true;
-            }
-        });
+        if (!e.off) {
+            c.setOnLongClickListener(new View.OnLongClickListener() {
+                public boolean onLongClick(View v) {
+                    shutdown(e.name, e.port);
+                    return true;
+                }
+            });
+        }
 
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -412,6 +431,22 @@ public class MainActivity extends Activity {
     }
 
     /* ---------------- 动作 ---------------- */
+
+    /** 关闭这个手柄：让位 + 记住「关掉」，原生端以后扫到也不会再抓它 */
+    private void shutdown(String name, int port) {
+        cfg.freePortOf(port);
+        cfg.setOff(name, true);
+        Toast.makeText(this, "已关闭「" + name + "」", Toast.LENGTH_SHORT).show();
+        pushConf(false);
+    }
+
+    /** 恢复：从关闭名单里拿掉，占一个空位 */
+    private void restore(String name) {
+        cfg.setOff(name, false);
+        int free = cfg.freePort();
+        if (free > 0) cfg.bind(name, free);
+        pushConf(false);
+    }
 
     private void addVirtual() {
         int free = cfg.freePort();
@@ -583,8 +618,9 @@ public class MainActivity extends Activity {
                 if (parts.length < 4) continue;
                 String dev = parts[3].trim();
                 seen.put(dev, now);
-                /* 新出现的手柄：按缓存恢复端口，缓存里没有就占第一个空位 */
-                if (cfg.portOf(dev) == 0) {
+                /* 新出现的手柄：按缓存恢复端口，缓存里没有就占第一个空位；
+                   被用户关掉的绝不自动捡回来 */
+                if (cfg.portOf(dev) == 0 && !cfg.isOff(dev)) {
                     int free = cfg.freePort();
                     if (free > 0) { cfg.bind(dev, free); needPush = true; }
                 }

@@ -4,7 +4,9 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 设置全部落 SharedPreferences。
@@ -82,6 +84,21 @@ public class Cfg {
         if (port >= 1 && port <= MAXP) setOwner(port - 1, "");
     }
 
+    /* ---------------- 显式关闭 ----------------
+       "关掉就是关掉"：名字进 offSet 后，原生端扫到它也不打开、不独占、不发包，
+       也不参与自动分配；卡片上留一条灰的，点「恢复」才回来。 */
+    public Set<String> offNames() {
+        return new HashSet<>(sp.getStringSet("offnames", new HashSet<String>()));
+    }
+
+    public boolean isOff(String name) { return offNames().contains(name); }
+
+    public void setOff(String name, boolean off) {
+        Set<String> s = offNames();
+        if (off) s.add(name); else s.remove(name);
+        sp.edit().putStringSet("offnames", s).apply();
+    }
+
     /** 虚拟手柄占的端口列表（1..4，可以多个） */
     public List<Integer> virtPorts() {
         List<Integer> l = new ArrayList<>();
@@ -106,6 +123,12 @@ public class Cfg {
             sb.append(";DEV").append(i).append("NAME=").append(n == null ? "" : n)
               .append(";DEV").append(i).append("PORT=").append(n == null ? 0 : i + 1);
         }
+        int on = 0;
+        for (String n : offNames()) {
+            if (on >= 8) break;
+            sb.append(";OFF").append(on).append('=').append(n);
+            on++;
+        }
         for (int i = 0; i < MAXP; i++)
             sb.append(";MAP").append(i + 1).append('=').append(map(i));
         return sb.toString();
@@ -115,6 +138,7 @@ public class Cfg {
     public String signature() {
         StringBuilder sb = new StringBuilder();
         for (int p = 0; p < MAXP; p++) sb.append(owner(p)).append('|');
+        for (String n : offNames()) sb.append("off:").append(n).append('|');
         return sb.toString();
     }
 }
