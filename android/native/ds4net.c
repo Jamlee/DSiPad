@@ -480,6 +480,27 @@ static void *monitor_thread(void *arg)
                 gPads[idx].port = 1;
             }
         }
+
+        /* 3. 把手柄真名透传给 iPad：每 2 秒一轮，包很小，不塞进 30Hz 的数据包 */
+        if (gSock >= 0) {
+            static int nameLogged = 0;
+            struct sockaddr_in to;
+            memset(&to, 0, sizeof(to));
+            to.sin_family = AF_INET;
+            to.sin_port = htons(gPort);
+            inet_pton(AF_INET, gIP, &to.sin_addr);
+            for (int s = 0; s < MAXP; s++) {
+                Pad *p = &gPads[s];
+                if (!p->present || p->port < 1) continue;
+                char nb[160];
+                int nl = snprintf(nb, sizeof(nb), "NAME %d %s", p->port - 1, p->name);
+                sendto(gSock, nb, nl, 0, (struct sockaddr *)&to, sizeof(to));
+                if (!nameLogged) {
+                    logf("透传手柄名 %s → P%d", p->name, p->port);
+                    nameLogged = 1;
+                }
+            }
+        }
         sleep(2);
     }
     return NULL;

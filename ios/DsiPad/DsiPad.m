@@ -67,6 +67,7 @@ typedef struct {
     long long lastMs;    /* 这包到达的时间（ms），UI 靠它算"最后多久前" */
     char ip[48];
     char hex[80];
+    char name[56];       /* 安卓透传过来的手柄真名，如 "Microsoft X-Box 360 pad" */
 } DsSnap;
 
 static DsSnap gSnap[16];
@@ -122,6 +123,15 @@ static void snap_push(int padNo, char src, int btn, int fA, int fB,
     snprintf(s->hex, sizeof(s->hex), "%s", hexc);
     s->seq++;
     gSnapAny = 1;
+}
+
+/* 名字是低频信息（安卓每 2 秒发一次 NAME 包），单独走一趟，不塞进 30Hz 的数据包 */
+static void snap_name(int padNo, char src, const char *nm)
+{
+    DsSnap *s = &gSnap[snap_idx(padNo, src)];
+    s->seq++;
+    snprintf(s->name, sizeof(s->name), "%s", nm ? nm : "");
+    s->seq++;
 }
 
 static NSString *gLogPath = nil;
@@ -230,6 +240,17 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
     /* 收包线程只写 C 快照：不建 NSString、不碰字典、不往主线程 dispatch。
        60pps 的包全在主线程外消化，UI 由 0.12s 定时器统一取走。 */
     int sport = ntohs(from.sin_port);
+    /* 安卓透传的手柄真名：低频、小包，只更新名字，不影响柱子/在线判定 */
+    if (strncmp(buf, "NAME ", 5) == 0) {
+        int pn = -1;
+        char nm[56] = {0};
+        if (sscanf(buf, "NAME %d %55[^\n]", &pn, nm) == 2 && pn >= 0 && pn < 8) {
+            size_t l = strlen(nm);
+            while (l > 0 && (nm[l - 1] == '\r' || nm[l - 1] == ' ')) nm[--l] = 0;
+            snap_name(pn, 'K', nm);
+        }
+        return;
+    }
     if (strncmp(buf, "DS4P ", 5) != 0) return;   /* 杂包不建卡（守护进程会镜像所有流量） */
 
     int padNo = 0, btn = 0, fA = 0, fB = 0;
@@ -1037,6 +1058,7 @@ static void startListener(void) {
         info[@"btn"] = @(c.btn & 0x0FFF);
         info[@"padNo"] = @(c.padNo);
         info[@"proto"] = @"DS4P";
+        if (c.name[0]) info[@"name"] = [NSString stringWithUTF8String:c.name];
         info[@"fA"] = @(c.fA);
         info[@"fB"] = @(c.fB);
         info[@"lx"] = @(c.ax);
@@ -1192,18 +1214,23 @@ static void startListener(void) {
         int badgeNo = (info[@"padNo"] != nil) ? (padNo + 1) : 1;
         BOOL online = age < 3.0;
         NSString *tag = info[@"srcTag"] ?: @"";
-        c.badge.text = tag.length ? [NSString stringWithFormat:@"P%d %@", badgeNo, tag]
-                                  : [NSString stringWithFormat:@"P%d", badgeNo];
-        c.ip.text = @"";   /* 全部来自本机镜像，IP 恒为 127.0.0.1，没有意义 */
+        /* 徽标只留 "P3"：名字要占右边那条，"P3 实体" 会把位置吃掉 */
+        c.badge.text = [NSString stringWithFormat:@"P%d", badgeNo];
+        /* 原来这一行显示 IP（全是 127.0.0.1，没意义），改成安卓透传的手柄真名 */
+        c.ip.text = info[@"name"] ?: @"";
         double rtt = [info[@"rtt"] doubleValue];
         int lostN = [info[@"lostN"] intValue];
         NSString *latStr = (rtt > 0) ? [NSString stringWithFormat:@"延时 %.1f ms", rtt]
                                      : (lostN > 6 ? @"延时 无应答" : @"延时 —");
         if (online) {
-            c.meta.text = [NSString stringWithFormat:@"在线 · %d 次变化 · %@", [info[@"n"] intValue], latStr];
+            c.meta.text = [NSString stringWithFormat:@"%@在线 · %d 次变化 · %@",
+                           tag.length ? [tag stringByAppendingString:@" · "] : @"",
+                           [info[@"n"] intValue], latStr];
         }
         else
-            c.meta.text = [NSString stringWithFormat:@"离线 · 最后 %.0f 秒前 · %d 次变化 · %@", age, [info[@"n"] intValue], latStr];
+            c.meta.text = [NSString stringWithFormat:@"%@离线 · 最后 %.0f 秒前 · %d 次变化 · %@",
+                           tag.length ? [tag stringByAppendingString:@" · "] : @"",
+                           age, [info[@"n"] intValue], latStr];
         [c setHexText:info[@"hex"] pulse:(online && age < 0.4)];
         [c setOnline:online];
         [c setButtons:[info[@"btn"] intValue]];
