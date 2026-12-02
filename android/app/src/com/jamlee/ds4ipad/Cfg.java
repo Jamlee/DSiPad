@@ -28,6 +28,10 @@ public class Cfg {
     public String ip() { return sp.getString("ip", "192.168.31.123"); }
     public void setIp(String v) { sp.edit().putString("ip", v).apply(); }
 
+    /** 绑定的那台 iPad 的身份（型号 · 系统版本）。空串 = 还没绑定，界面显示扫描入口 */
+    public String ipadName() { return sp.getString("ipadName", ""); }
+    public void setIpadName(String v) { sp.edit().putString("ipadName", v == null ? "" : v).apply(); }
+
     public int port() { return sp.getInt("port", 9000); }
     public void setPort(int v) { sp.edit().putInt("port", v).apply(); }
 
