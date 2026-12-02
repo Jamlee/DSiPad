@@ -112,8 +112,8 @@ public class MainActivity extends Activity {
         root.addView(titleRow);
 
         TextView sub = Ui.label(this,
-                L.s("接上手柄就用，拔掉自动消失；虚拟手柄由屏幕下发",
-                    "Plug a pad in and it just works; on-screen pad runs from this phone"),
+                L.s("接上手柄就用，拔掉自动消失",
+                    "Plug a pad in and it just works"),
                 12, Ui.SUB, false);
         sub.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 16));
         root.addView(sub);
