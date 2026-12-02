@@ -247,6 +247,24 @@ static int port_for_name(const char *name)
 /* ---------------- 每设备读取线程 ---------------- */
 static void build_status(char *out, size_t cap);
 
+/* 会话内探针：
+     "PING"      → 整机状态，老探针/手工排查用
+     "PING <n>"  → "PONG <n>"，iPad 侧按手柄分路测 RTT（应答只回一个短串，
+                   免得 4KB 的 STATUS 自己在链路上占时间，把延时测虚高） */
+static void reply_ping(int fd, const char *in, struct sockaddr_in *frm, socklen_t fl,
+                       char *rep, size_t replen)
+{
+    int want = -1;
+    if (sscanf(in, "PING %d", &want) == 1 && want >= 0 && want < MAXP) {
+        char pg[24];
+        int k = snprintf(pg, sizeof(pg), "PONG %d", want);
+        sendto(fd, pg, k, 0, (struct sockaddr *)frm, fl);
+        return;
+    }
+    build_status(rep, replen);
+    sendto(fd, rep, strlen(rep), 0, (struct sockaddr *)frm, fl);
+}
+
 static void *pad_thread(void *arg)
 {
     Pad *p = (Pad *)arg;
@@ -280,8 +298,7 @@ static void *pad_thread(void *arg)
                                   (struct sockaddr *)&frm, &fl)) > 0) {
                 in[rn] = 0;
                 if (!strncmp(in, "PING", 4)) {
-                    build_status(rep, sizeof(rep));
-                    sendto(gSock, rep, strlen(rep), 0, (struct sockaddr *)&frm, fl);
+                    reply_ping(gSock, in, &frm, fl, rep, sizeof(rep));
                 }
             }
             if (!FD_ISSET(p->fd, &rfds)) continue;
@@ -688,8 +705,7 @@ static void *send_thread(void *arg)
             while ((rn = recvfrom(gSock, in, sizeof(in) - 1, 0, (struct sockaddr *)&frm, &fl)) > 0) {
                 in[rn] = 0;
                 if (!strncmp(in, "PING", 4)) {
-                    build_status(rep, sizeof(rep));
-                    sendto(gSock, rep, strlen(rep), 0, (struct sockaddr *)&frm, fl);
+                    reply_ping(gSock, in, &frm, fl, rep, sizeof(rep));
                 }
             }
         }

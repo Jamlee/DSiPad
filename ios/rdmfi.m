@@ -114,7 +114,7 @@ typedef struct {
 } RDPort;
 
 static RDPort gPorts[N_PORTS];
-static double gRttMs = 0;          /* dsipadd 推进来的平滑 RTT */
+static volatile double gRtt[N_PORTS];   /* dsipadd 按端口推来的平滑 RTT(ms)，0 = 未知 */
 static volatile int gUseFake;
 static volatile int gForceLS[N_PORTS];
 static volatile int gStartPrev[N_PORTS], gSelPrev[N_PORTS];
@@ -403,6 +403,95 @@ static void rd_fire_pause(int p)
     dispatch_async(dispatch_get_main_queue(), ^{ if (h) h(gCtls[p]); });
 }
 
+/* ---------------- 延时悬浮条 ---------------- */
+/* 装在 RetroArch 进程里，所以能直接盖一个高 level 的 UIWindow 在游戏画面上。
+   内容形如：
+       P1  9.8ms
+       P2 11.2ms
+   数据来自 dsipadd 的 "RTT <port> <ms>"，那是按端口各发探针量出来的。 */
+static UIWindow *gHudWin;
+static UILabel  *gHudLabel;
+
+static void rd_hud_refresh(void)
+{
+    if (!gHudWin || !gHudLabel) return;
+
+    NSMutableString *s = [NSMutableString string];
+    int n = 0;
+    double worst = 0;
+    for (int p = 0; p < N_PORTS; p++) {
+        if (!gPorts[p].have) continue;
+        double v = gRtt[p];
+        if (v <= 0) [s appendFormat:@"P%d   --\n", p + 1];
+        else        [s appendFormat:@"P%d  %4.1fms\n", p + 1, v];
+        if (v > worst) worst = v;
+        n++;
+    }
+    if (n == 0) {
+        gHudWin.hidden = YES;          /* 一个手柄都没有就别占着屏幕 */
+        return;
+    }
+    gHudWin.hidden = NO;
+    if ([s hasSuffix:@"\n"]) [s deleteCharactersInRange:NSMakeRange(s.length - 1, 1)];
+
+    /* 绿 <20 / 黄 20~40 / 红 >40，全条同色，一眼看出链路状态 */
+    UIColor *c;
+    if (worst > 40)      c = [UIColor colorWithRed:1.00 green:0.36 blue:0.30 alpha:1];
+    else if (worst > 20) c = [UIColor colorWithRed:1.00 green:0.82 blue:0.30 alpha:1];
+    else                 c = [UIColor colorWithRed:0.35 green:1.00 blue:0.55 alpha:1];
+
+    gHudLabel.text = s;
+    gHudLabel.textColor = c;
+    CGFloat h = 8 + 20 * n;
+    gHudWin.frame = CGRectMake(14, 14, 126, h);
+    gHudLabel.frame = CGRectMake(10, 4, 106, h - 8);
+}
+
+static void rd_hud_tick(void)
+{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        rd_hud_refresh();
+        rd_hud_tick();
+    });
+}
+
+static void rd_hud_start(void)
+{
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (gHudWin) return;
+        UIWindow *w = [[UIWindow alloc] initWithFrame:CGRectMake(14, 14, 126, 28)];
+        w.windowLevel = UIWindowLevelStatusBar + 10;
+        w.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.45];
+        w.layer.cornerRadius = 9;
+        w.layer.masksToBounds = YES;
+        w.userInteractionEnabled = NO;    /* 透传触摸，不挡 RetroArch 的虚拟按键 */
+        w.hidden = YES;
+
+        UIViewController *vc = [[UIViewController alloc] init];
+        vc.view.backgroundColor = [UIColor clearColor];
+        vc.view.userInteractionEnabled = NO;
+
+        UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(10, 4, 106, 20)];
+        l.numberOfLines = 0;
+        l.font = [UIFont fontWithName:@"Menlo" size:13];
+        if (!l.font) l.font = [UIFont systemFontOfSize:13];
+        l.textColor = [UIColor colorWithRed:0.35 green:1.00 blue:0.55 alpha:1];
+        l.userInteractionEnabled = NO;
+        [vc.view addSubview:l];
+
+        w.rootViewController = vc;
+        /* 不 makeKeyAndVisible：那会把 RetroArch 的 key window 抢走，
+           可能影响它的键盘/手柄可视化；只把 hidden 打开、level 抬高就够显示 */
+        w.hidden = YES;                   /* 等真有手柄再显示 */
+
+        gHudWin = w;
+        gHudLabel = l;
+        RDLog("[v5] 延时悬浮条已创建");
+        rd_hud_tick();
+    });
+}
+
 static void rd_udp_thread(void)
 {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -435,6 +524,15 @@ static void rd_udp_thread(void)
         int p = 0, seq = 0, hx = 0, hy = 0;
         unsigned bits = 0;
         float lx = 0, ly = 0, rx = 0, ry = 0, l2 = 0, r2 = 0;
+
+        /* dsipadd 按端口推进来的 RTT，只给悬浮条用，不进手柄通路 */
+        if (buf[0] == 'R' && buf[1] == 'T' && buf[2] == 'T') {
+            int rp = -1;
+            double rv = 0;
+            if (sscanf(buf, "RTT %d %lf", &rp, &rv) == 2 && rp >= 0 && rp < N_PORTS)
+                gRtt[rp] = rv;
+            continue;
+        }
 
         if (buf[0] == 'D' && buf[3] == 'P') {
             if (sscanf(buf, "DS4P %d %d %x %f %f %f %f %f %f %d %d",
@@ -585,6 +683,7 @@ static void rdmfi_init(void)
         }
         RDLog("[v5] fake 已启用（预建 P1/P2）");
         rd_spawn(rd_watchdog);
+        rd_hud_start();
     } else {
         RDLog("[v5] probe：只挂钩与收包");
     }
