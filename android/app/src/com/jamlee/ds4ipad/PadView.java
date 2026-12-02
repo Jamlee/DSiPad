@@ -374,10 +374,12 @@ public class PadView extends View {
                 if (len < 1) continue;
                 float mag = Math.min(1.0f, len / (stickR * 0.75f));
                 if (mag < DEAD) { ax = 0; ay = 0; continue; }
-                /* 死区按合向量扣，方向不变，斜向不会被压成直角 */
-                float out = (mag - DEAD) / (1 - DEAD);
-                ax = dx / len * out;
-                ay = dy / len * out;
+                /* 街机口径：只要方向，不要"推了几成"。
+                   分量按 22.5° 量化成 -1/0/1，正好切出 8 向；
+                   斜向给双满值，跟真摇杆压到两个微动开关一样 */
+                float ux = dx / len, uy = dy / len;
+                ax = (Math.abs(ux) < 0.38f) ? 0f : (ux > 0 ? 1f : -1f);
+                ay = (Math.abs(uy) < 0.38f) ? 0f : (uy > 0 ? 1f : -1f);
             } else if (code == DPAD_UP) hy = -1;
             else if (code == DPAD_DOWN) hy = 1;
             else if (code == DPAD_LEFT) hx = -1;
