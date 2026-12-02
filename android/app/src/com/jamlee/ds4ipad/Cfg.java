@@ -106,6 +106,13 @@ public class Cfg {
         return l;
     }
 
+    /* ---------------- 按端口静音 ----------------
+       跟"关闭手柄"不同：手柄照抓、安卓本地照用，只是这个位不推给 iPad。
+       用途是安卓上还有别的活要干（比如自用），暂时别让 iPad 接到。 */
+    public boolean muted(int p) { return sp.getBoolean("mute" + p, false); }
+
+    public void setMuted(int p, boolean v) { sp.edit().putBoolean("mute" + p, v).apply(); }
+
     /* ---------------- 映射 ---------------- */
 
     public String map(int p) { return sp.getString("map" + p, IDENTITY); }
@@ -122,6 +129,7 @@ public class Cfg {
             String n = physName(i);
             sb.append(";DEV").append(i).append("NAME=").append(n == null ? "" : n)
               .append(";DEV").append(i).append("PORT=").append(n == null ? 0 : i + 1);
+            sb.append(";MUTE").append(i).append('=').append(muted(i) ? 1 : 0);
         }
         int on = 0;
         for (String n : offNames()) {
@@ -137,7 +145,7 @@ public class Cfg {
     /** 用于判断界面是否需要重建 */
     public String signature() {
         StringBuilder sb = new StringBuilder();
-        for (int p = 0; p < MAXP; p++) sb.append(owner(p)).append('|');
+        for (int p = 0; p < MAXP; p++) sb.append(owner(p)).append(muted(p) ? "m|" : "|");
         for (String n : offNames()) sb.append("off:").append(n).append('|');
         return sb.toString();
     }

@@ -408,9 +408,47 @@ static void rd_fire_pause(int p)
    内容形如：
        P1  9.8ms
        P2 11.2ms
-   数据来自 dsipadd 的 "RTT <port> <ms>"，那是按端口各发探针量出来的。 */
-static UIWindow *gHudWin;
-static UILabel  *gHudLabel;
+   数据来自 dsipadd 的 "RTT <port> <ms>"，那是按端口各发探针量出来的。
+   窗口只在自己的矩形内吃触摸，其余位置返回 nil 穿透给 RetroArch。 */
+@interface RDHudWindow : UIWindow
+- (void)handlePan:(UIPanGestureRecognizer *)g;
+@end
+
+@implementation RDHudWindow
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
+{
+    UIView *hit = [super hitTest:point withEvent:event];
+    if (hit == self) return nil;
+    if (hit == self.rootViewController.view) return nil;
+    return hit;
+}
+
+/* 拖动：整块跟着手指走，夹在屏幕内。刷新只改尺寸，不改 origin，所以位置能留住 */
+- (void)handlePan:(UIPanGestureRecognizer *)g
+{
+    CGPoint d = [g translationInView:nil];
+    [g setTranslation:CGPointZero inView:nil];
+
+    CGRect f = self.frame;
+    f.origin.x += d.x;
+    f.origin.y += d.y;
+    CGRect scr = [UIScreen mainScreen].bounds;
+    CGFloat maxX = scr.size.width - f.size.width;
+    CGFloat maxY = scr.size.height - f.size.height;
+    /* 横竖屏切换后 maxX/maxY 可能小于 0 */
+    if (maxX < 0) maxX = 0;
+    if (maxY < 0) maxY = 0;
+    if (f.origin.x < 0) f.origin.x = 0;
+    if (f.origin.y < 0) f.origin.y = 0;
+    if (f.origin.x > maxX) f.origin.x = maxX;
+    if (f.origin.y > maxY) f.origin.y = maxY;
+    self.frame = f;
+}
+@end
+
+static RDHudWindow *gHudWin;
+static UIView     *gHudBox;
+static UILabel    *gHudLabel;
 
 static void rd_hud_refresh(void)
 {
@@ -443,7 +481,11 @@ static void rd_hud_refresh(void)
     gHudLabel.text = s;
     gHudLabel.textColor = c;
     CGFloat h = 8 + 20 * n;
-    gHudWin.frame = CGRectMake(14, 14, 126, h);
+    /* 只改尺寸、保持 origin：拖动后的位置不能被每 0.3 秒的刷新拉回左上角 */
+    CGRect f = gHudWin.frame;
+    f.size = CGSizeMake(126, h);
+    gHudWin.frame = f;
+    gHudBox.frame = CGRectMake(0, 0, 126, h);
     gHudLabel.frame = CGRectMake(10, 4, 106, h - 8);
 }
 
@@ -460,17 +502,22 @@ static void rd_hud_start(void)
 {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (gHudWin) return;
-        UIWindow *w = [[UIWindow alloc] initWithFrame:CGRectMake(14, 14, 126, 28)];
+        RDHudWindow *w = [[RDHudWindow alloc] initWithFrame:CGRectMake(14, 14, 126, 28)];
         w.windowLevel = UIWindowLevelStatusBar + 10;
-        w.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.45];
-        w.layer.cornerRadius = 9;
-        w.layer.masksToBounds = YES;
-        w.userInteractionEnabled = NO;    /* 透传触摸，不挡 RetroArch 的虚拟按键 */
+        w.backgroundColor = [UIColor clearColor];
+        w.userInteractionEnabled = YES;   /* 只用来拖，命中范围由 hitTest 收窄 */
         w.hidden = YES;
 
         UIViewController *vc = [[UIViewController alloc] init];
         vc.view.backgroundColor = [UIColor clearColor];
-        vc.view.userInteractionEnabled = NO;
+
+        UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 126, 28)];
+        box.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.45];
+        box.layer.cornerRadius = 9;
+        box.layer.masksToBounds = YES;
+        box.userInteractionEnabled = YES;
+        [box addGestureRecognizer:[[UIPanGestureRecognizer alloc]
+                                  initWithTarget:(id)w action:@selector(handlePan:)]];
 
         UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(10, 4, 106, 20)];
         l.numberOfLines = 0;
@@ -478,16 +525,18 @@ static void rd_hud_start(void)
         if (!l.font) l.font = [UIFont systemFontOfSize:13];
         l.textColor = [UIColor colorWithRed:0.35 green:1.00 blue:0.55 alpha:1];
         l.userInteractionEnabled = NO;
-        [vc.view addSubview:l];
+        [box addSubview:l];
 
+        [vc.view addSubview:box];
         w.rootViewController = vc;
         /* 不 makeKeyAndVisible：那会把 RetroArch 的 key window 抢走，
            可能影响它的键盘/手柄可视化；只把 hidden 打开、level 抬高就够显示 */
         w.hidden = YES;                   /* 等真有手柄再显示 */
 
         gHudWin = w;
+        gHudBox = box;
         gHudLabel = l;
-        RDLog("[v5] 延时悬浮条已创建");
+        RDLog("[v5] 延时悬浮条已创建（可拖动）");
         rd_hud_tick();
     });
 }

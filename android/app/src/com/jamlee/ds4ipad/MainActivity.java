@@ -289,11 +289,13 @@ public class MainActivity extends Activity {
                 st.setText("已关闭");
                 st.setTextColor(Ui.SUB);
             } else if (e.virt) {
-                st.setText("屏幕");
-                st.setTextColor(Ui.ACCENT);
+                boolean m = cfg.muted(e.port - 1);
+                st.setText(m ? "不推送" : "屏幕");
+                st.setTextColor(m ? Ui.WARN : Ui.ACCENT);
             } else if (e.online) {
-                st.setText("在线");
-                st.setTextColor(Ui.GOOD);
+                boolean m = cfg.muted(e.port - 1);
+                st.setText(m ? "不推送" : "在线");
+                st.setTextColor(m ? Ui.WARN : Ui.GOOD);
             } else {
                 st.setText("离线");
                 st.setTextColor(Ui.SUB);
@@ -320,8 +322,7 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView st = Ui.label(this, e.off ? "已关闭" : (e.virt ? "屏幕" : "在线"), 12,
-                e.off ? Ui.SUB : (e.virt ? Ui.ACCENT : Ui.GOOD), false);
-        stateViews.put(key(e), st);
+                e.off ? Ui.SUB : (e.virt ? Ui.ACCENT : Ui.GOOD), false);        stateViews.put(key(e), st);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         slp.leftMargin = Ui.dp(this, 8);
@@ -407,20 +408,30 @@ public class MainActivity extends Activity {
     /* ---------------- 端口分配（互斥） ---------------- */
 
     private void showPortDialog(final Entry e) {
-        String[] labels = new String[4];
+        String[] labels = new String[5];
         for (int i = 0; i < 4; i++) {
             String o = cfg.owner(i);
             String who;
             if (o.isEmpty()) who = "空闲";
             else if ("virt".equals(o)) who = "虚拟手柄";
             else who = o.substring(5);
-            labels[i] = "P" + (i + 1) + "　" + who;
+            labels[i] = "P" + (i + 1) + "　" + who + (cfg.muted(i) ? "（已关闭推送）" : "");
         }
+        labels[4] = "关闭推送 · 安卓识别但不发 iPad";
         new AlertDialog.Builder(this)
                 .setTitle(e.virt ? "虚拟手柄指到哪一位" : "「" + e.name + "」指到哪一位")
                 .setItems(labels, new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int which) {
+                        if (which == 4) {
+                            /* 保持端口归属不变，只把这一位静音：位置和映射都不动 */
+                            if (e.port >= 1) cfg.setMuted(e.port - 1, true);
+                            Toast.makeText(MainActivity.this,
+                                    "P" + e.port + " 已关闭推送", Toast.LENGTH_SHORT).show();
+                            pushConf(false);
+                            return;
+                        }
                         cfg.freePortOf(e.port);           /* 先让位，保证互斥 */
+                        cfg.setMuted(which, false);       /* 指到这里就恢复推送 */
                         if (e.virt) cfg.setOwner(which, "virt");
                         else cfg.bind(e.name, which + 1);
                         pushConf(false);
