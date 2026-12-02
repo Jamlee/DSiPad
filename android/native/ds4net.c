@@ -163,13 +163,17 @@ static unsigned int pack_bits(Pad *p)
     return out;
 }
 
+/* 街机口径：摇杆只出方向，不出程度。
+   ±0.38 正好是 22.5° 的分界，量化后就是 8 向的 -1/0/1；斜向双满值。 */
 static float norm_stick(const struct input_absinfo *ai, int v)
 {
     int mid  = (ai->minimum + ai->maximum) / 2;
     int half = (ai->maximum - ai->minimum) / 2;
     if (half <= 0) return 0.0f;
     float f = (float)(v - mid) / (float)half;
-    return f > 1.0f ? 1.0f : (f < -1.0f ? -1.0f : f);
+    if (f > 0.38f)  return 1.0f;
+    if (f < -0.38f) return -1.0f;
+    return 0.0f;
 }
 
 static float norm_trigger(const struct input_absinfo *ai, int v)
