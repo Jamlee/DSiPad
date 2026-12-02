@@ -542,7 +542,8 @@ static void startListener(void) {
     NSArray *sym = @[@"△", @"○", @"✕", @"□"];
     CGFloat x0 = 14, cw = 20, gap = 8;
     for (int i = 0; i < 4; i++) {
-        UILabel *v = [[UILabel alloc] initWithFrame:CGRectMake(x0 + i * (cw + gap), 42, cw, cw)];
+        /* y 从 42 抬到 52：上一行状态文字到 45，原来按钮顶边直接压上去 */
+        UILabel *v = [[UILabel alloc] initWithFrame:CGRectMake(x0 + i * (cw + gap), 52, cw, cw)];
         v.text = sym[i];
         v.textAlignment = NSTextAlignmentCenter;
         v.font = [UIFont boldSystemFontOfSize:13];
