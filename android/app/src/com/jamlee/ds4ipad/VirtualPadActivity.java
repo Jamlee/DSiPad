@@ -14,6 +14,10 @@ import java.net.InetAddress;
 /** 虚拟手柄：全屏横屏，多点触控合成手柄位，60Hz 直发 iPad。 */
 public class VirtualPadActivity extends Activity implements PadView.Listener {
 
+    /* 主界面靠这张表判断"哪几路屏幕手柄正开着"，据此把按钮显示成打开或关闭 */
+    public static final java.util.Map<Integer, VirtualPadActivity> open =
+            new java.util.HashMap<>();
+
     private int port;
     private String ip;
     private int udpPort;
@@ -48,6 +52,7 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
                 | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
 
         port = getIntent().getIntExtra("port", 0);
+        open.put(port, this);
         Cfg c = new Cfg(this);
         ip = c.ip();
         udpPort = c.port();
@@ -178,6 +183,7 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
     @Override
     protected void onDestroy() {
         running = false;
+        open.remove(port);
         synchronized (wake) { wake.notifyAll(); }
         super.onDestroy();
     }
