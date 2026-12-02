@@ -43,7 +43,7 @@ public class MainActivity extends Activity {
     private Cfg cfg;
     private EditText ipField, portField;
     private LinearLayout padsBox;
-    private TextView dot, empty, startBtn;
+    private TextView dot, empty, startBtn, addBtn;
     private PullRefresh pull;
 
     /** 手柄名 → 最后一次被原生端报告的时间 */
@@ -62,6 +62,7 @@ public class MainActivity extends Activity {
         cfg = new Cfg(this);
         cfg.dedupeOwners();   /* 历史数据里同名手柄占多槽时先清干净 */
         cfg.setOff("虚拟手柄", false);   /* 屏幕手柄曾被误写进关闭名单，启动时清一次 */
+        trimVirtual();                   /* 屏幕手柄全机只留一路 */
         startService(new Intent(this, BridgeService.class));
         getWindow().setStatusBarColor(Ui.BG);
         getWindow().setNavigationBarColor(Ui.BG);
@@ -127,14 +128,14 @@ public class MainActivity extends Activity {
         empty.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
         root.addView(empty);
 
-        TextView add = Ui.button(this, "＋ 开启虚拟手柄", false);
-        add.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { addVirtual(); }
+        addBtn = Ui.button(this, "＋ 开启虚拟手柄", false);
+        addBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { toggleVirtual(); }
         });
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 42));
         alp.topMargin = Ui.dp(this, 12);
-        root.addView(add, alp);
+        root.addView(addBtn, alp);
 
         pull = new PullRefresh(this, sc);
         pull.setListener(new PullRefresh.Listener() {
@@ -150,6 +151,7 @@ public class MainActivity extends Activity {
         ipField.setText(cfg.ip());
         portField.setText(String.valueOf(cfg.port()));
         refreshRunBtn();
+        refreshAddBtn();
         render();
     }
 
@@ -376,11 +378,7 @@ public class MainActivity extends Activity {
         List<Entry> list = entries();
 
         StringBuilder sig = new StringBuilder(cfg.signature());
-        for (Entry e : list) {
-            sig.append(e.name).append('@').append(e.port);
-            if (e.virt) sig.append(virtOpen(e.port) ? 'O' : 'C');   /* 打开态变了要重建按钮 */
-            sig.append(';');
-        }
+        for (Entry e : list) sig.append(e.name).append('@').append(e.port).append(';');
 
         if (!sig.toString().equals(lastSig)) {
             lastSig = sig.toString();
@@ -409,6 +407,7 @@ public class MainActivity extends Activity {
             }
         }
         empty.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
+        refreshAddBtn();
     }
 
     private String key(Entry e) { return e.virt ? "virt:" + e.port : "phys:" + e.name; }
@@ -471,16 +470,11 @@ public class MainActivity extends Activity {
             olp.leftMargin = Ui.dp(this, 8);
             foot.addView(back, olp);
         } else if (e.virt) {
-            /* 同一个按钮两态：没开是「打开」，开着就变「关闭」，点一下把这一路收掉 */
-            final boolean openNow = virtOpen(e.port);
-            TextView open = Ui.button(this, openNow ? "关闭" : "打开", true);
+            /* 全机只有一路屏幕手柄，卡片这里只负责进去操作 */
+            TextView open = Ui.button(this, "打开屏幕手柄", true);
             open.setTextSize(13);
             open.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
-                    if (virtOpen(e.port)) {
-                        removeVirtual(e.port);
-                        return;
-                    }
                     Intent i = new Intent(MainActivity.this, VirtualPadActivity.class);
                     i.putExtra("port", e.port - 1);
                     startActivity(i);
@@ -502,7 +496,7 @@ public class MainActivity extends Activity {
         }
         c.addView(foot);
 
-        if (!e.off) {
+        if (!e.off && !e.virt) {   /* 屏幕手柄只有一个、且用下面的开关关，不需要长按 */
             c.setOnLongClickListener(new View.OnLongClickListener() {
                 public boolean onLongClick(View v) {
                     shutdown(e.name, e.port);
@@ -545,7 +539,10 @@ public class MainActivity extends Activity {
                         }
                         cfg.freePortOf(e.port);           /* 先让位，保证互斥 */
                         cfg.setMuted(which, false);       /* 指到这里就恢复推送 */
-                        if (e.virt) cfg.setOwner(which, "virt");
+                        if (e.virt) {
+                            for (int p : cfg.virtPorts()) cfg.freePortOf(p);   /* 屏幕手柄只留一路 */
+                            cfg.setOwner(which, "virt");
+                        }
                         else cfg.bind(e.name, which + 1);
                         pushConf(false);
                     }
@@ -565,19 +562,13 @@ public class MainActivity extends Activity {
         pushConf(false);
     }
 
-    /** 关掉一路屏幕手柄：先结束它的界面，再把这个端口让出来 */
+    /** 关掉这一路屏幕手柄：先结束它的界面，再把这个端口让出来 */
     private void removeVirtual(int port) {
         VirtualPadActivity act = VirtualPadActivity.open.get(port - 1);
         if (act != null) act.finish();
         cfg.freePortOf(port);
         cfg.setOff("虚拟手柄", false);      /* 历史上被误写进关闭名单的，顺手清掉 */
-        Toast.makeText(this, "已关闭 P" + port + " 屏幕手柄", Toast.LENGTH_SHORT).show();
         pushConf(false);
-    }
-
-    /** 这一路屏幕手柄此刻是否正开着 */
-    private boolean virtOpen(int port) {
-        return VirtualPadActivity.open.containsKey(port - 1);
     }
 
     /** 恢复：从关闭名单里拿掉，占一个空位 */
@@ -588,7 +579,14 @@ public class MainActivity extends Activity {
         pushConf(false);
     }
 
-    private void addVirtual() {
+    /** 屏幕手柄全机只有一路：按钮在「开启 / 关闭」之间切换 */
+    private void toggleVirtual() {
+        List<Integer> vp = cfg.virtPorts();
+        if (!vp.isEmpty()) {
+            for (int p : vp) removeVirtual(p);
+            refreshAddBtn();
+            return;
+        }
         int free = cfg.freePort();
         if (free == 0) {
             Toast.makeText(this, "P1–P4 都已占用", Toast.LENGTH_SHORT).show();
@@ -596,6 +594,23 @@ public class MainActivity extends Activity {
         }
         cfg.setOwner(free - 1, "virt");
         pushConf(false);
+        refreshAddBtn();
+    }
+
+    /** 历史配置里残留多路虚拟手柄时，只留端口号最小的那一路 */
+    private void trimVirtual() {
+        List<Integer> vp = cfg.virtPorts();
+        for (int i = 1; i < vp.size(); i++) cfg.freePortOf(vp.get(i));
+    }
+
+    private void refreshAddBtn() {
+        if (addBtn == null) return;
+        boolean on = !cfg.virtPorts().isEmpty();
+        addBtn.setText(on ? "关闭虚拟手柄" : "＋ 开启虚拟手柄");
+        addBtn.setTextColor(on ? Ui.TEXT : 0xFFFFFFFF);
+        addBtn.setBackground(on
+                ? Ui.roundStroke(Ui.CARD_HI, 0xFF2C3543, 12, this, 1)
+                : Ui.round(Ui.ACCENT, 12, this));
     }
 
     private void showSettings() {
