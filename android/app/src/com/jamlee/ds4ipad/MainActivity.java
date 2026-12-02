@@ -42,7 +42,8 @@ public class MainActivity extends Activity {
 
     private Cfg cfg;
     private EditText ipField, portField;
-    private LinearLayout padsBox, ipRow;
+    private LinearLayout padsBox, ipRow, scanBox, bindBox;
+    private TextView bindName, bindSub, connBtn;
     private TextView dot, empty, startBtn, addBtn;
     private PullRefresh pull;
 
@@ -157,6 +158,7 @@ public class MainActivity extends Activity {
         portField.setText(String.valueOf(cfg.port()));
         refreshRunBtn();
         refreshAddBtn();
+        refreshBound();
         render();
     }
 
@@ -223,7 +225,22 @@ public class MainActivity extends Activity {
         ipRow.setVisibility(View.GONE);
         c.addView(ipRow);
 
-        /* 地址不用手填：扫一遍网段，谁会回 HERE 谁就是 iPad */
+        /* 手填完按它：先 WHOAMI 问一句，问到了才认这台机 */
+        TextView conn = Ui.button(this, L.s("连接", "Connect"), false);
+        conn.setTextSize(14);
+        conn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { connectManual(); }
+        });
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40));
+        cp.topMargin = Ui.dp(this, 8);
+        conn.setVisibility(View.GONE);
+        connBtn = conn;
+        c.addView(conn, cp);
+
+        /* ① 没绑定时只有这一块：扫描 + 手动填写入口 */
+        scanBox = new LinearLayout(this);
+        scanBox.setOrientation(LinearLayout.VERTICAL);
         TextView scan = Ui.button(this, L.s("扫描局域网里的 iPad", "Scan for iPad"), true);
         scan.setTextSize(14);
         scan.setOnClickListener(new View.OnClickListener() {
@@ -232,7 +249,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams scp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 42));
         scp.topMargin = Ui.dp(this, 10);
-        c.addView(scan, scp);
+        scanBox.addView(scan, scp);
 
         TextView manual = Ui.label(this, L.s("手动填写地址", "Enter address manually"), 12, Ui.SUB, false);
         manual.setGravity(Gravity.CENTER);
@@ -241,11 +258,114 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 boolean show = ipRow.getVisibility() != View.VISIBLE;
                 ipRow.setVisibility(show ? View.VISIBLE : View.GONE);
+                connBtn.setVisibility(show ? View.VISIBLE : View.GONE);
+                scanBox.setVisibility(show ? View.GONE : View.VISIBLE);
                 if (show) ipField.requestFocus();
             }
         });
-        c.addView(manual);
+        scanBox.addView(manual);
+        c.addView(scanBox);
+
+        /* ② 已绑定：显示这台机的身份，右上角一个「重设」退回扫描界面 */
+        bindBox = new LinearLayout(this);
+        bindBox.setOrientation(LinearLayout.HORIZONTAL);
+        bindBox.setGravity(Gravity.CENTER_VERTICAL);
+        bindBox.setVisibility(View.GONE);
+        LinearLayout.LayoutParams bbp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        bbp.topMargin = Ui.dp(this, 10);
+        c.addView(bindBox, bbp);
+
+        LinearLayout nameCol = new LinearLayout(this);
+        nameCol.setOrientation(LinearLayout.VERTICAL);
+        bindName = Ui.label(this, "", 15, Ui.TEXT, true);
+        bindSub = Ui.label(this, "", 11, Ui.SUB, false);
+        nameCol.addView(bindName);
+        nameCol.addView(bindSub);
+        bindBox.addView(nameCol, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView reset = Ui.button(this, L.s("重设", "Reset"), false);
+        reset.setTextSize(13);
+        reset.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { unbind(); }
+        });
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(Ui.dp(this, 62), Ui.dp(this, 34));
+        bindBox.addView(reset, rp);
         return c;
+    }
+
+    /** 绑定后：卡片换成「身份 + 重设」，扫描界面收起 */
+    private void refreshBound() {
+        if (bindBox == null) return;
+        String nm = cfg.ipadName();
+        boolean bound = nm != null && nm.length() > 0;
+        bindBox.setVisibility(bound ? View.VISIBLE : View.GONE);
+        scanBox.setVisibility(bound ? View.GONE : View.VISIBLE);
+        ipRow.setVisibility(View.GONE);
+        connBtn.setVisibility(View.GONE);
+        if (bound) {
+            bindName.setText(nm);
+            bindSub.setText(L.s("已连接", "Connected"));
+        }
+    }
+
+    /** 重设：忘掉这台机，退回原始的扫描界面 */
+    private void unbind() {
+        cfg.setIpadName("");
+        bindName.setText("");
+        refreshBound();
+    }
+
+    /** 手填地址后先问一句 WHOAMI，回了才认 */
+    private void connectManual() {
+        final String ip = ipField.getText().toString().trim();
+        int p;
+        try { p = Integer.parseInt(portField.getText().toString().trim()); }
+        catch (Exception e) { p = 9000; }
+        if (ip.length() == 0) {
+            Toast.makeText(this, L.s("先填地址", "Enter an address first"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        cfg.setIp(ip);
+        cfg.setPort(p);
+        final int port = p;
+        Toast.makeText(this, L.s("正在连接…", "Connecting…"), Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            public void run() {
+                final String nm = askName(ip, port);
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        if (nm == null) {
+                            Toast.makeText(MainActivity.this,
+                                    L.s("这台 IP 没有回应，确认 iPad 与手机同网、dsipadd 在跑",
+                                        "No reply. Check the iPad is on the same Wi-Fi and dsipadd is running"),
+                                    Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        cfg.setIpadName(nm);
+                        refreshBound();
+                        pushConf(true);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** 发一个 WHOAMI 并等 HERE 回来，超时返回 null */
+    private static String askName(String ip, int port) {
+        try (DatagramSocket s = new DatagramSocket()) {
+            s.setSoTimeout(1200);
+            byte[] q = "WHOAMI".getBytes("UTF-8");
+            s.send(new DatagramPacket(q, q.length, InetAddress.getByName(ip), port));
+            byte[] b = new byte[256];
+            DatagramPacket p = new DatagramPacket(b, b.length);
+            s.receive(p);
+            String r = new String(b, 0, p.getLength(), "UTF-8").trim();
+            return r.startsWith("HERE") ? r.substring(5).trim() : null;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** 本机 Wi-Fi 上的 IPv4，用来推 /24 网段 */
@@ -334,6 +454,8 @@ public class MainActivity extends Activity {
                         String ip = ips.get(which);
                         ipField.setText(ip);
                         cfg.setIp(ip);
+                        cfg.setIpadName(items[which]);   /* 选完就认这一台，界面切到身份卡 */
+                        refreshBound();
                         pushConf(true);
                     }
                 })
@@ -688,16 +810,20 @@ public class MainActivity extends Activity {
                 .setView(box)
                 .setPositiveButton(L.s("保存并启动", "Save & start"), new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
+                        String oldIp = cfg.ip();
                         cfg.setIp(sip.getText().toString().trim());
                         try { cfg.setPort(Integer.parseInt(sport.getText().toString().trim())); }
                         catch (Exception ignored) { cfg.setPort(9000); }
                         try { cfg.setTimeout(Integer.parseInt(toField.getText().toString().trim())); }
                         catch (Exception ignored) { cfg.setTimeout(10); }
+                        /* 地址换了就是另一台机，旧身份作废，回扫描界面重新找 */
+                        if (!oldIp.equals(cfg.ip())) cfg.setIpadName("");
                         String nl = langKeys[langSpin.getSelectedItemPosition()];
                         boolean langChanged = !nl.equals(cfg.lang());
                         cfg.setLang(nl);
                         ipField.setText(cfg.ip());
                         portField.setText(String.valueOf(cfg.port()));
+                        refreshBound();
                         pushConf(true);
                         if (langChanged) {
                             /* 换语言就把界面整个重建一遍：onCreate 会重新 L.init 并出全部文案 */
