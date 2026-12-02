@@ -273,7 +273,8 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         int a = -1, b = -1;
         char sc = 'K';
         if (sscanf(buf, "MOVED %d %d %c", &a, &b, &sc) >= 2 && a >= 0 && a < 8) {
-            if (sc != 'V') sc = 'K';
+            if (sc == 'V') return;      /* 屏幕手柄身份固定，换位不换卡 */
+            sc = 'K';
             char kb[16];
             snprintf(kb, sizeof(kb), "pad%d%c", a, sc);
             NSString *key = [NSString stringWithUTF8String:kb];
@@ -941,6 +942,9 @@ static void startListener(void) {
     for (NSDictionary *d in [[NSUserDefaults standardUserDefaults] arrayForKey:@"dsipad.devices.v2"]) {
         NSString *k = d[@"key"];
         if (!k) continue;
+        /* 老版本把屏幕手柄按端口存成 pad2V / pad3V，同一颗手柄留了一堆卡。
+           现在它只有一个身份 virtV，恢复时合并成一条（留最近活动的那条） */
+        if ([k hasPrefix:@"pad"] && [k hasSuffix:@"V"]) k = @"virtV";
         NSMutableDictionary *m2 = [d mutableCopy];
         m2[@"last"] = [NSDate dateWithTimeIntervalSince1970:[d[@"ts"] doubleValue]];
         m2[@"n"] = d[@"n"] ?: @0;
@@ -949,6 +953,8 @@ static void startListener(void) {
         m2[@"padNo"] = d[@"padNo"] ?: @0;
         m2[@"name"] = d[@"name"] ?: @"";
         m2[@"srcTag"] = d[@"srcTag"] ?: @"";
+        NSDictionary *old = gDevices[k];
+        if (old && [old[@"last"] timeIntervalSinceNow] > [m2[@"last"] timeIntervalSinceNow]) continue;
         gDevices[k] = m2;
     }
     gLog = [NSMutableArray array];
@@ -1155,7 +1161,11 @@ static void startListener(void) {
 
         char kb[16];
         snprintf(kb, sizeof(kb), "pad%d%c", c.padNo, c.src ? c.src : 'K');
-        NSString *key = [NSString stringWithUTF8String:kb];
+        /* 屏幕手柄是全机唯一的一路：它换到哪一位都是同一颗手柄，
+           不能拿「pad号」当身份，否则 P3 用一次、P2 用一次就留下两张历史卡 */
+        NSString *key = (c.src == 'V')
+                ? @"virtV"
+                : [NSString stringWithUTF8String:kb];
         NSMutableDictionary *info = gDevices[key];
         if (!info) {
             info = [NSMutableDictionary dictionary];
