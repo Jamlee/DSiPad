@@ -214,7 +214,107 @@ public class MainActivity extends Activity {
         row.addView(portField, plp);
 
         c.addView(row);
+
+        /* 地址不用手填：扫一遍网段，谁会回 HERE 谁就是 iPad */
+        TextView scan = Ui.button(this, "扫描局域网里的 iPad", false);
+        scan.setTextSize(13);
+        scan.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { scanIpads(); }
+        });
+        LinearLayout.LayoutParams scp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38));
+        scp.topMargin = Ui.dp(this, 8);
+        c.addView(scan, scp);
         return c;
+    }
+
+    /** 本机 Wi-Fi 上的 IPv4，用来推 /24 网段 */
+    private static String localIpv4() {
+        try {
+            java.util.Enumeration<java.net.NetworkInterface> en =
+                    java.net.NetworkInterface.getNetworkInterfaces();
+            while (en != null && en.hasMoreElements()) {
+                java.net.NetworkInterface ni = en.nextElement();
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                java.util.Enumeration<java.net.InetAddress> as = ni.getInetAddresses();
+                while (as.hasMoreElements()) {
+                    java.net.InetAddress a = as.nextElement();
+                    if (a instanceof java.net.Inet4Address && !a.isLoopbackAddress()) {
+                        String h = a.getHostAddress();
+                        if (h != null && !h.startsWith("127.")) return h;
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    /** 按 WHOAMI / HERE 扫网段：254 个 7 字节小包，谁的 9000 上跑着 dsipadd 谁就回名字 */
+    private void scanIpads() {
+        final String my = localIpv4();
+        if (my == null) {
+            Toast.makeText(this, "没拿到本机 IP，先连上 Wi-Fi", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String prefix = my.substring(0, my.lastIndexOf('.') + 1);
+        Toast.makeText(this, "正在扫描 " + prefix + "0/24 …", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            public void run() {
+                final List<String> ips = new ArrayList<>();
+                final Map<String, String> names = new HashMap<>();
+                try (DatagramSocket s = new DatagramSocket()) {
+                    byte[] q = "WHOAMI".getBytes("UTF-8");
+                    for (int i = 1; i <= 254; i++) {
+                        try {
+                            s.send(new DatagramPacket(q, q.length,
+                                    InetAddress.getByName(prefix + i), 9000));
+                        } catch (Exception ignored) { }
+                    }
+                    s.setSoTimeout(200);
+                    byte[] b = new byte[256];
+                    long end = System.currentTimeMillis() + 1200;
+                    while (System.currentTimeMillis() < end) {
+                        try {
+                            DatagramPacket p = new DatagramPacket(b, b.length);
+                            s.receive(p);
+                            String r = new String(p.getData(), 0, p.getLength(), "UTF-8").trim();
+                            if (!r.startsWith("HERE")) continue;
+                            String ip = p.getAddress().getHostAddress();
+                            if (!ips.contains(ip)) ips.add(ip);
+                            names.put(ip, r.length() > 5 ? r.substring(5).trim() : "iPad");
+                        } catch (java.net.SocketTimeoutException te) {
+                            /* 还没到窗口结束就继续等 */
+                        } catch (Exception ignored) { break; }
+                    }
+                } catch (Exception ignored) { }
+                runOnUiThread(new Runnable() {
+                    public void run() { showIpChoices(ips, names); }
+                });
+            }
+        }).start();
+    }
+
+    private void showIpChoices(final List<String> ips, final Map<String, String> names) {
+        if (ips.isEmpty()) {
+            Toast.makeText(this, "没有回应：确认 iPad 连着同一个 Wi-Fi、dsipadd 在跑",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        final String[] items = new String[ips.size()];
+        for (int i = 0; i < ips.size(); i++)
+            items[i] = ips.get(i) + "   " + names.get(ips.get(i));
+        new AlertDialog.Builder(this)
+                .setTitle("找到这些设备")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int which) {
+                        String ip = ips.get(which);
+                        ipField.setText(ip);
+                        cfg.setIp(ip);
+                        pushConf(true);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private EditText field(String hint, int inputType) {
