@@ -146,12 +146,13 @@ int main(void) {
         ssize_t n = recvfrom(s, buf, sizeof buf, 0, (struct sockaddr *)&from, &fl);
         if (n <= 0) continue;
         int isDs4 = (n > 5 && memcmp(buf, "DS4P ", 5) == 0);
-        if (!isDs4) continue;   /* 只处理 DS4P，杂包（PING/STATUS）不转发也不镜像 */
+        int isName = (n > 5 && memcmp(buf, "NAME ", 5) == 0);   /* 手柄真名，低频 */
+        if (!isDs4 && !isName) continue;   /* 杂包（PING/STATUS）不转发也不镜像 */
         char sip[64];
         snprintf(sip, sizeof sip, "%s", inet_ntoa(from.sin_addr));
         if (strcmp(gSrcIp, sip) != 0) snprintf(gSrcIp, sizeof gSrcIp, "%s", sip);
         int pp = 0;
-        if (sscanf(buf, "DS4P %d", &pp) == 1 && pp >= 0 && pp < 4)
+        if (isDs4 && sscanf(buf, "DS4P %d", &pp) == 1 && pp >= 0 && pp < 4)
             gPadSeen[pp] = now_ms();
         sendto(f, buf, n, 0, (struct sockaddr *)&ra, sizeof ra);
         /* 镜像给界面时带上真实来源 IP，界面拿它算延时（否则到界面只剩 127.0.0.1） */
