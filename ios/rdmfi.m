@@ -412,7 +412,9 @@ static void rd_udp_thread(void)
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;
-    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    /* 只收本机回环：dsipadd 和 RetroArch 都在同一台 iPad 上，
+       绑 INADDR_ANY 会让局域网里的扫描包也进这条热路径 */
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     a.sin_port = htons(UDP_PORT);
     if (bind(fd, (struct sockaddr *)&a, sizeof(a)) < 0) {
         RDLog("[v5] bind %d fail", UDP_PORT);
