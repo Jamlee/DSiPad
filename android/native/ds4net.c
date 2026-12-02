@@ -599,10 +599,11 @@ static void *send_thread(void *arg)
     static long lastMs[MAXP];
 
     while (1) {
-        /* 手柄有事件就立刻醒，没事件就 16ms 一次兜底心跳 */
+        /* 手柄有事件就立刻醒（gSendPing 标志 + 条件变量，不丢信号）；
+           没事件就 200ms 一次兜底，纯粹给接收端一个"还在"的存活信号 */
         struct timespec dl;
         clock_gettime(CLOCK_REALTIME, &dl);
-        dl.tv_nsec += 16L * 1000000L;
+        dl.tv_nsec += 200L * 1000000L;
         if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
         pthread_mutex_lock(&gSendMtx);
         if (!gSendPing) pthread_cond_timedwait(&gSendCond, &gSendMtx, &dl);
@@ -659,10 +660,10 @@ static void *send_thread(void *arg)
             clock_gettime(CLOCK_MONOTONIC, &ts);
             long ms = (long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
 
-            /* 只在状态变化时发包；静止时 30Hz 心跳。
-               心跳不是为了判在线，而是让 iPad 的 Wi-Fi 不进省电模式——
-               1Hz 时包会被 AP 缓存到 DTIM，触摸手感会明显发滞 */
-            if (strcmp(state, lastSent[s]) != 0 || ms - lastMs[s] >= 33) {
+            /* 状态一变立刻发；静止时 200ms 补一个（5Hz）。
+               这个兜底包只有一个用途：让接收端知道设备还在
+               （DsiPad 是 3 秒无包判离线），跟"保活/维持连接"无关 */
+            if (strcmp(state, lastSent[s]) != 0 || ms - lastMs[s] >= 200) {
                 ssize_t sr = sendto(gSock, buf, strlen(buf), 0, (struct sockaddr *)&addr, sizeof(addr));
                 if (sr > 0) {
                     pd->pkts++;

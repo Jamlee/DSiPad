@@ -64,6 +64,7 @@ typedef struct {
     long bucketBytes;    /* 本桶累计字节 */
     int  lb, lfa, lfb, lax, lay;   /* 上次状态，判变化用 */
     int  firstDone;      /* 首包只当基线，不画柱子 */
+    long long lastMs;    /* 这包到达的时间（ms），UI 靠它算"最后多久前" */
     char ip[48];
     char hex[80];
 } DsSnap;
@@ -114,6 +115,9 @@ static void snap_push(int padNo, char src, int btn, int fA, int fB,
     s->btn = btn; s->fA = fA; s->fB = fB;
     s->ax = ax; s->ay = ay;
     s->sport = sport; s->port = port; s->plen = plen;
+    {   struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        s->lastMs = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000; }
     snprintf(s->ip, sizeof(s->ip), "%s", ip);
     snprintf(s->hex, sizeof(s->hex), "%s", hexc);
     s->seq++;
@@ -994,9 +998,7 @@ static void startListener(void) {
 
 /* 8fps 把收包快照落进 UI 模型。60pps 的报文从此不进主线程。 */
 - (void)pumpSnapshots {
-    if (!gSnapAny) return;
     gSnapAny = 0;
-    BOOL any = NO;
     for (int i = 0; i < 16; i++) {
         DsSnap *s = &gSnap[i];
         unsigned long long q1 = s->seq;
@@ -1017,7 +1019,9 @@ static void startListener(void) {
             logLine([NSString stringWithFormat:@"新设备 key=%@ pad=%d src=%c port=%d", key, c.padNo, c.src ? c.src : '?', c.port]);
             logLine([NSString stringWithFormat:@"识别为 DS4P：pad=%d 首包 btn=%d", c.padNo, c.btn]);
         }
-        info[@"last"] = [NSDate date];
+        /* 用包的真实到达时间，不能用 now：设备断了以后 pump 还在跑，
+           用 now 会让卡片永远显示"刚刚"、永远在线 */
+        info[@"last"] = [NSDate dateWithTimeIntervalSince1970:(double)c.lastMs / 1000.0];
         info[@"ip"] = [NSString stringWithUTF8String:c.ip];
         info[@"n"] = @(c.n);
         info[@"hex"] = [NSString stringWithUTF8String:c.hex];
@@ -1061,9 +1065,10 @@ static void startListener(void) {
         lastBtn[hi] = c.btn;
         lastA[hi] = c.fA;
         lastB[hi] = c.fB;
-        any = YES;
     }
-    if (any) [self render];
+    /* 无条件走一次 renderInner：它自己按 0.12s 节流。
+       有包时靠它刷新数值，没包时靠它把"离线 N 秒"显示出来 */
+    [self render];
 }
 
 - (void)startRadar {
