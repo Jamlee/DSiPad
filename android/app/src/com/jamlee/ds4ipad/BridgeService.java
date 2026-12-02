@@ -23,16 +23,19 @@ public class BridgeService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        L.init(new Cfg(this).lang());   /* 服务可能被系统单独拉起，语言得自己再初始化一次 */
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (android.os.Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel ch = new NotificationChannel(CH, "DSiPad 转发",
+            NotificationChannel ch = new NotificationChannel(CH,
+                    L.s("DSiPad 转发", "DSiPad bridge"),
                     NotificationManager.IMPORTANCE_MIN);
             ch.setShowBadge(false);
             nm.createNotificationChannel(ch);
         }
         Notification n = new Notification.Builder(this, CH)
-                .setContentTitle("DSiPad 正在转发手柄")
-                .setContentText("锁屏后仍保持网络与 CPU 唤醒")
+                .setContentTitle(L.s("DSiPad 正在转发手柄", "DSiPad is forwarding pads"))
+                .setContentText(L.s("锁屏后仍保持网络与 CPU 唤醒",
+                        "Keeps Wi-Fi and CPU awake while the screen is off"))
                 .setSmallIcon(android.R.drawable.ic_menu_compass)
                 .setOngoing(true)
                 .build();

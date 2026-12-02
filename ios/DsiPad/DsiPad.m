@@ -50,6 +50,10 @@ static int gRelayPort = 0;
 static int gRAPid = -1;
 static NSDate *gRALast = nil;
 
+/* 界面语言：跟随系统，中文之外一律英文。T(中文, 英文) 就地给两版。 */
+static BOOL gZh = YES;
+static NSString *T(NSString *zh, NSString *en) { return gZh ? zh : en; }
+
 /* ---------------- 收包线程 → UI 的窄快照 ----------------
    60pps 的包不再逐包往主线程 dispatch，收包线程只写这块纯 C 数据，
    UI 用 0.12s 定时器一次取走。写方只有一个，读方用 seqlock 防撕裂。 */
@@ -769,7 +773,7 @@ static void startListener(void) {
     [self.view addSubview:self.header];
 
     UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(20, 14, 240, 32)];
-    t.text = @"设置 · 日志";
+    t.text = T(@"设置 · 日志", @"Settings · Log");
     t.font = [UIFont fontWithName:@"AvenirNext-Bold" size:20] ?: [UIFont boldSystemFontOfSize:20];
     t.textColor = [UIColor whiteColor];
     [self.header addSubview:t];
@@ -777,7 +781,7 @@ static void startListener(void) {
     UIButton *close = [UIButton buttonWithType:UIButtonTypeCustom];
     close.tag = 99;
     close.frame = CGRectMake(w - 96, 14, 76, 32);
-    [close setTitle:@"关闭 ✕" forState:UIControlStateNormal];
+    [close setTitle:T(@"关闭 ✕", @"Close ✕") forState:UIControlStateNormal];
     [close setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     close.titleLabel.font = [UIFont boldSystemFontOfSize:14];
     close.backgroundColor = [UIColor colorWithRed:0.25 green:0.5 blue:0.95 alpha:1];
@@ -790,13 +794,13 @@ static void startListener(void) {
     [self.relaySwitch addTarget:self action:@selector(toggleRelay) forControlEvents:UIControlEventValueChanged];
     [self.view addSubview:self.relaySwitch];
     UILabel *rl = [[UILabel alloc] initWithFrame:CGRectMake(96, 78, w - 120, 24)];
-    rl.text = @"转发到 RetroArch 内的 relay";
+    rl.text = T(@"转发到 RetroArch 内的 relay", @"Forward to relay inside RetroArch");
     rl.font = [UIFont systemFontOfSize:14];
     rl.textColor = [UIColor colorWithWhite:0.8 alpha:1];
     [self.view addSubview:rl];
 
     UILabel *lt = [[UILabel alloc] initWithFrame:CGRectMake(20, 112, w - 40, 18)];
-    lt.text = @"事件日志（最新在上）";
+    lt.text = T(@"事件日志（最新在上）", @"Event log (newest first)");
     lt.font = [UIFont systemFontOfSize:12];
     lt.textColor = [UIColor colorWithWhite:0.45 alpha:1];
     [self.view addSubview:lt];
@@ -825,7 +829,7 @@ static void startListener(void) {
     }
 }
 
-- (void)toggleRelay { gRelay = self.relaySwitch.isOn; logLine(gRelay ? @"转发已开启 → relay" : @"转发已关闭"); }
+- (void)toggleRelay { gRelay = self.relaySwitch.isOn; logLine(gRelay ? T(@"转发已开启 → relay", @"Forwarding on → relay") : T(@"转发已关闭", @"Forwarding off")); }
 - (void)done {
     id p = self.presentingViewController;
     if (p) [p dismissViewControllerAnimated:YES completion:nil];
@@ -913,7 +917,7 @@ static void startListener(void) {
     [self.gear addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.gear];
 
-    self.pJB = [[Pill alloc] initWithIcon:@"🛡" title:@"越狱"];
+    self.pJB = [[Pill alloc] initWithIcon:@"🛡" title:T(@"越狱", @"JB")];
     self.pJB.frame = CGRectMake(24, 104, 110, 34);
     [self.view addSubview:self.pJB];
 
@@ -921,7 +925,7 @@ static void startListener(void) {
     self.pRA.frame = CGRectMake(142, 104, 110, 34);
     [self.view addSubview:self.pRA];
 
-    self.pDev = [[Pill alloc] initWithIcon:@"📶" title:@"设备"];
+    self.pDev = [[Pill alloc] initWithIcon:@"📶" title:T(@"设备", @"Pads")];
     self.pDev.frame = CGRectMake(260, 104, 110, 34);
     [self.view addSubview:self.pDev];
 
@@ -954,14 +958,15 @@ static void startListener(void) {
     [core addSubview:ic];
 
     self.emptyLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 218, w, 22)];
-    self.emptyLabel.text = @"等待设备上线";
+    self.emptyLabel.text = T(@"等待设备上线", @"Waiting for a pad");
     self.emptyLabel.textAlignment = NSTextAlignmentCenter;
     self.emptyLabel.font = [UIFont fontWithName:@"AvenirNext-Medium" size:16] ?: [UIFont systemFontOfSize:16];
     self.emptyLabel.textColor = [UIColor colorWithWhite:0.65 alpha:1];
     [self.emptyWrap addSubview:self.emptyLabel];
 
     self.emptyHint = [[UILabel alloc] initWithFrame:CGRectMake(0, 242, w, 18)];
-    self.emptyHint.text = @"UDP 9001 / 9000 · 收到首个报文后自动出现";
+    self.emptyHint.text = T(@"UDP 9001 / 9000 · 收到首个报文后自动出现",
+                            @"UDP 9001 / 9000 · appears after the first packet");
     self.emptyHint.textAlignment = NSTextAlignmentCenter;
     self.emptyHint.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
     self.emptyHint.textColor = [UIColor colorWithWhite:0.4 alpha:1];
@@ -980,7 +985,7 @@ static void startListener(void) {
 
     self.launch = [UIButton buttonWithType:UIButtonTypeCustom];
     self.launch.frame = CGRectMake(24, self.view.bounds.size.height - 96, w - 48, 56);
-    [self.launch setTitle:@"▶  打开 RetroArch" forState:UIControlStateNormal];
+    [self.launch setTitle:T(@"▶  打开 RetroArch", @"▶  Open RetroArch") forState:UIControlStateNormal];
     self.launch.titleLabel.font = [UIFont fontWithName:@"AvenirNext-DemiBold" size:17] ?: [UIFont boldSystemFontOfSize:17];
     [self.launch setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     self.launch.layer.cornerRadius = 28;
@@ -1049,10 +1054,10 @@ static void startListener(void) {
 - (void)tapLaunch { openApp(@"com.libretro.dist.RetroArch"); logLine(@"请求打开 RetroArch"); }
 
 - (void)forgetDevice:(NSString *)key {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"忘记这台设备？"
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:T(@"忘记这台设备？", @"Forget this pad?")
                                                               message:key preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:@"忘记" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
+    [a addAction:[UIAlertAction actionWithTitle:T(@"取消", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:T(@"忘记", @"Forget") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
         [self.cards[key] removeFromSuperview];
         [self.cards removeObjectForKey:key];
         [gDevices removeObjectForKey:key];
@@ -1145,8 +1150,8 @@ static void startListener(void) {
         info[@"fB"] = @(c.fB);
         info[@"lx"] = @(c.ax);
         info[@"ly"] = @(c.ay);
-        if (c.src == 'K') { info[@"slot"] = @1; info[@"srcTag"] = @"实体"; }
-        else if (c.src == 'V') { info[@"slot"] = @2; info[@"srcTag"] = @"屏幕"; }
+        if (c.src == 'K') { info[@"slot"] = @1; info[@"srcTag"] = T(@"实体", @"Wired"); }
+        else if (c.src == 'V') { info[@"slot"] = @2; info[@"srcTag"] = T(@"屏幕", @"Screen"); }
         else {
             if (c.padNo >= 0 && c.padNo < 8) info[@"slot"] = @(c.padNo + 1);
             info[@"srcTag"] = @"";
@@ -1213,11 +1218,12 @@ static void startListener(void) {
     UIColor *blue  = [UIColor colorWithRed:0.35 green:0.72 blue:1 alpha:1];
     UIColor *amber = [UIColor colorWithRed:1 green:0.72 blue:0.3 alpha:1];
 
-    [self.pJB setOn:(jb > 0) color:green text:(jb > 0 ? @"已越狱" : @"未越狱")];
-    NSString *raText = pid > 0 ? [NSString stringWithFormat:@"RA %d", pid] : @"RA 未运行";
+    [self.pJB setOn:(jb > 0) color:green text:(jb > 0 ? T(@"已越狱", @"Jailbroken") : T(@"未越狱", @"Stock"))];
+    NSString *raText = pid > 0 ? [NSString stringWithFormat:@"RA %d", pid] : T(@"RA 未运行", @"RA idle");
     [self.pRA setOn:(pid > 0) color:blue text:raText];
     [self.pDev setOn:(gDevices.count > 0) color:amber
-                 text:[NSString stringWithFormat:@"%lu 台", (unsigned long)gDevices.count]];
+                 text:(gZh ? [NSString stringWithFormat:@"%lu 台", (unsigned long)gDevices.count]
+                           : [NSString stringWithFormat:@"%lu", (unsigned long)gDevices.count])];
     [self layoutPills];
     [self render];
 
@@ -1300,21 +1306,30 @@ static void startListener(void) {
         c.badge.text = [NSString stringWithFormat:@"P%d", badgeNo];
         /* 原来这一行显示 IP（全是 127.0.0.1，没意义），改成安卓透传的手柄真名 */
         NSString *nm = info[@"name"];
-        if (!nm.length && [tag isEqualToString:@"屏幕"]) nm = @"屏幕手柄";
+        if (!nm.length && [tag isEqualToString:T(@"屏幕", @"Screen")]) nm = T(@"屏幕手柄", @"On-screen pad");
         c.ip.text = nm ?: @"";
         double rtt = [info[@"rtt"] doubleValue];
         int lostN = [info[@"lostN"] intValue];
-        NSString *latStr = (rtt > 0) ? [NSString stringWithFormat:@"延时 %.1f ms", rtt]
-                                     : (lostN > 6 ? @"延时 无应答" : @"延时 —");
+        NSString *latStr = (rtt > 0) ? (gZh ? [NSString stringWithFormat:@"延时 %.1f ms", rtt]
+                                            : [NSString stringWithFormat:@"%.1f ms", rtt])
+                                     : (lostN > 6 ? T(@"延时 无应答", @"no reply") : T(@"延时 —", @"—"));
         if (online) {
-            c.meta.text = [NSString stringWithFormat:@"%@在线 · %ld 次变化 · %@",
-                           tag.length ? [tag stringByAppendingString:@" · "] : @"",
-                           (long)([info[@"n"] longValue] - [info[@"nb"] longValue]), latStr];
+            c.meta.text = gZh
+                ? [NSString stringWithFormat:@"%@在线 · %ld 次变化 · %@",
+                   tag.length ? [tag stringByAppendingString:@" · "] : @"",
+                   (long)([info[@"n"] longValue] - [info[@"nb"] longValue]), latStr]
+                : [NSString stringWithFormat:@"%@online · %ld changes · %@",
+                   tag.length ? [tag stringByAppendingString:@" · "] : @"",
+                   (long)([info[@"n"] longValue] - [info[@"nb"] longValue]), latStr];
         }
         else
-            c.meta.text = [NSString stringWithFormat:@"%@离线 · 最后 %.0f 秒前 · %ld 次变化 · %@",
-                           tag.length ? [tag stringByAppendingString:@" · "] : @"",
-                           age, (long)([info[@"n"] longValue] - [info[@"nb"] longValue]), latStr];
+            c.meta.text = gZh
+                ? [NSString stringWithFormat:@"%@离线 · 最后 %.0f 秒前 · %ld 次变化 · %@",
+                   tag.length ? [tag stringByAppendingString:@" · "] : @"",
+                   age, (long)([info[@"n"] longValue] - [info[@"nb"] longValue]), latStr]
+                : [NSString stringWithFormat:@"%@offline · %.0fs ago · %ld changes · %@",
+                   tag.length ? [tag stringByAppendingString:@" · "] : @"",
+                   age, (long)([info[@"n"] longValue] - [info[@"nb"] longValue]), latStr];
         [c setHexText:info[@"hex"] pulse:(online && age < 0.4)];
         [c setOnline:online];
         [c setButtons:[info[@"btn"] intValue]];
@@ -1361,7 +1376,11 @@ static void startListener(void) {
 @end
 
 int main(int argc, char *argv[]) {
-    @autoreleasepool { return UIApplicationMain(argc, argv, nil, NSStringFromClass([AppDelegate class])); }
+    @autoreleasepool {
+        NSString *lang = [[NSLocale preferredLanguages] firstObject];
+        gZh = [lang.lowercaseString hasPrefix:@"zh"];   /* zh-Hans / zh-Hant / zh 都算中文 */
+        return UIApplicationMain(argc, argv, nil, NSStringFromClass([AppDelegate class]));
+    }
 }
 
 

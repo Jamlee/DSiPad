@@ -42,7 +42,7 @@ public class MainActivity extends Activity {
 
     private Cfg cfg;
     private EditText ipField, portField;
-    private LinearLayout padsBox;
+    private LinearLayout padsBox, ipRow;
     private TextView dot, empty, startBtn, addBtn;
     private PullRefresh pull;
 
@@ -60,6 +60,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         cfg = new Cfg(this);
+        L.init(cfg.lang());
         cfg.dedupeOwners();   /* 历史数据里同名手柄占多槽时先清干净 */
         cfg.setOff("虚拟手柄", false);   /* 屏幕手柄曾被误写进关闭名单，启动时清一次 */
         trimVirtual();                   /* 屏幕手柄全机只留一路 */
@@ -88,7 +89,7 @@ public class MainActivity extends Activity {
         titleRow.addView(dot, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        TextView start = Ui.button(this, "启动", true);
+        TextView start = Ui.button(this, L.s("启动", "Start"), true);
         startBtn = start;
         start.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { toggleRun(); }
@@ -107,14 +108,16 @@ public class MainActivity extends Activity {
         root.addView(titleRow);
 
         TextView sub = Ui.label(this,
-                "接上手柄就用，拔掉自动消失；虚拟手柄由屏幕下发", 12, Ui.SUB, false);
+                L.s("接上手柄就用，拔掉自动消失；虚拟手柄由屏幕下发",
+                    "Plug a pad in and it just works; on-screen pad runs from this phone"),
+                12, Ui.SUB, false);
         sub.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 16));
         root.addView(sub);
 
         root.addView(buildNetCard());
         root.addView(spacer(18));
 
-        root.addView(Ui.label(this, "手柄源", 15, Ui.TEXT, true));
+        root.addView(Ui.label(this, L.s("手柄源", "Controllers"), 15, Ui.TEXT, true));
 
         padsBox = new LinearLayout(this);
         padsBox.setOrientation(LinearLayout.VERTICAL);
@@ -123,12 +126,14 @@ public class MainActivity extends Activity {
         blp.topMargin = Ui.dp(this, 10);
         root.addView(padsBox, blp);
 
-        empty = Ui.label(this, "还没有手柄。接上手柄会自动出现，或点下面开启虚拟手柄。",
+        empty = Ui.label(this,
+                L.s("还没有手柄。接上手柄会自动出现，或点下面开启虚拟手柄。",
+                    "No controllers yet. Plug one in, or start the on-screen pad below."),
                 13, Ui.SUB, false);
         empty.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
         root.addView(empty);
 
-        addBtn = Ui.button(this, "＋ 开启虚拟手柄", false);
+        addBtn = Ui.button(this, L.s("＋ 开启虚拟手柄", "+ On-screen pad"), false);
         addBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { toggleVirtual(); }
         });
@@ -165,7 +170,7 @@ public class MainActivity extends Activity {
     private void refreshRunBtn() {
         if (startBtn == null) return;
         boolean run = cfg.running();
-        startBtn.setText(run ? "停止" : "启动");
+        startBtn.setText(run ? L.s("停止", "Stop") : L.s("启动", "Start"));
         startBtn.setTextColor(run ? Ui.TEXT : 0xFFFFFFFF);
         startBtn.setBackground(run
                 ? Ui.roundStroke(Ui.CARD_HI, 0xFF2C3543, 12, this, 1)
@@ -201,32 +206,45 @@ public class MainActivity extends Activity {
 
     private View buildNetCard() {
         LinearLayout c = Ui.card(this);
-        c.addView(Ui.label(this, "iPad 地址", 14, Ui.TEXT, true));
+        c.addView(Ui.label(this, L.s("iPad 地址", "iPad address"), 14, Ui.TEXT, true));
 
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0, Ui.dp(this, 10), 0, 0);
+        /* 扫描和手填是二选一：先引导扫描，地址栏默认收起来 */
+        ipRow = new LinearLayout(this);
+        ipRow.setOrientation(LinearLayout.HORIZONTAL);
+        ipRow.setPadding(0, Ui.dp(this, 10), 0, 0);
 
         ipField = field("192.168.31.123", InputType.TYPE_CLASS_TEXT);
-        row.addView(ipField, new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 2f));
+        ipRow.addView(ipField, new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 2f));
 
         portField = field("9000", InputType.TYPE_CLASS_NUMBER);
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1f);
         plp.leftMargin = Ui.dp(this, 10);
-        row.addView(portField, plp);
-
-        c.addView(row);
+        ipRow.addView(portField, plp);
+        ipRow.setVisibility(View.GONE);
+        c.addView(ipRow);
 
         /* 地址不用手填：扫一遍网段，谁会回 HERE 谁就是 iPad */
-        TextView scan = Ui.button(this, "扫描局域网里的 iPad", false);
-        scan.setTextSize(13);
+        TextView scan = Ui.button(this, L.s("扫描局域网里的 iPad", "Scan for iPad"), true);
+        scan.setTextSize(14);
         scan.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { scanIpads(); }
         });
         LinearLayout.LayoutParams scp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38));
-        scp.topMargin = Ui.dp(this, 8);
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 42));
+        scp.topMargin = Ui.dp(this, 10);
         c.addView(scan, scp);
+
+        TextView manual = Ui.label(this, L.s("手动填写地址", "Enter address manually"), 12, Ui.SUB, false);
+        manual.setGravity(Gravity.CENTER);
+        manual.setPadding(0, Ui.dp(this, 10), 0, 0);
+        manual.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                boolean show = ipRow.getVisibility() != View.VISIBLE;
+                ipRow.setVisibility(show ? View.VISIBLE : View.GONE);
+                if (show) ipField.requestFocus();
+            }
+        });
+        c.addView(manual);
         return c;
     }
 
@@ -255,11 +273,11 @@ public class MainActivity extends Activity {
     private void scanIpads() {
         final String my = localIpv4();
         if (my == null) {
-            Toast.makeText(this, "没拿到本机 IP，先连上 Wi-Fi", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, L.s("没拿到本机 IP，先连上 Wi-Fi", "No local IP. Connect to Wi-Fi first."), Toast.LENGTH_SHORT).show();
             return;
         }
         final String prefix = my.substring(0, my.lastIndexOf('.') + 1);
-        Toast.makeText(this, "正在扫描 " + prefix + "0/24 …", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, L.s("正在扫描 ", "Scanning ") + prefix + "0/24 …", Toast.LENGTH_SHORT).show();
         new Thread(new Runnable() {
             public void run() {
                 final List<String> ips = new ArrayList<>();
@@ -298,7 +316,8 @@ public class MainActivity extends Activity {
 
     private void showIpChoices(final List<String> ips, final Map<String, String> names) {
         if (ips.isEmpty()) {
-            Toast.makeText(this, "没有回应：确认 iPad 连着同一个 Wi-Fi、dsipadd 在跑",
+            Toast.makeText(this, L.s("没有回应：确认 iPad 连着同一个 Wi-Fi、dsipadd 在跑",
+                            "No reply: make sure the iPad is on the same Wi-Fi and dsipadd is running"),
                     Toast.LENGTH_LONG).show();
             return;
         }
@@ -306,7 +325,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < ips.size(); i++)
             items[i] = ips.get(i) + "   " + names.get(ips.get(i));
         new AlertDialog.Builder(this)
-                .setTitle("找到这些设备")
+                .setTitle(L.s("找到这些设备", "Devices found"))
                 .setItems(items, new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int which) {
                         String ip = ips.get(which);
@@ -315,7 +334,7 @@ public class MainActivity extends Activity {
                         pushConf(true);
                     }
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(L.s("取消", "Cancel"), null)
                 .show();
     }
 
@@ -391,18 +410,18 @@ public class MainActivity extends Activity {
             TextView st = stateViews.get(key(e));
             if (st == null) continue;
             if (e.off) {
-                st.setText("已关闭");
+                st.setText(L.s("已关闭", "Closed"));
                 st.setTextColor(Ui.SUB);
             } else if (e.virt) {
                 boolean m = cfg.muted(e.port - 1);
-                st.setText(m ? "不推送" : "屏幕");
+                st.setText(m ? L.s("不推送", "Muted") : L.s("屏幕", "On-screen"));
                 st.setTextColor(m ? Ui.WARN : Ui.ACCENT);
             } else if (e.online) {
                 boolean m = cfg.muted(e.port - 1);
-                st.setText(m ? "不推送" : "在线");
+                st.setText(m ? L.s("不推送", "Muted") : L.s("在线", "Online"));
                 st.setTextColor(m ? Ui.WARN : Ui.GOOD);
             } else {
-                st.setText("离线");
+                st.setText(L.s("离线", "Offline"));
                 st.setTextColor(Ui.SUB);
             }
         }
@@ -420,14 +439,14 @@ public class MainActivity extends Activity {
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
 
-        String title = e.virt ? "虚拟手柄 · P" + e.port : e.name;
+        String title = e.virt ? L.s("虚拟手柄 · P", "On-screen pad · P") + e.port : e.name;
         TextView t = Ui.label(this, title, 16, Ui.TEXT, true);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
         head.addView(t, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView st = Ui.label(this, e.off ? "已关闭" : (e.virt ? "屏幕" : "在线"), 12,
+        TextView st = Ui.label(this, e.off ? L.s("已关闭", "Closed") : (e.virt ? L.s("屏幕", "On-screen") : L.s("在线", "Online")), 12,
                 e.off ? Ui.SUB : (e.virt ? Ui.ACCENT : Ui.GOOD), false);        stateViews.put(key(e), st);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -448,7 +467,7 @@ public class MainActivity extends Activity {
             });
             foot.addView(chip, new LinearLayout.LayoutParams(Ui.dp(this, 64), Ui.dp(this, 36)));
 
-            TextView map = Ui.button(this, "⚙ 映射", false);
+            TextView map = Ui.button(this, L.s("⚙ 映射", "⚙ Map"), false);
             map.setTextSize(13);
             map.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { showMapDialog(e.port - 1); }
@@ -460,7 +479,7 @@ public class MainActivity extends Activity {
         }
 
         if (e.off) {
-            TextView back = Ui.button(this, "恢复", true);
+            TextView back = Ui.button(this, L.s("恢复", "Restore"), true);
             back.setTextSize(13);
             back.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { restore(e.name); }
@@ -471,7 +490,7 @@ public class MainActivity extends Activity {
             foot.addView(back, olp);
         } else if (e.virt) {
             /* 全机只有一路屏幕手柄，卡片这里只负责进去操作 */
-            TextView open = Ui.button(this, "打开屏幕手柄", true);
+            TextView open = Ui.button(this, L.s("打开屏幕手柄", "Open on-screen pad"), true);
             open.setTextSize(13);
             open.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
@@ -484,7 +503,7 @@ public class MainActivity extends Activity {
             olp.leftMargin = Ui.dp(this, 8);
             foot.addView(open, olp);
         } else {
-            TextView off = Ui.button(this, "关闭", false);
+            TextView off = Ui.button(this, L.s("关闭", "Close"), false);
             off.setTextSize(13);
             off.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { shutdown(e.name, e.port); }
@@ -519,21 +538,22 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 4; i++) {
             String o = cfg.owner(i);
             String who;
-            if (o.isEmpty()) who = "空闲";
-            else if ("virt".equals(o)) who = "虚拟手柄";
+            if (o.isEmpty()) who = L.s("空闲", "Free");
+            else if ("virt".equals(o)) who = L.s("虚拟手柄", "On-screen");
             else who = o.substring(5);
-            labels[i] = "P" + (i + 1) + "　" + who + (cfg.muted(i) ? "（已关闭推送）" : "");
+            labels[i] = "P" + (i + 1) + "　" + who + (cfg.muted(i) ? L.s("（已关闭推送）", " (muted)") : "");
         }
-        labels[4] = "关闭推送 · 安卓识别但不发 iPad";
+        labels[4] = L.s("关闭推送 · 安卓识别但不发 iPad", "Mute · keep on phone, don't send to iPad");
         new AlertDialog.Builder(this)
-                .setTitle(e.virt ? "虚拟手柄指到哪一位" : "「" + e.name + "」指到哪一位")
+                .setTitle(e.virt ? L.s("虚拟手柄指到哪一位", "Move on-screen pad to")
+                                 : (L.zh() ? "「" + e.name + "」指到哪一位" : "Move " + e.name + " to"))
                 .setItems(labels, new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int which) {
                         if (which == 4) {
                             /* 保持端口归属不变，只把这一位静音：位置和映射都不动 */
                             if (e.port >= 1) cfg.setMuted(e.port - 1, true);
                             Toast.makeText(MainActivity.this,
-                                    "P" + e.port + " 已关闭推送", Toast.LENGTH_SHORT).show();
+                                    "P" + e.port + L.s(" 已关闭推送", " muted"), Toast.LENGTH_SHORT).show();
                             pushConf(false);
                             return;
                         }
@@ -547,7 +567,7 @@ public class MainActivity extends Activity {
                         pushConf(false);
                     }
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(L.s("取消", "Cancel"), null)
                 .show();
     }
 
@@ -558,7 +578,7 @@ public class MainActivity extends Activity {
         if ("虚拟手柄".equals(name)) { removeVirtual(port); return; }   /* 屏幕手柄没有"关闭名单"，直接收摊 */
         cfg.freePortOf(port);
         cfg.setOff(name, true);
-        Toast.makeText(this, "已关闭「" + name + "」", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, L.zh() ? "已关闭「" + name + "」" : "Closed " + name, Toast.LENGTH_SHORT).show();
         pushConf(false);
     }
 
@@ -589,7 +609,7 @@ public class MainActivity extends Activity {
         }
         int free = cfg.freePort();
         if (free == 0) {
-            Toast.makeText(this, "P1–P4 都已占用", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, L.s("P1–P4 都已占用", "Slots P1–P4 are all taken"), Toast.LENGTH_SHORT).show();
             return;
         }
         cfg.setOwner(free - 1, "virt");
@@ -606,7 +626,8 @@ public class MainActivity extends Activity {
     private void refreshAddBtn() {
         if (addBtn == null) return;
         boolean on = !cfg.virtPorts().isEmpty();
-        addBtn.setText(on ? "关闭虚拟手柄" : "＋ 开启虚拟手柄");
+        addBtn.setText(on ? L.s("关闭虚拟手柄", "Close on-screen pad")
+                          : L.s("＋ 开启虚拟手柄", "+ On-screen pad"));
         addBtn.setTextColor(on ? Ui.TEXT : 0xFFFFFFFF);
         addBtn.setBackground(on
                 ? Ui.roundStroke(Ui.CARD_HI, 0xFF2C3543, 12, this, 1)
@@ -626,17 +647,31 @@ public class MainActivity extends Activity {
         final EditText toField = field("10", InputType.TYPE_CLASS_NUMBER);
         toField.setText(String.valueOf(cfg.timeout()));
 
-        box.addView(Ui.label(this, "iPad 地址", 13, Ui.SUB, false));
+        box.addView(Ui.label(this, L.s("iPad 地址", "iPad address"), 13, Ui.SUB, false));
         box.addView(sip, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 42)));
-        box.addView(Ui.label(this, "端口", 13, Ui.SUB, false));
+        box.addView(Ui.label(this, L.s("端口", "Port"), 13, Ui.SUB, false));
         box.addView(sport, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 42)));
-        box.addView(Ui.label(this, "失联多少秒后移除卡片", 13, Ui.SUB, false));
+        box.addView(Ui.label(this, L.s("失联多少秒后移除卡片", "Drop card after N seconds offline"), 13, Ui.SUB, false));
         box.addView(toField, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 42)));
 
-        TextView logBtn = Ui.button(this, "查看运行日志", false);
+        /* 语言三档：跟随系统 / 中文 / English */
+        box.addView(Ui.label(this, L.s("语言", "Language"), 13, Ui.SUB, false));
+        final String[] langKeys = {"auto", "zh", "en"};
+        String cur = cfg.lang();
+        int curIdx = cur.equals("zh") ? 1 : (cur.equals("en") ? 2 : 0);
+        final Spinner langSpin = new Spinner(this);
+        ArrayAdapter<String> la = new ArrayAdapter<String>(this,
+                android.R.layout.simple_spinner_dropdown_item,
+                new String[]{L.s("跟随系统", "Follow system"), "中文", "English"});
+        langSpin.setAdapter(la);
+        langSpin.setSelection(curIdx);
+        box.addView(langSpin, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 44)));
+
+        TextView logBtn = Ui.button(this, L.s("查看运行日志", "Run log"), false);
         logBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { showLog(); }
         });
@@ -646,26 +681,34 @@ public class MainActivity extends Activity {
         box.addView(logBtn, llp);
 
         new AlertDialog.Builder(this)
-                .setTitle("设置")
+                .setTitle(L.s("设置", "Settings"))
                 .setView(box)
-                .setPositiveButton("保存并启动", new DialogInterface.OnClickListener() {
+                .setPositiveButton(L.s("保存并启动", "Save & start"), new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
                         cfg.setIp(sip.getText().toString().trim());
                         try { cfg.setPort(Integer.parseInt(sport.getText().toString().trim())); }
                         catch (Exception ignored) { cfg.setPort(9000); }
                         try { cfg.setTimeout(Integer.parseInt(toField.getText().toString().trim())); }
                         catch (Exception ignored) { cfg.setTimeout(10); }
+                        String nl = langKeys[langSpin.getSelectedItemPosition()];
+                        boolean langChanged = !nl.equals(cfg.lang());
+                        cfg.setLang(nl);
                         ipField.setText(cfg.ip());
                         portField.setText(String.valueOf(cfg.port()));
                         pushConf(true);
+                        if (langChanged) {
+                            /* 换语言就把界面整个重建一遍：onCreate 会重新 L.init 并出全部文案 */
+                            L.init(nl);
+                            recreate();
+                        }
                     }
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(L.s("取消", "Cancel"), null)
                 .show();
     }
 
     private void showLog() {
-        final TextView tv = Ui.label(this, "读取中…", 12, Ui.SUB, false);
+        final TextView tv = Ui.label(this, L.s("读取中…", "Loading…"), 12, Ui.SUB, false);
         tv.setTypeface(android.graphics.Typeface.MONOSPACE);
         tv.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
         tv.setTextIsSelectable(true);
@@ -675,9 +718,9 @@ public class MainActivity extends Activity {
         sc.addView(tv);
 
         new AlertDialog.Builder(this)
-                .setTitle("运行日志")
+                .setTitle(L.s("运行日志", "Run log"))
                 .setView(sc)
-                .setPositiveButton("关闭", null)
+                .setPositiveButton(L.s("关闭", "Close"), null)
                 .show();
 
         new Thread(new Runnable() {
@@ -696,7 +739,8 @@ public class MainActivity extends Activity {
                 final String got = txt;
                 ui.post(new Runnable() {
                     public void run() {
-                        if (got == null) tv.setText("读不到原生端日志（进程没在跑）");
+                        if (got == null) tv.setText(L.s("读不到原生端日志（进程没在跑）",
+                                "No log from the native side (ds4net not running)"));
                         else tv.setText(got.startsWith("LOG\n") ? got.substring(4) : got);
                     }
                 });
@@ -712,7 +756,8 @@ public class MainActivity extends Activity {
         catch (Exception ignored) { cfg.setPort(9000); }
 
         final String msg = "CONF " + cfg.nativeConf();
-        final String toast = cfg.running() ? "已启动 · 配置已下发" : "已停止 · 手柄已交还系统";
+        final String toast = cfg.running() ? L.s("已启动 · 配置已下发", "Started · config pushed")
+                                           : L.s("已停止 · 手柄已交还系统", "Stopped · pads handed back");
         new Thread(new Runnable() {
             public void run() {
                 try (DatagramSocket s = new DatagramSocket()) {
@@ -824,9 +869,9 @@ public class MainActivity extends Activity {
         sc.addView(box);
 
         new AlertDialog.Builder(this)
-                .setTitle("P" + (p + 1) + " 按键映射")
+                .setTitle("P" + (p + 1) + L.s(" 按键映射", " button mapping"))
                 .setView(sc)
-                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                .setPositiveButton(L.s("保存", "Save"), new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
                         StringBuilder sb = new StringBuilder();
                         for (int i = 0; i < 12; i++) {
@@ -837,7 +882,7 @@ public class MainActivity extends Activity {
                         pushConf(false);
                     }
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(L.s("取消", "Cancel"), null)
                 .show();
     }
 }
