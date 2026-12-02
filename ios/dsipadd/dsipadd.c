@@ -13,6 +13,15 @@
 #include <arpa/inet.h>
 #include <pthread.h>
 
+/* 设备名。iOS 的 SystemConfiguration 没暴露 SCPreferencesGetHostName（只在 macOS 有），
+   这里退回 hostname；取不到就写 iPad */
+static void device_name(char *out, size_t cap)
+{
+    out[0] = 0;
+    if (gethostname(out, cap - 1) != 0) out[0] = 0;
+    if (!out[0]) snprintf(out, cap, "iPad");
+}
+
 #define LOG_PATH  "/chimera/demo/dsipadd.log"
 #define LOG_MAX   (2 * 1024 * 1024)
 
@@ -145,6 +154,14 @@ int main(void) {
         memset(&from, 0, sizeof from);
         ssize_t n = recvfrom(s, buf, sizeof buf, 0, (struct sockaddr *)&from, &fl);
         if (n <= 0) continue;
+        if (n >= 6 && !strncmp(buf, "WHOAMI", 6)) {   /* 安卓端扫网段，回一句我这台是谁 */
+            char hn[128];
+            device_name(hn, sizeof hn);
+            char r[192];
+            int rl = snprintf(r, sizeof r, "HERE %s", hn);
+            sendto(s, r, rl, 0, (struct sockaddr *)&from, fl);
+            continue;
+        }
         int isDs4 = (n > 5 && memcmp(buf, "DS4P ", 5) == 0);
         int isName = (n > 5 && memcmp(buf, "NAME ", 5) == 0);   /* 手柄真名，低频 */
         int isMoved = (n > 6 && memcmp(buf, "MOVED ", 6) == 0); /* 换端口通知，低频 */
