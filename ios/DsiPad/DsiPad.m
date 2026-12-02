@@ -104,9 +104,11 @@ static void snap_push(int padNo, char src, int btn, int fA, int fB,
     if (changed) {
         s->n++;
         s->lb = btn; s->lfa = fA; s->lfb = fB; s->lax = aq; s->lay = bq;
+        /* 只有状态真的变了才计字节：30Hz 心跳包不能把柱子顶满。
+           首包只当基线，否则一开机就是一根满柱 */
+        if (s->firstDone) s->bucketBytes += plen;
+        else s->firstDone = 1;
     }
-    if (s->firstDone) s->bucketBytes += plen;
-    else s->firstDone = 1;
 
     s->padNo = padNo; s->src = src;
     s->btn = btn; s->fA = fA; s->fB = fB;
