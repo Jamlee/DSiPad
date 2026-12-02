@@ -10,7 +10,7 @@
 | `NAME` | 2 s 一次 | 安卓 → iPad | 手柄真名，供界面显示 |
 | `MOVED` | 事件触发 | 安卓 → iPad | 换槽位通知，界面据此当场删旧卡 |
 | `PING` / `PONG` | 0.5 s 一次 | iPad → 安卓 → iPad | 逐端口测往返延时 |
-| `WHOAMI` / `HERE` | 点「扫描」时 | 安卓 → iPad → 安卓 | 扫网段找 iPad，回设备名 |
+| `WHOAMI` / `HERE` | 点「扫描」时 | 安卓 → iPad → 安卓 | 扫网段找 iPad，回型号与系统版本 |
 
 ---
 
@@ -62,12 +62,14 @@ MOVED <旧port> <新port> <K|V> <手柄名>
 
 ### 扫网段：WHOAMI / HERE
 
-地址那一栏可以不手填。安卓端按自己的 IPv4 推出 /24，向 1–254 的 `9000` 各发一个 7 字节的 `WHOAMI`，1.2 秒内谁回 `HERE <设备名>` 就把谁列出来，点一下填进地址栏并下发配置。
+地址那一栏可以不手填。安卓端按自己的 IPv4 推出 /24，向 1–254 的 `9000` 各发一个 7 字节的 `WHOAMI`，1.2 秒内谁回 `HERE <型号 · 系统版本>` 就把谁列出来，点一下填进地址栏并下发配置。列表只显示这一段身份，不显示 IP。
 
 ```
-WHOAMI            （安卓 → 广播/单播）
-HERE iPad         （dsipadd 原样回，设备名取 gethostname）
+WHOAMI                        （安卓 → 广播/单播）
+HERE iPad mini 2 · iOS 12.5.8 （dsipadd 回：uname().machine 查市场名 + SystemVersion.plist 的 ProductVersion）
 ```
+
+型号取自 `uname()` 的 `machine`（`iPad4,4` 这类标识符经内置表翻成市场名，表里没有就原样给出），版本读 `/System/Library/CoreServices/SystemVersion.plist` 的 `ProductVersion`。不用 hostname 是因为满屏的「iPad」分不清谁是谁，型号和版本才能对上机器。
 
 只有跑着 `dsipadd` 的 iPad 会应答，同网段的其它设备、以及安卓自己的 `ds4net` 都不回，所以扫出来的是可用的目标而不是一堆 IP。整轮 254 个包合计不到 2 KB。
 
