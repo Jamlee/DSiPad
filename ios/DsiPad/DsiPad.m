@@ -316,13 +316,15 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
 }
 
 
-/* 每 3 秒向安卓控制端口 9101 发 PING，量 RTT 当作链路延时（指数平滑） */
+/* 每 0.5 秒向安卓伪造口测一次 RTT，只用来画卡片上的延时数字。
+   日志里不写每一次采样（每秒两条、全是噪音），只在链路真的断了/接回来时记一笔。 */
 static void startLatencyProbe(void) {
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
         int s = socket(AF_INET, SOCK_DGRAM, 0);
         if (s < 0) return;
         struct timeval tv; tv.tv_sec = 0; tv.tv_usec = 250000;
         setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        NSMutableDictionary *lostMap = [NSMutableDictionary dictionary];
         while (1) {
             __block NSArray *ips = nil;
             dispatch_sync(dispatch_get_main_queue(), ^{
@@ -345,7 +347,18 @@ static void startLatencyProbe(void) {
                 char rb[128]; struct sockaddr_in from; socklen_t fl = sizeof(from);
                 ssize_t rn = recvfrom(s, rb, sizeof(rb) - 1, 0, (struct sockaddr *)&from, &fl);
                 double ms = (rn > 0) ? [[NSDate date] timeIntervalSinceDate:t0] * 1000.0 : -1.0;
-                logLine([NSString stringWithFormat:@"PING %@ %@ %.1f ms", ip, rn > 0 ? @"rtt" : @"lost", ms]);
+
+                /* 连续丢 3 秒（6 拍）才算断，单拍丢了不吭声——Wi-Fi 抖一下很正常 */
+                int lost = [lostMap[ip] intValue];
+                if (ms < 0) {
+                    lost++;
+                    lostMap[ip] = @(lost);
+                    if (lost == 6) logLine([NSString stringWithFormat:@"链路中断 · 安卓 %@ 连续无应答", ip]);
+                } else {
+                    if (lost >= 6) logLine([NSString stringWithFormat:@"链路恢复 · 安卓 %@ %.0f ms", ip, ms]);
+                    lostMap[ip] = @0;
+                }
+
                 dispatch_async(dispatch_get_main_queue(), ^{
                     for (NSString *k in gDevices) {
                         if (![gDevices[k][@"ip"] isEqualToString:ip]) continue;
@@ -789,6 +802,18 @@ static void startListener(void) {
     [close addTarget:self action:@selector(done) forControlEvents:UIControlEventTouchUpInside];
     [self.header addSubview:close];
 
+    /* 日志攒满就是看不下去，给个一键清空；只清显示和文件，不影响运行状态 */
+    UIButton *clr = [UIButton buttonWithType:UIButtonTypeCustom];
+    clr.tag = 98;
+    clr.frame = CGRectMake(w - 172, 14, 66, 32);
+    [clr setTitle:T(@"清空", @"Clear") forState:UIControlStateNormal];
+    [clr setTitleColor:[UIColor colorWithWhite:0.85 alpha:1] forState:UIControlStateNormal];
+    clr.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+    clr.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
+    clr.layer.cornerRadius = 14;
+    [clr addTarget:self action:@selector(clearLog) forControlEvents:UIControlEventTouchUpInside];
+    [self.header addSubview:clr];
+
     self.relaySwitch = [[UISwitch alloc] initWithFrame:CGRectMake(20, 74, 60, 30)];
     self.relaySwitch.on = gRelay;
     [self.relaySwitch addTarget:self action:@selector(toggleRelay) forControlEvents:UIControlEventValueChanged];
@@ -826,10 +851,23 @@ static void startListener(void) {
     self.table.frame = CGRectMake(0, 136, w, h - 136);
     for (UIView *v in self.header.subviews) {
         if (v.tag == 99) v.frame = CGRectMake(w - 96, 14, 76, 32);
+        if (v.tag == 98) v.frame = CGRectMake(w - 172, 14, 66, 32);
     }
 }
 
 - (void)toggleRelay { gRelay = self.relaySwitch.isOn; logLine(gRelay ? T(@"转发已开启 → relay", @"Forwarding on → relay") : T(@"转发已关闭", @"Forwarding off")); }
+
+/* 清空日志：内存表 + 磁盘文件一起清，免得下次打开又是一屏旧的 */
+- (void)clearLog {
+    [gLog removeAllObjects];
+    if (!gLogPath) {
+        NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+        gLogPath = [docs stringByAppendingPathComponent:@"dsipad.log"];
+    }
+    FILE *f = fopen([gLogPath UTF8String], "w");
+    if (f) fclose(f);
+    [self.table reloadData];
+}
 - (void)done {
     id p = self.presentingViewController;
     if (p) [p dismissViewControllerAnimated:YES completion:nil];
@@ -846,7 +884,20 @@ static void startListener(void) {
         c.textLabel.textColor = [UIColor colorWithWhite:0.7 alpha:1];
         c.selectionStyle = UITableViewCellSelectionStyleNone;
     }
-    c.textLabel.text = gLog[ip.row];
+    NSString *line = gLog[ip.row];
+    c.textLabel.text = line;
+    /* 出问题的行给个颜色，扫一眼就知道哪几行不是例行通报 */
+    BOOL bad = ([line rangeOfString:@"中断"].location != NSNotFound ||
+                [line rangeOfString:@"失败"].location != NSNotFound ||
+                [line rangeOfString:@"异常"].location != NSNotFound ||
+                [line rangeOfString:@"!!"].location != NSNotFound ||
+                [line rangeOfString:@"errno"].location != NSNotFound);
+    BOOL good = ([line rangeOfString:@"恢复"].location != NSNotFound ||
+                 [line rangeOfString:@"就绪"].location != NSNotFound ||
+                 [line rangeOfString:@"开始监听"].location != NSNotFound);
+    c.textLabel.textColor = bad ? [UIColor colorWithRed:1 green:0.45 blue:0.42 alpha:1]
+                       : good ? [UIColor colorWithRed:0.4 green:0.85 blue:0.6 alpha:1]
+                              : [UIColor colorWithWhite:0.7 alpha:1];
     return c;
 }
 @end
@@ -1094,14 +1145,16 @@ static void startListener(void) {
         snprintf(kb, sizeof(kb), "pad%d%c", c.padNo, c.src ? c.src : 'K');
         NSString *key = [NSString stringWithUTF8String:kb];
         NSMutableDictionary *info = gDevices[key];
-        BOOL isNew = (info == nil);
         if (!info) {
             info = [NSMutableDictionary dictionary];
             info[@"n"] = @0;
             info[@"slot"] = @((c.src == 'V') ? 2 : 1);
             gDevices[key] = info;
-            logLine([NSString stringWithFormat:@"新设备 key=%@ pad=%d src=%c port=%d", key, c.padNo, c.src ? c.src : '?', c.port]);
-            logLine([NSString stringWithFormat:@"识别为 DS4P：pad=%d 首包 btn=%d", c.padNo, c.btn]);
+            /* 一行说清「谁、在哪一位、什么类型」，别拆成两条无人称的技术行 */
+            logLine([NSString stringWithFormat:@"新设备 · P%d · %@%@",
+                     c.padNo + 1,
+                     (c.src == 'V') ? T(@"屏幕手柄", @"on-screen") : T(@"实体手柄", @"physical"),
+                     c.name[0] ? [NSString stringWithFormat:@" · %s", c.name] : @""]);
         }
         /* ---- 会话判定：离线再上来要覆盖这一格，不能把上次的残留混进来 ----
            ① 同槽位断超过 3 秒又收到包 = 重新上线 → 柱子/延时/计数全清
@@ -1178,14 +1231,8 @@ static void startListener(void) {
         }
         info[@"cur"] = @(c.bucketBytes);
 
-        static int lastBtn[16], lastA[16], lastB[16];
-        int hi = snap_idx(c.padNo, c.src);
-        if (!isNew && lastBtn[hi] != c.btn)
-            logLine([NSString stringWithFormat:@"按键 P%d btn=0x%03X fA=%d fB=%d",
-                     c.padNo + 1, c.btn, c.fA, c.fB]);
-        lastBtn[hi] = c.btn;
-        lastA[hi] = c.fA;
-        lastB[hi] = c.fB;
+        /* 按键变化不再写日志：按一下刷一行，除噪音没有任何用处。
+           真要排查按键，卡片上的 △○✕□ / 摇杆 / 柱图就是实时视图。 */
     }
     /* 无条件走一次 renderInner：它自己按 0.12s 节流。
        有包时靠它刷新数值，没包时靠它把"离线 N 秒"显示出来 */
