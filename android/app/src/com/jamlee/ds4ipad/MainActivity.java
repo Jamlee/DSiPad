@@ -60,6 +60,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         cfg = new Cfg(this);
+        cfg.dedupeOwners();   /* 历史数据里同名手柄占多槽时先清干净 */
         startService(new Intent(this, BridgeService.class));
         getWindow().setStatusBarColor(Ui.BG);
         getWindow().setNavigationBarColor(Ui.BG);
