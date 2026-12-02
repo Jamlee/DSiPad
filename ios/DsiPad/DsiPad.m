@@ -647,7 +647,14 @@ static void startListener(void) {
     CGFloat k = 9;
     CGFloat cx = bx / 2 + ax * (bx / 2 - k - 2);
     CGFloat cy = by / 2 + ay * (by / 2 - k - 2);
-    self.knob.center = CGPointMake(cx, cy);
+    CGPoint p = CGPointMake(cx, cy);
+    if (CGPointEqualToPoint(self.knob.center, p)) return;
+    /* 数据本来就只有 9 个离散位置（-1/0/1 组合），直接赋值就是跳变。
+       80ms 缓动让"跳"变成"滑"，不改数据、只改观感 */
+    [UIView animateWithDuration:0.08 delay:0
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveLinear
+                     animations:^{ self.knob.center = p; }
+                     completion:nil];
 }
 - (void)setDpadX:(int)ax y:(int)ay {
     int st[4] = { (ay < 0), (ay > 0), (ax < 0), (ax > 0) };
@@ -1143,9 +1150,11 @@ static void startListener(void) {
 }
 
 - (void)renderInner {
-    /* 60Hz 报文时别每次重排，压到 ~8fps */
+    /* 节流已经从两层变一层：快照 pump 本来就是 0.12s 一次，
+       这里再卡 0.12s 只会让两次定时器相位错开、白丢一半帧，
+       摇杆看着就一顿一顿的。放宽到 0.05s，实际帧率由 pump 决定 */
     CFTimeInterval now = CACurrentMediaTime();
-    if (now - self.lastRender < 0.12) return;
+    if (now - self.lastRender < 0.05) return;
     self.lastRender = now;
     if (gDevices.count == 0) {
         self.emptyWrap.hidden = NO;
