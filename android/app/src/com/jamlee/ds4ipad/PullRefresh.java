@@ -35,7 +35,7 @@ public class PullRefresh extends FrameLayout {
         this.content = content;
         trigger = Ui.dp(c, 56);
 
-        head = Ui.label(c, L.s("下拉刷新", "Pull to refresh"), 13, Ui.SUB, false);
+        head = Ui.label(c, L.s("下拉刷新手柄", "Pull to refresh pads"), 13, Ui.SUB, false);
         head.setGravity(Gravity.CENTER);
         head.setAlpha(0f);
         addView(head, new LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(c, 48)));
@@ -53,7 +53,7 @@ public class PullRefresh extends FrameLayout {
         content.animate().translationY(0).setDuration(220)
                 .setInterpolator(new DecelerateInterpolator()).start();
         head.animate().alpha(0f).setDuration(160).start();
-        head.setText(L.s("下拉刷新", "Pull to refresh"));
+        head.setText(L.s("下拉刷新手柄", "Pull to refresh pads"));
     }
 
     private boolean atTop() { return content.getScrollY() <= 0; }
@@ -83,14 +83,14 @@ public class PullRefresh extends FrameLayout {
                 if (dy > trigger * 1.8f) dy = trigger * 1.8f;
                 content.setTranslationY(dy);
                 head.setAlpha(Math.min(1f, dy / (float) trigger));
-                head.setText(dy >= trigger ? L.s("松开刷新", "Release to refresh")
-                                          : L.s("下拉刷新", "Pull to refresh"));
+                head.setText(dy >= trigger ? L.s("松开重新扫描", "Release to rescan")
+                                          : L.s("下拉刷新手柄", "Pull to refresh pads"));
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 if (dy >= trigger) {
                     refreshing = true;
-                    head.setText(L.s("刷新中…", "Refreshing…"));
+                    head.setText(L.s("重新扫描手柄…", "Rescanning pads…"));
                     head.setAlpha(1f);
                     content.animate().translationY(trigger * 0.7f).setDuration(160).start();
                     if (listener != null) listener.onRefresh();

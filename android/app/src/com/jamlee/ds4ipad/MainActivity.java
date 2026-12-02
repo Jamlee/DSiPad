@@ -25,8 +25,10 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 主界面。
@@ -46,6 +48,7 @@ public class MainActivity extends Activity {
     private TextView bindName, bindSub, connBtn;
     private TextView dot, empty, startBtn, addBtn;
     private PullRefresh pull;
+    private boolean refreshing;
 
     /** 手柄名 → 最后一次被原生端报告的时间 */
     private final Map<String, Long> seen = new HashMap<>();
@@ -151,7 +154,7 @@ public class MainActivity extends Activity {
 
         pull = new PullRefresh(this, sc);
         pull.setListener(new PullRefresh.Listener() {
-            public void onRefresh() { queryStatus(); }
+            public void onRefresh() { refreshPads(); }
         });
         setContentView(pull);
 
@@ -887,6 +890,40 @@ public class MainActivity extends Activity {
     }
 
     private void queryStatus() {
+        queryStatus(false);
+    }
+
+    /** full=true：下拉刷新专用——先让原生端立刻重扫一遍，再按这份快照纠正在线状态 */
+    private void refreshPads() {
+        refreshing = true;
+        /* 原生端没回应也别把「刷新中」挂死在那里 */
+        ui.postDelayed(new Runnable() {
+            public void run() {
+                if (refreshing) {
+                    refreshing = false;
+                    if (pull != null) pull.done();
+                }
+            }
+        }, 2800);
+        new Thread(new Runnable() {
+            public void run() {
+                try (DatagramSocket s = new DatagramSocket()) {
+                    s.setSoTimeout(600);
+                    byte[] c = "SCAN".getBytes();
+                    s.send(new DatagramPacket(c, c.length,
+                            InetAddress.getByName("127.0.0.1"), 9101));
+                    byte[] b = new byte[32];
+                    s.receive(new DatagramPacket(b, b.length));
+                } catch (Exception ignored) { }
+                try { Thread.sleep(450); } catch (InterruptedException ignored) { }
+                ui.post(new Runnable() {
+                    public void run() { queryStatus(true); }
+                });
+            }
+        }).start();
+    }
+
+    private void queryStatus(final boolean full) {
         new Thread(new Runnable() {
             public void run() {
                 String txt = null;
@@ -904,13 +941,16 @@ public class MainActivity extends Activity {
                 }
                 final String got = txt;
                 ui.post(new Runnable() {
-                    public void run() { applyStatus(got); }
+                    public void run() { applyStatus(got, full); }
                 });
             }
         }).start();
     }
 
-    private void applyStatus(String txt) {
+    private void applyStatus(String txt) { applyStatus(txt, false); }
+
+    private void applyStatus(String txt, boolean authoritative) {
+        refreshing = false;
         alive = txt != null && txt.contains("run=1");
         dot.setTextColor(alive && cfg.running() ? Ui.GOOD
                 : (alive ? Ui.WARN : 0xFF39414F));
@@ -918,17 +958,27 @@ public class MainActivity extends Activity {
         if (txt != null) {
             long now = System.currentTimeMillis();
             boolean needPush = false;
+            Set<String> live = new HashSet<>();
             for (String line : txt.split("\n")) {
                 if (!line.startsWith("DEV ")) continue;
                 String[] parts = line.split(" ", 4);
                 if (parts.length < 4) continue;
                 String dev = parts[3].trim();
+                live.add(dev);
                 seen.put(dev, now);
                 /* 新出现的手柄：按缓存恢复端口，缓存里没有就占第一个空位；
                    被用户关掉的绝不自动捡回来 */
                 if (cfg.portOf(dev) == 0 && !cfg.isOff(dev)) {
                     int free = cfg.freePort();
                     if (free > 0) { cfg.bind(dev, free); needPush = true; }
+                }
+            }
+            /* 下拉刷新拿到的是一份完整快照：已经拔掉的手柄立刻转「离线」，
+               不用干等失联超时那 10 秒 */
+            if (authoritative) {
+                for (int p = 0; p < 4; p++) {
+                    String n = cfg.physName(p);
+                    if (n != null && !live.contains(n)) seen.remove(n);
                 }
             }
             if (needPush) pushConf(false);
