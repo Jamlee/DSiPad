@@ -155,8 +155,6 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
 
     NSMutableString *hex = [NSMutableString string];
     for (int i = 0; i < n && i < 16; i++) [hex appendFormat:@"%02X ", (unsigned char)buf[i]];
-    NSMutableString *hexAll = [NSMutableString string];
-    for (int i = 0; i < n && i < 64; i++) [hexAll appendFormat:@"%02X", (unsigned char)buf[i]];
 
     /* 转发已移交给 dsipadd 守护进程，这里只管显示 */
     int sport = ntohs(from.sin_port);
@@ -165,6 +163,10 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
     double ax = 0, ay = 0;
     char src = 0;
     size_t blen = strlen(buf);
+    /* 报文末尾可能带 \r\n（安卓侧不同发送路径），先退掉空白再取来源标记，
+       否则 src 判不出来，卡片徽标就只剩 "P1" 而丢了"实体/屏幕" */
+    while (blen > 0 && (buf[blen - 1] == '\n' || buf[blen - 1] == '\r' ||
+                        buf[blen - 1] == ' ' || buf[blen - 1] == '\t')) blen--;
     if (blen > 0 && (buf[blen - 1] == 'K' || buf[blen - 1] == 'V')) src = buf[blen - 1];
     if (isDs4) sscanf(buf, "DS4P %d %*ld %x %lf %lf %*lf %*lf %*lf %*lf %d %d",
                       &padNo, &btn, &ax, &ay, &fA, &fB);
@@ -178,10 +180,17 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
     NSString *key = isDs4 ? [NSString stringWithFormat:@"pad%d%c", padNo, src ? src : 'K']
                           : [NSString stringWithFormat:@"raw%d", port];
     NSString *ipStr = [NSString stringWithUTF8String:ip];
-    NSString *first = [NSString stringWithFormat:@"端口 %d 收到 %zd 字节 from %s:%d  %@", port, n, ip, sport, hex];
-    NSString *ascii = [NSString stringWithUTF8String:buf] ?: @"<bin>";
-    NSString *dump = [NSString stringWithFormat:@"RX %s:%d %zdB %@ | %@", ip, sport, n, ascii, hexAll];
     static int rxCount = 0;
+    rxCount++;
+    /* 完整十六进制转储只每 400 包留一份：原来每包都跑 64 次 %02X，
+       60pps 下每秒上万次格式化，纯粹白烧 CPU */
+    NSString *dump = nil;
+    if ((rxCount % 400) == 1) {
+        NSMutableString *hexAll = [NSMutableString string];
+        for (int i = 0; i < n && i < 64; i++) [hexAll appendFormat:@"%02X", (unsigned char)buf[i]];
+        NSString *ascii = [NSString stringWithUTF8String:buf] ?: @"<bin>";
+        dump = [NSString stringWithFormat:@"RX %s:%d %zdB %@ | %@", ip, sport, n, ascii, hexAll];
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
         NSMutableDictionary *info = gDevices[key];
         BOOL isNew = (info == nil);
@@ -240,10 +249,10 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         }
         gLastHex = hex;
         if (isNew) {
-            logLine(first);
+            /* 只有首次建卡才拼这行；用已捕获的 hex，别再摸 buf（block 是异步的，buf 已出栈） */
+            logLine([NSString stringWithFormat:@"端口 %d 收到 %zd 字节 from %@:%d  %@", port, n, ipStr, sport, hex]);
             logLine([NSString stringWithFormat:@"识别为 DS4P：pad=%d 首包 btn=%d", padNo, btn]);
         } else {
-            rxCount++;
             static int lastBtn[16], lastA[16], lastB[16];
             if (isDs4 && padNo >= 0 && padNo < 16 && lastBtn[padNo] != btn) {
                 lastBtn[padNo] = btn;
@@ -253,7 +262,7 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
                 lastA[padNo] = fA; lastB[padNo] = fB;
                 logLine([NSString stringWithFormat:@"尾部 P%d port=%d fA=%d fB=%d btn=0x%03X", padNo + 1, sport, fA, fB, btn]);
             }
-            if ((rxCount % 400) == 1) logLine(dump);
+            if (dump) logLine(dump);
         }
         [[NSNotificationCenter defaultCenter] postNotificationName:@"DsiPadUpdate" object:nil];
     });

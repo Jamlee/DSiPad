@@ -23,6 +23,14 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
     private final java.util.concurrent.atomic.AtomicLong seq =
             new java.util.concurrent.atomic.AtomicLong();
 
+    /* 发送线程独占 socket；UI 线程只置 dirty 并叫醒它 */
+    private volatile DatagramSocket sock;
+    private volatile InetAddress dst;
+    private final Object wake = new Object();
+    private boolean dirty = true;
+    private String lastState;
+    private long lastSendMs;
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -91,42 +99,74 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
     @Override
     public void onState(int b, int hx, int hy, float ax, float ay) {
         bits = b; hatX = hx; hatY = hy; lx = ax; ly = ay;
+        /* UI 线程只标记 + 叫醒发送线程：格式化与 socket 都搬出主线程，
+           否则一次 send 的 ARP 解析就能卡掉半帧 */
+        synchronized (wake) { dirty = true; wake.notifyAll(); }
+    }
+
+    /** 构造并发送当前状态；状态没变就按心跳节流。只由发送线程调用。 */
+    private void pump() {
+        DatagramSocket s = sock;
+        InetAddress d = dst;
+        if (s == null || d == null || !running) return;
+
+        StringBuilder sb = new StringBuilder(96);
+        sb.append(Integer.toHexString(bits)).append(' ');
+        append3(sb, lx).append(' ');
+        append3(sb, ly).append(' ');
+        sb.append("0.000 0.000 0.000 0.000 ");
+        sb.append(hatX).append(' ').append(hatY);
+        String state = sb.toString();
+
+        long now = System.currentTimeMillis();
+        if (state.equals(lastState) && now - lastSendMs < 33) return;
+
+        sb.setLength(0);
+        sb.append("DS4P ").append(port).append(' ').append(seq.getAndIncrement())
+          .append(' ').append(state).append(' ').append('V');
+        String msg = sb.toString();
+        try {
+            byte[] out = msg.getBytes();
+            s.send(new DatagramPacket(out, out.length, d, udpPort));
+        } catch (Exception ignored) { }
+        lastState = state;
+        lastSendMs = now;
+    }
+
+    /** 三位小数定点输出，替代 String.format("%.3f")（后者要重新解析格式串，单次 10~20µs） */
+    private static StringBuilder append3(StringBuilder sb, float v) {
+        int q = (int) (v * 1000f + (v >= 0 ? 0.5f : -0.5f));
+        if (q < 0) { sb.append('-'); q = -q; }
+        sb.append(q / 1000).append('.');
+        int r = q % 1000;
+        if (r < 100) sb.append('0');
+        if (r < 10) sb.append('0');
+        return sb.append(r);
     }
 
     private void startSender() {
         new Thread(new Runnable() {
             public void run() {
                 try (DatagramSocket s = new DatagramSocket()) {
-                    String lastState = null;
-                    long lastMs = 0;
-                    InetAddress dst = InetAddress.getByName(ip);
+                    dst = InetAddress.getByName(ip);
+                    sock = s;
                     while (running) {
-                        String state = Integer.toHexString(bits) + " "
-                                + fmt(lx) + " " + fmt(ly) + " 0.000 0.000 0.000 0.000 "
-                                + hatX + " " + hatY;
-                        long now = System.currentTimeMillis();
-                        /* 只在状态变化时发；静止时 1 秒一次心跳，够 iPad 判在线 */
-                        if (!state.equals(lastState) || now - lastMs >= 1000) {
-                            String msg = "DS4P " + port + " " + seq.getAndIncrement() + " " + state + " V";
-                            byte[] out = msg.getBytes();
-                            s.send(new DatagramPacket(out, out.length, dst, udpPort));
-                            lastState = state;
-                            lastMs = now;
+                        /* 没有变化就等 33ms（心跳节拍），有变化立刻被 onState 叫醒 */
+                        synchronized (wake) {
+                            if (!dirty) wake.wait(33);
+                            dirty = false;
                         }
-                        Thread.sleep(16);
+                        pump();
                     }
                 } catch (Exception ignored) { }
             }
         }).start();
     }
 
-    private static String fmt(float v) {
-        return String.format(java.util.Locale.US, "%.3f", v);
-    }
-
     @Override
     protected void onDestroy() {
         running = false;
+        synchronized (wake) { wake.notifyAll(); }
         super.onDestroy();
     }
 }

@@ -65,6 +65,14 @@ static void rd_open_log(void)
     NSString *d = rd_docs_path();
     if (d) {
         NSString *p = [d stringByAppendingPathComponent:@"/rd_mfi.log"];
+        /* 超过 2MB 就留一份 .1 重新开始：watchdog 每 5 秒一行，长期挂机会把磁盘吃满 */
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSDictionary *at = [fm attributesOfItemAtPath:p error:NULL];
+        if (at && [at fileSize] > 2 * 1024 * 1024) {
+            NSString *bak = [p stringByAppendingString:@".1"];
+            [fm removeItemAtPath:bak error:NULL];
+            [fm moveItemAtPath:p toPath:bak error:NULL];
+        }
         gLogFD = open([p fileSystemRepresentation], O_WRONLY | O_CREAT | O_APPEND, 0644);
     }
     if (gLogFD < 0) {

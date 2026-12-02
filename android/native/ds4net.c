@@ -68,8 +68,14 @@ static int  gRunning;          /* 进程活着 */
 static int  gRun = 1;          /* 转发开关：0 = 放开手柄，不再独占、不再发数据 */
 static int  gSock = -1;
 
+
 static pthread_mutex_t gCfgLock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t gLogLock = PTHREAD_MUTEX_INITIALIZER;
+
+/* 事件驱动：手柄一有数据就唤醒发送线程，不再等 16ms 轮询的下一格 */
+static pthread_mutex_t gSendMtx  = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  gSendCond = PTHREAD_COND_INITIALIZER;
+static int             gSendPing = 0;
 static char gLogRing[RING][192];
 static int  gLogNext, gLogCount;
 
@@ -90,6 +96,37 @@ static void logf(const char *fmt, ...)
     gLogNext = (gLogNext + 1) % RING;
     if (gLogCount < RING) gLogCount++;
     pthread_mutex_unlock(&gLogLock);
+}
+
+/* WiFi 断线重连后，旧 socket 可能仍挂在已销毁的 network 上，
+   sendto 会一直返回 ENETUNREACH。这里重建一个挂到当前默认网络的 socket。 */
+static int reopen_socket(void)
+{
+    struct sockaddr_in da;
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) return -1;
+    memset(&da, 0, sizeof(da));
+    da.sin_family = AF_INET;
+    da.sin_addr.s_addr = htonl(INADDR_ANY);
+    da.sin_port = htons(9000);
+    if (bind(fd, (struct sockaddr *)&da, sizeof(da)) < 0) {
+        /* 旧 fd 还占着 9000：先关掉再绑一次 */
+        int t = gSock;
+        gSock = -1;
+        close(fd);
+        if (t >= 0) close(t);
+        fd = socket(AF_INET, SOCK_DGRAM, 0);
+        if (fd < 0) return -1;
+        if (bind(fd, (struct sockaddr *)&da, sizeof(da)) < 0) {
+            logf("重建数据口失败: %s", strerror(errno));
+            close(fd);
+            return -1;
+        }
+    }
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+    gSock = fd;
+    logf("数据口已重建 fd=%d（WiFi 重连自愈）", fd);
+    return fd;
 }
 
 static int key_to_bit(unsigned short code)
@@ -199,7 +236,7 @@ static void *pad_thread(void *arg)
         fd_set rfds;
         FD_ZERO(&rfds);
         FD_SET(p->fd, &rfds);
-        struct timeval tv = { 0, 16000 };
+        struct timeval tv = { 0, 200000 };   /* 事件由 select 本身唤醒，这里只管检查 present */
         int r = select(p->fd + 1, &rfds, NULL, NULL, &tv);
         if (r < 0) {
             if (errno == EBADF) break;
@@ -208,7 +245,9 @@ static void *pad_thread(void *arg)
         if (r == 0) continue;
 
         ssize_t got;
+        int dirty = 0;
         while ((got = read(p->fd, &ev, sizeof(ev))) == (ssize_t)sizeof(ev)) {
+            dirty = 1;
             if (ev.type == EV_KEY) {
                 int b = key_to_bit(ev.code);
                 if (b >= 0 && b < 32) {
@@ -228,6 +267,13 @@ static void *pad_thread(void *arg)
                     default: break;
                 }
             }
+        }
+        if (dirty) {
+            /* 这一批读完就通知发送线程，省掉最多 16ms 的轮询等待 */
+            pthread_mutex_lock(&gSendMtx);
+            gSendPing = 1;
+            pthread_cond_signal(&gSendCond);
+            pthread_mutex_unlock(&gSendMtx);
         }
         if (got < 0 && errno != EAGAIN && errno != EINTR) {
             p->dead = 1;
@@ -524,6 +570,16 @@ static void *send_thread(void *arg)
     static long lastMs[MAXP];
 
     while (1) {
+        /* 手柄有事件就立刻醒，没事件就 16ms 一次兜底心跳 */
+        struct timespec dl;
+        clock_gettime(CLOCK_REALTIME, &dl);
+        dl.tv_nsec += 16L * 1000000L;
+        if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
+        pthread_mutex_lock(&gSendMtx);
+        if (!gSendPing) pthread_cond_timedwait(&gSendCond, &gSendMtx, &dl);
+        gSendPing = 0;
+        pthread_mutex_unlock(&gSendMtx);
+
         char ip[64];
         int port;
         pthread_mutex_lock(&gCfgLock);
@@ -554,6 +610,7 @@ static void *send_thread(void *arg)
         }
 
         char buf[200];
+        int sendFail = 0;   /* 连续发送失败计数，达阈值就重建 socket */
         if (gRun)
         for (int s = 0; s < MAXP; s++) {
             Pad *pd = &gPads[s];
@@ -573,12 +630,24 @@ static void *send_thread(void *arg)
             clock_gettime(CLOCK_MONOTONIC, &ts);
             long ms = (long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
 
-            /* 只在状态变化时发包；静止时每 1000ms 一次心跳，够 DsiPad 判在线 */
-            if (strcmp(state, lastSent[s]) != 0 || ms - lastMs[s] >= 1000) {
-                sendto(gSock, buf, strlen(buf), 0, (struct sockaddr *)&addr, sizeof(addr));
-                pd->pkts++;
-                snprintf(lastSent[s], sizeof(lastSent[s]), "%s", state);
-                lastMs[s] = ms;
+            /* 只在状态变化时发包；静止时 30Hz 心跳。
+               心跳不是为了判在线，而是让 iPad 的 Wi-Fi 不进省电模式——
+               1Hz 时包会被 AP 缓存到 DTIM，触摸手感会明显发滞 */
+            if (strcmp(state, lastSent[s]) != 0 || ms - lastMs[s] >= 33) {
+                ssize_t sr = sendto(gSock, buf, strlen(buf), 0, (struct sockaddr *)&addr, sizeof(addr));
+                if (sr > 0) {
+                    pd->pkts++;
+                    snprintf(lastSent[s], sizeof(lastSent[s]), "%s", state);
+                    lastMs[s] = ms;
+                    sendFail = 0;
+                } else {
+                    /* 发失败不算发过：不更新 lastMs，16ms 后立刻重试；
+                       连续失败到阈值就重建 socket，WiFi 刚回来时能马上恢复 */
+                    if (++sendFail >= 8) {
+                        sendFail = 0;
+                        reopen_socket();
+                    }
+                }
             }
         }
         seq++;
@@ -594,7 +663,7 @@ static void *send_thread(void *arg)
                          pd->lx, pd->ly, pd->rx, pd->ry);
             }
         }
-        usleep(16000);
+        /* 不再 usleep：等待已在循环开头由条件变量完成 */
     }
     return NULL;
 }
