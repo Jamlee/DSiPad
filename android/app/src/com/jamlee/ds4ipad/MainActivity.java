@@ -765,24 +765,7 @@ public class MainActivity extends Activity {
         box.setBackgroundColor(Ui.BG);
         box.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));
 
-        final EditText sip = field("192.168.31.123", InputType.TYPE_CLASS_TEXT);
-        sip.setText(cfg.ip());
-        final EditText sport = field("9000", InputType.TYPE_CLASS_NUMBER);
-        sport.setText(String.valueOf(cfg.port()));
-        final EditText toField = field("10", InputType.TYPE_CLASS_NUMBER);
-        toField.setText(String.valueOf(cfg.timeout()));
-
-        box.addView(Ui.label(this, L.s("iPad 地址", "iPad address"), 13, Ui.SUB, false));
-        box.addView(sip, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 42)));
-        box.addView(Ui.label(this, L.s("端口", "Port"), 13, Ui.SUB, false));
-        box.addView(sport, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 42)));
-        box.addView(Ui.label(this, L.s("失联多少秒后移除卡片", "Drop card after N seconds offline"), 13, Ui.SUB, false));
-        box.addView(toField, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 42)));
-
-        /* 语言三档：跟随系统 / 中文 / English */
+        /* 地址与端口只在地址卡那边管：扫描 / 手填都能到，设置里再放一套只会互相打架 */
         box.addView(Ui.label(this, L.s("语言", "Language"), 13, Ui.SUB, false));
         final String[] langKeys = {"auto", "zh", "en"};
         String cur = cfg.lang();
@@ -808,23 +791,11 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle(L.s("设置", "Settings"))
                 .setView(box)
-                .setPositiveButton(L.s("保存并启动", "Save & start"), new DialogInterface.OnClickListener() {
+                .setPositiveButton(L.s("保存", "Save"), new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
-                        String oldIp = cfg.ip();
-                        cfg.setIp(sip.getText().toString().trim());
-                        try { cfg.setPort(Integer.parseInt(sport.getText().toString().trim())); }
-                        catch (Exception ignored) { cfg.setPort(9000); }
-                        try { cfg.setTimeout(Integer.parseInt(toField.getText().toString().trim())); }
-                        catch (Exception ignored) { cfg.setTimeout(10); }
-                        /* 地址换了就是另一台机，旧身份作废，回扫描界面重新找 */
-                        if (!oldIp.equals(cfg.ip())) cfg.setIpadName("");
                         String nl = langKeys[langSpin.getSelectedItemPosition()];
                         boolean langChanged = !nl.equals(cfg.lang());
                         cfg.setLang(nl);
-                        ipField.setText(cfg.ip());
-                        portField.setText(String.valueOf(cfg.port()));
-                        refreshBound();
-                        pushConf(true);
                         if (langChanged) {
                             /* 换语言就把界面整个重建一遍：onCreate 会重新 L.init 并出全部文案 */
                             L.init(nl);
