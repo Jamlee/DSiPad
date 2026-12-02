@@ -12,14 +12,68 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <pthread.h>
+#include <sys/utsname.h>
 
-/* 设备名。iOS 的 SystemConfiguration 没暴露 SCPreferencesGetHostName（只在 macOS 有），
-   这里退回 hostname；取不到就写 iPad */
-static void device_name(char *out, size_t cap)
+/* 设备标识符 → 市场名。认不出来的原样返回标识符，宁可丑也别编。 */
+static const char *ipad_market_name(const char *ident)
+{
+    static const struct { const char *id; const char *nm; } tab[] = {
+        {"iPad1,1", "iPad"},        {"iPad2,1", "iPad 2"},      {"iPad2,2", "iPad 2"},
+        {"iPad2,3", "iPad 2"},      {"iPad2,4", "iPad 2"},
+        {"iPad2,5", "iPad mini"},   {"iPad2,6", "iPad mini"},   {"iPad2,7", "iPad mini"},
+        {"iPad3,1", "iPad 3"},      {"iPad3,2", "iPad 3"},      {"iPad3,3", "iPad 3"},
+        {"iPad3,4", "iPad 4"},      {"iPad3,5", "iPad 4"},      {"iPad3,6", "iPad 4"},
+        {"iPad4,1", "iPad Air"},    {"iPad4,2", "iPad Air"},    {"iPad4,3", "iPad Air"},
+        {"iPad4,4", "iPad mini 2"}, {"iPad4,5", "iPad mini 2"}, {"iPad4,6", "iPad mini 2"},
+        {"iPad4,7", "iPad mini 3"}, {"iPad4,8", "iPad mini 3"}, {"iPad4,9", "iPad mini 3"},
+        {"iPad5,1", "iPad mini 4"}, {"iPad5,2", "iPad mini 4"},
+        {"iPad5,3", "iPad Air 2"},  {"iPad5,4", "iPad Air 2"},
+        {"iPad6,3", "iPad Pro 9.7"},{"iPad6,4", "iPad Pro 9.7"},
+        {"iPad6,7", "iPad Pro 12.9"},{"iPad6,8", "iPad Pro 12.9"},
+        {"iPad6,11","iPad 5"},      {"iPad6,12","iPad 5"},
+        {"iPad7,1", "iPad Pro 12.9 (2)"}, {"iPad7,2", "iPad Pro 12.9 (2)"},
+        {"iPad7,3", "iPad Pro 10.5"},{"iPad7,4", "iPad Pro 10.5"},
+        {"iPad7,5", "iPad 6"},      {"iPad7,6", "iPad 6"},
+        {NULL, NULL}
+    };
+    for (int i = 0; tab[i].id; i++)
+        if (strcmp(tab[i].id, ident) == 0) return tab[i].nm;
+    return ident;
+}
+
+/* 系统版本：/System/Library/CoreServices/SystemVersion.plist 里的 ProductVersion */
+static void os_version(char *out, size_t cap)
 {
     out[0] = 0;
-    if (gethostname(out, cap - 1) != 0) out[0] = 0;
-    if (!out[0]) snprintf(out, cap, "iPad");
+    FILE *f = fopen("/System/Library/CoreServices/SystemVersion.plist", "r");
+    if (!f) return;
+    char line[512];
+    int wantNext = 0;
+    while (fgets(line, sizeof line, f)) {
+        if (wantNext) {
+            char *a = strstr(line, "<string>"), *b = strstr(line, "</string>");
+            if (a && b && b > a) { a += 8; *b = 0; snprintf(out, cap, "%s", a); break; }
+        }
+        if (strstr(line, "<key>ProductVersion</key>")) {
+            char *a = strstr(line, "<string>"), *b = a ? strstr(a, "</string>") : NULL;
+            if (a && b) { a += 8; *b = 0; snprintf(out, cap, "%s", a); break; }
+            wantNext = 1;
+        }
+    }
+    fclose(f);
+}
+
+/* 扫网段时回报的身份：型号 + 系统版本。
+   名字（hostname）对用户没意义——满屏 iPad 分不清谁是谁，型号和版本才能对上机器。 */
+static void device_name(char *out, size_t cap)
+{
+    const char *model = "iPad";
+    struct utsname u;
+    if (uname(&u) == 0 && u.machine[0]) model = ipad_market_name(u.machine);
+    char ver[32];
+    os_version(ver, sizeof ver);
+    if (ver[0]) snprintf(out, cap, "%s · iOS %s", model, ver);
+    else        snprintf(out, cap, "%s", model);
 }
 
 #define LOG_PATH  "/chimera/demo/dsipadd.log"
