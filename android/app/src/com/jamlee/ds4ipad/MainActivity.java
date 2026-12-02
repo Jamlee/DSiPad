@@ -61,6 +61,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         cfg = new Cfg(this);
         cfg.dedupeOwners();   /* 历史数据里同名手柄占多槽时先清干净 */
+        cfg.setOff("虚拟手柄", false);   /* 屏幕手柄曾被误写进关闭名单，启动时清一次 */
         startService(new Intent(this, BridgeService.class));
         getWindow().setStatusBarColor(Ui.BG);
         getWindow().setNavigationBarColor(Ui.BG);
@@ -262,6 +263,7 @@ public class MainActivity extends Activity {
         }
         /* 被关掉的手柄也留一条，否则关了以后没地方再打开 */
         for (String n : cfg.offNames()) {
+            if ("虚拟手柄".equals(n)) continue;   /* 屏幕手柄不是实体，不该出现在关闭名单里 */
             if (cfg.portOf(n) > 0) continue;
             Entry e = new Entry();
             e.name = n; e.port = 0; e.off = true;
@@ -274,7 +276,11 @@ public class MainActivity extends Activity {
         List<Entry> list = entries();
 
         StringBuilder sig = new StringBuilder(cfg.signature());
-        for (Entry e : list) sig.append(e.name).append('@').append(e.port).append(';');
+        for (Entry e : list) {
+            sig.append(e.name).append('@').append(e.port);
+            if (e.virt) sig.append(virtOpen(e.port) ? 'O' : 'C');   /* 打开态变了要重建按钮 */
+            sig.append(';');
+        }
 
         if (!sig.toString().equals(lastSig)) {
             lastSig = sig.toString();
@@ -365,10 +371,16 @@ public class MainActivity extends Activity {
             olp.leftMargin = Ui.dp(this, 8);
             foot.addView(back, olp);
         } else if (e.virt) {
-            TextView open = Ui.button(this, "打开屏幕手柄", true);
+            /* 同一个按钮两态：没开是「打开」，开着就变「关闭」，点一下把这一路收掉 */
+            final boolean openNow = virtOpen(e.port);
+            TextView open = Ui.button(this, openNow ? "关闭" : "打开", true);
             open.setTextSize(13);
             open.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
+                    if (virtOpen(e.port)) {
+                        removeVirtual(e.port);
+                        return;
+                    }
                     Intent i = new Intent(MainActivity.this, VirtualPadActivity.class);
                     i.putExtra("port", e.port - 1);
                     startActivity(i);
@@ -446,10 +458,26 @@ public class MainActivity extends Activity {
 
     /** 关闭这个手柄：让位 + 记住「关掉」，原生端以后扫到也不会再抓它 */
     private void shutdown(String name, int port) {
+        if ("虚拟手柄".equals(name)) { removeVirtual(port); return; }   /* 屏幕手柄没有"关闭名单"，直接收摊 */
         cfg.freePortOf(port);
         cfg.setOff(name, true);
         Toast.makeText(this, "已关闭「" + name + "」", Toast.LENGTH_SHORT).show();
         pushConf(false);
+    }
+
+    /** 关掉一路屏幕手柄：先结束它的界面，再把这个端口让出来 */
+    private void removeVirtual(int port) {
+        VirtualPadActivity act = VirtualPadActivity.open.get(port - 1);
+        if (act != null) act.finish();
+        cfg.freePortOf(port);
+        cfg.setOff("虚拟手柄", false);      /* 历史上被误写进关闭名单的，顺手清掉 */
+        Toast.makeText(this, "已关闭 P" + port + " 屏幕手柄", Toast.LENGTH_SHORT).show();
+        pushConf(false);
+    }
+
+    /** 这一路屏幕手柄此刻是否正开着 */
+    private boolean virtOpen(int port) {
+        return VirtualPadActivity.open.containsKey(port - 1);
     }
 
     /** 恢复：从关闭名单里拿掉，占一个空位 */
