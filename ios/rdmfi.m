@@ -167,11 +167,13 @@ static volatile int gStartPrev[N_PORTS], gSelPrev[N_PORTS];
 {
     RDPort *s = &gPorts[_port];
     s->reads++;
+    /* 存储里一律保留协议原方向（推上 = 负），只在交给 RetroArch 的这一步翻 Y。
+       GCController 的 yAxis 向上为正，和 evdev 的 ABS_Y 相反。 */
     switch (_axis) {
         case 0: return s->lx;
-        case 1: return s->ly;
+        case 1: return -s->ly;
         case 2: return s->rx;
-        default: return s->ry;
+        default: return -s->ry;
     }
 }
 - (BOOL)isAnalog { return YES; }
