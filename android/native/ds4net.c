@@ -41,6 +41,18 @@
 #define CTRL_PORT 9101
 #define RING     64
 
+/* 老 NDK 的 input.h 里没有十字键的 BTN_DPAD_*，Xbox 手柄会走这几个码 */
+#ifndef BTN_DPAD_UP
+#define BTN_DPAD_UP    0x220
+#define BTN_DPAD_DOWN  0x221
+#define BTN_DPAD_LEFT  0x222
+#define BTN_DPAD_RIGHT 0x223
+#endif
+#ifndef ABS_GAS
+#define ABS_GAS   0x09
+#define ABS_BRAKE 0x0a
+#endif
+
 typedef struct {
     int  fd;
     char path[64];
@@ -55,6 +67,7 @@ typedef struct {
     volatile int hatX, hatY;
     volatile int lx, ly, rx, ry, l2, r2;
     volatile long pkts;
+    int dpUp, dpDown, dpLeft, dpRight;   /* 十字键走按键码的手柄（Xbox 360 等） */
 } Pad;
 
 static Pad  gPads[MAXP];
@@ -198,8 +211,9 @@ static int is_gamepad_name(const char *n)
     if (!n[0]) return 0;
     if (strstr(n, "Motion") || strstr(n, "Touchpad") || strstr(n, "Sensor")) return 0;
     if (strstr(n, "Wireless Controller")) return 1;
-    if (strstr(n, "Gamepad") || strstr(n, "Joystick") || strstr(n, "Xbox") ||
-        strstr(n, "Controller")) return 1;
+    if (strstr(n, "Xbox") || strstr(n, "X-Box") || strstr(n, "XINPUT") ||
+        strstr(n, "Microsoft")) return 1;     /* Xbox One / Series / 360 */
+    if (strstr(n, "Gamepad") || strstr(n, "Joystick") || strstr(n, "Controller")) return 1;
     return 0;
 }
 
@@ -278,10 +292,23 @@ static void *pad_thread(void *arg)
         while ((got = read(p->fd, &ev, sizeof(ev))) == (ssize_t)sizeof(ev)) {
             dirty = 1;
             if (ev.type == EV_KEY) {
-                int b = key_to_bit(ev.code);
-                if (b >= 0 && b < 32) {
-                    if (ev.value) p->bits |= (1 << b);
-                    else          p->bits &= ~(1 << b);
+                /* Xbox 360 / 部分 Xbox One 的十字键不是 ABS_HAT0X/Y，而是四个独立按键 */
+                if (ev.code >= BTN_DPAD_UP && ev.code <= BTN_DPAD_RIGHT) {
+                    int on = ev.value ? 1 : 0;
+                    switch (ev.code) {
+                        case BTN_DPAD_UP:    p->dpUp = on; break;
+                        case BTN_DPAD_DOWN:  p->dpDown = on; break;
+                        case BTN_DPAD_LEFT:  p->dpLeft = on; break;
+                        case BTN_DPAD_RIGHT: p->dpRight = on; break;
+                    }
+                    p->hatY = (p->dpDown ? 1 : 0) - (p->dpUp ? 1 : 0);
+                    p->hatX = (p->dpRight ? 1 : 0) - (p->dpLeft ? 1 : 0);
+                } else {
+                    int b = key_to_bit(ev.code);
+                    if (b >= 0 && b < 32) {
+                        if (ev.value) p->bits |= (1 << b);
+                        else          p->bits &= ~(1 << b);
+                    }
                 }
             } else if (ev.type == EV_ABS) {
                 switch (ev.code) {
@@ -291,6 +318,8 @@ static void *pad_thread(void *arg)
                     case ABS_RY:    p->ry = ev.value; break;
                     case ABS_Z:     p->l2 = ev.value; break;
                     case ABS_RZ:    p->r2 = ev.value; break;
+                    case ABS_GAS:   p->l2 = ev.value; break;   /* Xbox 360 扳机 */
+                    case ABS_BRAKE: p->r2 = ev.value; break;
                     case ABS_HAT0X: p->hatX = ev.value; break;
                     case ABS_HAT0Y: p->hatY = ev.value; break;
                     default: break;
@@ -377,6 +406,16 @@ static void *monitor_thread(void *arg)
             snprintf(p->path, sizeof(p->path), "%s", paths[i]);
             snprintf(p->name, sizeof(p->name), "%s", names[i]);
             p->port = port_for_name(p->name);
+            /* 配置里没有这个手柄（比如刚插上的 Xbox），就地占一个没人用的端口，
+               否则它会一直"等待分配端口"、一个包都不发 */
+            if (p->port == 0) {
+                int used[MAXP + 1] = {0};
+                for (int s = 0; s < MAXP; s++)
+                    if (gPads[s].present && gPads[s].port >= 1 && gPads[s].port <= MAXP)
+                        used[gPads[s].port] = 1;
+                for (int q = 1; q <= MAXP; q++)
+                    if (!used[q]) { p->port = q; break; }
+            }
 
             load_abs(fd, ABS_X,  &p->ax);
             load_abs(fd, ABS_Y,  &p->ay);
@@ -384,6 +423,10 @@ static void *monitor_thread(void *arg)
             load_abs(fd, ABS_RY, &p->ary);
             load_abs(fd, ABS_Z,  &p->az);
             load_abs(fd, ABS_RZ, &p->arz);
+            /* Xbox 360 的扳机是 ABS_GAS/ABS_BRAKE，没有 Z/RZ 时用它们顶 */
+            if (p->az.maximum == 0)  load_abs(fd, ABS_GAS,  &p->az);
+            if (p->arz.maximum == 0) load_abs(fd, ABS_BRAKE, &p->arz);
+            p->dpUp = p->dpDown = p->dpLeft = p->dpRight = 0;
             p->lx = p->ax.value; p->ly = p->ay.value;
             p->rx = p->arx.value; p->ry = p->ary.value;
             p->l2 = p->az.value;  p->r2 = p->arz.value;
