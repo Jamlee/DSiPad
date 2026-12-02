@@ -80,6 +80,21 @@ public class Cfg {
         return 0;
     }
 
+    /** 自愈：同一支实体手柄若占了多个端口，只留端口号最小的那个，其余清空 */
+    public void dedupeOwners() {
+        Set<String> seen = new HashSet<>();
+        SharedPreferences.Editor e = null;
+        for (int p = 0; p < MAXP; p++) {
+            String n = physName(p);
+            if (n == null) continue;
+            if (!seen.add(n)) {
+                if (e == null) e = sp.edit();
+                e.putString("own" + p, "");
+            }
+        }
+        if (e != null) e.apply();
+    }
+
     public void freePortOf(int port) {
         if (port >= 1 && port <= MAXP) setOwner(port - 1, "");
     }
@@ -125,8 +140,12 @@ public class Cfg {
         sb.append("IP=").append(ip()).append(";PORT=").append(port())
           .append(";TIMEOUT=").append(timeout())
           .append(";RUN=").append(running() ? 1 : 0);
+        /* 同一支手柄只认第一个槽：历史数据可能让同名出现在两个端口上，
+           原生端按名字取第一个匹配，多出来的槽纯属噪音（曾经因此改端口没反应） */
+        Set<String> seen = new HashSet<>();
         for (int i = 0; i < MAXP; i++) {
             String n = physName(i);
+            if (n != null && !seen.add(n)) n = null;
             sb.append(";DEV").append(i).append("NAME=").append(n == null ? "" : n)
               .append(";DEV").append(i).append("PORT=").append(n == null ? 0 : i + 1);
             sb.append(";MUTE").append(i).append('=').append(muted(i) ? 1 : 0);
