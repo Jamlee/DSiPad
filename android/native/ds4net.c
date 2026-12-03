@@ -373,10 +373,15 @@ static void *pad_thread(void *arg)
     struct input_event ev;
 
     while (p->present) {
+        /* release_pad 会把 fd 置 -1（另一条线程调用，比如用户点"关闭"/"忘记"）。
+           这里先抓一份局部副本：直接 FD_SET(-1) 会撞上 bionic 的 FORTIFY，
+           整个进程 abort —— 表现就是"点了一下忘记，服务就没了" */
+        int pfd = p->fd;
+        if (pfd < 0) break;
         fd_set rfds;
         FD_ZERO(&rfds);
-        FD_SET(p->fd, &rfds);
-        int maxfd = p->fd;
+        FD_SET(pfd, &rfds);
+        int maxfd = pfd;
         /* 数据口也挂进 select：PING 一到立刻醒着回 STATUS。
            以前靠 send_thread 16ms 节拍顺手应答，探针平均被拖慢 8ms。 */
         if (gSock >= 0) {
@@ -403,12 +408,12 @@ static void *pad_thread(void *arg)
                     reply_ping(gSock, in, &frm, fl, rep, sizeof(rep));
                 }
             }
-            if (!FD_ISSET(p->fd, &rfds)) continue;
+            if (!FD_ISSET(pfd, &rfds)) continue;
         }
 
         ssize_t got;
         int dirty = 0;
-        while ((got = read(p->fd, &ev, sizeof(ev))) == (ssize_t)sizeof(ev)) {
+        while ((got = read(pfd, &ev, sizeof(ev))) == (ssize_t)sizeof(ev)) {
             dirty = 1;
             if (ev.type == EV_KEY) {
                 /* Xbox 360 / 部分 Xbox One 的十字键不是 ABS_HAT0X/Y，而是四个独立按键 */
@@ -672,7 +677,7 @@ static void config_load(void)
         if (!strcmp(key, "IP")) snprintf(gIP, sizeof(gIP), "%s", val);
         else if (!strcmp(key, "PORT")) gPort = atoi(val);
         else if (!strcmp(key, "TIMEOUT")) gTimeout = atoi(val);
-        else if (!strcmp(key, "RUN")) gRun = atoi(val) ? 1 : 0;
+        else if (!strcmp(key, "RUN")) gRun = 1;   /* 转发恒开，配置里的历史值一律忽略 */
         else if (!strncmp(key, "DEV", 3) && key[3] >= '0' && key[3] <= '3') {
             int i = key[3] - '0';
             if (!strcmp(key + 4, "NAME")) snprintf(gDevName[i], sizeof(gDevName[i]), "%s", val);
@@ -740,16 +745,9 @@ static void config_apply(const char *text)
         else if (!strcmp(k, "PORT")) gPort = atoi(v);
         else if (!strcmp(k, "TIMEOUT")) gTimeout = atoi(v);
         else if (!strcmp(k, "RUN")) {
-            int nr = atoi(v) ? 1 : 0;
-            if (nr != gRun) {
-                gRun = nr;
-                for (int s = 0; s < MAXP; s++) {
-                    Pad *p = &gPads[s];
-                    if (!p->present || p->fd < 0) continue;
-                    ioctl(p->fd, EVIOCGRAB, gRun ? 1 : 0);
-                    logf(gRun ? "恢复独占 %s" : "已放开 %s（手柄交还系统）", p->name);
-                }
-            }
+            /* 转发恒开：App 上已经没有「启动/停止」，老版本下发 RUN=0 也当没看见。
+               否则手柄插着、守护进程活着，iPad 却什么都收不到 */
+            gRun = 1;
         }
         else if (!strncmp(k, "DEV", 3) && k[3] >= '0' && k[3] <= '3') {
             int i = k[3] - '0';

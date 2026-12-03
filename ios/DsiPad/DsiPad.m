@@ -314,6 +314,20 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
                 while (l > 0 && (idb[l - 1] == '\r' || idb[l - 1] == '\n' ||
                                  idb[l - 1] == ' ')) idb[--l] = 0;
                 snap_id(pn, sc, idb);
+                /* 一台设备的 id 只在第一次见到时记一笔：排查"卡片还是按端口命名"时，
+                   有这行就能分清是安卓没发 id，还是界面没认 */
+                static char logged[16][64];
+                int seen = 0;
+                for (int i = 0; i < 16; i++) if (!strcmp(logged[i], idb)) { seen = 1; break; }
+                if (!seen) {
+                    for (int i = 0; i < 16; i++) if (!logged[i][0]) {
+                        snprintf(logged[i], sizeof(logged[i]), "%s", idb); break;
+                    }
+                    NSString *msg = [NSString stringWithFormat:T(@"设备 id · P%d · %@",
+                                                                @"device id · P%d · %@"),
+                                     pn + 1, [NSString stringWithUTF8String:idb] ?: @""];
+                    dispatch_async(dispatch_get_main_queue(), ^{ logLine(msg); });
+                }
             }
         }
         return;

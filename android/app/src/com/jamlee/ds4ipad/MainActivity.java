@@ -46,7 +46,7 @@ public class MainActivity extends Activity {
     private EditText ipField, portField;
     private LinearLayout padsBox, ipRow, scanBox, bindBox;
     private TextView bindName, bindSub, connBtn;
-    private TextView dot, empty, startBtn, addBtn;
+    private TextView dot, empty, addBtn;
     private PullRefresh pull;
     private boolean refreshing;
 
@@ -97,15 +97,6 @@ public class MainActivity extends Activity {
         dot = Ui.label(this, "●", 12, Ui.SUB, false);
         titleRow.addView(dot, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        TextView start = Ui.button(this, L.s("启动", "Start"), false);
-        startBtn = start;
-        start.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { toggleRun(); }
-        });
-        LinearLayout.LayoutParams sp1 = new LinearLayout.LayoutParams(Ui.dp(this, 62), Ui.dp(this, 32));
-        sp1.leftMargin = Ui.dp(this, 10);
-        titleRow.addView(start, sp1);
 
         TextView gear = Ui.button(this, "⚙", false);
         gear.setOnClickListener(new View.OnClickListener() {
@@ -176,23 +167,8 @@ public class MainActivity extends Activity {
         render();
     }
 
-    /** 启动 / 停止：停止时原生端立刻放开手柄，手柄回到系统 */
-    private void toggleRun() {
-        cfg.setRunning(!cfg.running());
-        refreshRunBtn();
-        pushConf(true);
-    }
-
-    private void refreshRunBtn() {
-        if (startBtn == null) return;
-        boolean run = cfg.running();
-        startBtn.setText(run ? L.s("停止", "Stop") : L.s("启动", "Start"));
-        /* 和右上角那颗虚拟手柄开关同一套弱化样式：标题行上的开关不该抢眼睛 */
-        startBtn.setTextColor(run ? Ui.SUB : Ui.TEXT);
-        startBtn.setBackground(run
-                ? Ui.roundStroke(Ui.CARD_HI, 0xFF262E3B, 12, this, 1)
-                : Ui.roundStroke(Ui.CARD_HI, 0xFF3A4453, 12, this, 1));
-    }
+    /** 转发一直是开着的：接上手柄就转发，没有「启动/停止」这个概念 */
+    private void refreshRunBtn() { }
 
     @Override
     protected void onResume() {
@@ -880,8 +856,7 @@ public class MainActivity extends Activity {
         catch (Exception ignored) { cfg.setPort(9000); }
 
         final String msg = "CONF " + cfg.nativeConf();
-        final String toast = cfg.running() ? L.s("已启动 · 配置已下发", "Started · config pushed")
-                                           : L.s("已停止 · 手柄已交还系统", "Stopped · pads handed back");
+        final String toast = L.s("已下发", "Pushed");
         new Thread(new Runnable() {
             public void run() {
                 try (DatagramSocket s = new DatagramSocket()) {
@@ -967,14 +942,8 @@ public class MainActivity extends Activity {
     private void applyStatus(String txt, boolean authoritative) {
         refreshing = false;
         alive = txt != null && txt.contains("run=1");
-        /* 以原生端的实际转发开关为准：SP 里的 RUN 可能和 conf 不同步，
-           不同步时按钮会显示"启动"而其实一直在转发，误导人 */
-        if (alive) {
-            boolean fwd = txt.contains("fwd=1");
-            if (fwd != cfg.running()) { cfg.setRunning(fwd); refreshRunBtn(); }
-        }
-        dot.setTextColor(alive && cfg.running() ? Ui.GOOD
-                : (alive ? Ui.WARN : 0xFF39414F));
+        /* 转发永远开着（接上手柄就转发），这里只看原生端在不在 */
+        dot.setTextColor(alive ? Ui.GOOD : 0xFF39414F);
 
         if (txt != null) {
             long now = System.currentTimeMillis();
@@ -1008,11 +977,15 @@ public class MainActivity extends Activity {
                 cfg.setName(id, name);
                 live.add(id);
                 seen.put(id, now);
-                /* 新出现的手柄：按缓存恢复端口，缓存里没有就占第一个空位；
-                   被用户关掉的绝不自动捡回来 */
-                if (cfg.portOf(id) == 0 && !cfg.isOffId(id, name)) {
-                    int free = cfg.freePort();
-                    if (free > 0) { cfg.bind(id, name, free); needPush = true; }
+                /* 端口以原生端为准确认：原生端会因为"唯一手柄占 P1"、端口互斥等原因
+                   重新安排位置，界面不跟着改就会出现"本地 P3、实际 P1"，
+                   下一次下发配置又把它推回 P3，来回打架 */
+                if (!cfg.isOffId(id, name)) {
+                    int cur = cfg.portOf(id);
+                    if (cur != kv.getKey()) {
+                        cfg.bind(id, name, kv.getKey());   /* 互斥：让位给原生端报的位置 */
+                        needPush = true;
+                    }
                 }
             }
             /* 下拉刷新拿到的是一份完整快照：快照里没有的手柄就是真没了，

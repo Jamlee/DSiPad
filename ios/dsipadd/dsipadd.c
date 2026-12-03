@@ -222,7 +222,10 @@ int main(void) {
         int isDs4 = (n > 5 && memcmp(buf, "DS4P ", 5) == 0);
         int isName = (n > 5 && memcmp(buf, "NAME ", 5) == 0);   /* 手柄真名，低频 */
         int isMoved = (n > 6 && memcmp(buf, "MOVED ", 6) == 0); /* 换端口通知，低频 */
-        if (!isDs4 && !isName && !isMoved) continue;   /* 杂包（PING/STATUS）不转发也不镜像 */
+        int isId = (n > 3 && memcmp(buf, "ID ", 3) == 0);       /* 设备唯一 id，紧跟 NAME */
+        int isForget = (n > 7 && memcmp(buf, "FORGET ", 7) == 0);/* 安卓端删了这条记录 */
+        if (!isDs4 && !isName && !isMoved && !isId && !isForget)
+            continue;   /* 杂包（PING/STATUS）不转发也不镜像 */
         char sip[64];
         snprintf(sip, sizeof sip, "%s", inet_ntoa(from.sin_addr));
         if (strcmp(gSrcIp, sip) != 0) snprintf(gSrcIp, sizeof gSrcIp, "%s", sip);
