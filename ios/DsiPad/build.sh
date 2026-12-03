@@ -11,7 +11,7 @@ echo "== 编译 =="
 clang -fobjc-arc \
       -isysroot /usr/share/SDKs/iPhoneOS.sdk \
       -target arm64-apple-ios12.0 \
-      -framework UIKit -framework Foundation -framework QuartzCore \
+      -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics \
       DsiPad.m -o DsiPad.new
 
 [ "$1" = "compile" ] && { echo "ok -> DsiPad.new"; exit 0; }
