@@ -83,6 +83,11 @@ static Pad  gPads[MAXP];
 static char gDevName[MAXP][96];      /* 名字→端口 绑定表 */
 static char gDevId[MAXP][64];        /* 设备 id→端口 绑定表（新，优先用这个） */
 static int  gDevPort[MAXP];
+/* 本次 CONF 里这条记录是否明确带了端口：
+   只有用户在 App 里亲手挪动手柄才会带。其余下发（改映射、静音、刷新回写）
+   一律不带，这时不能拿表里的旧端口去纠正正在跑的设备 —— 那就是
+   「P1 改成 P3，过一会儿自己变回去」的来源 */
+static int  gPortExp[MAXP];
 /* 用户显式"关闭"的手柄：扫到了也不打开、不独占、不发包，而且不参与自动分配 */
 static char gOffName[8][96];
 static char gOffId[8][64];
@@ -95,6 +100,9 @@ static int  gPort    = 9000;
 static int  gTimeout = 10;
 static int  gRunning;          /* 进程活着 */
 static int  gRun = 1;          /* 转发开关：0 = 放开手柄，不再独占、不再发数据 */
+/* 推送闸门：App 那头绑好了 iPad 地址（界面显示身份卡）才往 iPad 推。
+   还停在「扫描 / 手动填写」这一步时是 0 —— 地址都没定，推给谁？ */
+static volatile int gPush = 0;
 static int  gSock = -1;
 
 
@@ -291,6 +299,16 @@ static int port_for_name(const char *name)
     return 0;
 }
 
+/* 这次 CONF 里，这台设备的端口是不是用户亲手给的 */
+static int port_given(const char *id, const char *name)
+{
+    for (int i = 0; i < MAXP; i++) {
+        if (id && id[0] && gDevId[i][0] && !strcmp(gDevId[i], id)) return gPortExp[i];
+        if (name && name[0] && gDevName[i][0] && !strcmp(gDevName[i], name)) return gPortExp[i];
+    }
+    return 0;
+}
+
 /* 写一条设备记录：一支手柄在表里只能有一条。
    清除三类旧记录后再写：同 id 的、同一支的"老名字记录"（id 空或 id 就是名字）、
    占着同一端口的。老版本按名字存过一条，新版本又按 MAC 存一条，
@@ -333,6 +351,7 @@ static int id_is_off(const char *id, const char *name)
 static void notify_moved(const char *name, const char *id, int oldPort, int newPort)
 {
     if (gSock < 0 || oldPort < 1) return;
+    if (!gPush) return;   /* 还没扫过：iPad 那边一张卡都没有，谈不上搬家 */
     struct sockaddr_in to;
     memset(&to, 0, sizeof(to));
     to.sin_family = AF_INET;
@@ -604,25 +623,23 @@ static void *monitor_thread(void *arg)
             else         logf("接入 %s（等待分配端口）", p->name);
         }
 
-        /* 只有一个手柄在线就钉死 P1。
-           App 里的端口绑定是历史残留（曾经虚拟手柄占了 P1/P2，实体被挤到 P3），
-           把实体顶到 P3 会让 iPad 和 RetroArch 的 Player 号全线错位 */
+        /* 只有一个手柄、而且它还没有端口时才给个默认的 P1。
+           以前这里写成「port != 1 就改成 1」，结果用户在 App 里把 P1 改成 P3，
+           下一轮就被这里静悄悄改回去 —— 用户设的端口一律当成用户意图，不做纠正 */
         {
             int n = 0, idx = -1;
             for (int s = 0; s < MAXP; s++)
                 if (gPads[s].present) { n++; idx = s; }
-            if (n == 1 && idx >= 0 && gPads[idx].port != 1) {
-                logf("%s 是唯一在线手柄，端口 %d → 1", gPads[idx].name, gPads[idx].port);
-                notify_moved(gPads[idx].name, gPads[idx].id, gPads[idx].port, 1);
-                /* 绑定表跟着改：否则下一轮 port_for_id 又把它拽回原端口，
-                   iPad 就会一直收到"P3→P1/P1→P3"，卡片反复删了又建 */
+            if (n == 1 && idx >= 0 && gPads[idx].port < 1) {
+                logf("%s 未分配端口，先落在 P1", gPads[idx].name);
                 dev_bind(gPads[idx].id, gPads[idx].name, 1);
                 gPads[idx].port = 1;
             }
         }
 
-        /* 3. 把手柄真名透传给 iPad：每 2 秒一轮，包很小，不塞进 30Hz 的数据包 */
-        if (gSock >= 0) {
+        /* 3. 把手柄真名透传给 iPad：每 2 秒一轮，包很小，不塞进 30Hz 的数据包。
+              没人扫过（gPush=0）就连名字都不发，否则 iPad 会凭空长出卡片 */
+        if (gSock >= 0 && gPush) {
             static int nameLogged = 0;
             struct sockaddr_in to;
             memset(&to, 0, sizeof(to));
@@ -688,6 +705,7 @@ static void config_load(void)
         else if (!strcmp(key, "PORT")) gPort = atoi(val);
         else if (!strcmp(key, "TIMEOUT")) gTimeout = atoi(val);
         else if (!strcmp(key, "RUN")) gRun = 1;   /* 转发恒开，配置里的历史值一律忽略 */
+        else if (!strcmp(key, "BOUND")) gPush = atoi(val) ? 1 : 0;
         else if (!strncmp(key, "DEV", 3) && key[3] >= '0' && key[3] <= '3') {
             int i = key[3] - '0';
             if (!strcmp(key + 4, "NAME")) snprintf(gDevName[i], sizeof(gDevName[i]), "%s", val);
@@ -716,7 +734,7 @@ static void config_save(void)
 {
     FILE *f = fopen(CONFIG, "w");
     if (!f) return;
-    fprintf(f, "IP=%s\nPORT=%d\nTIMEOUT=%d\nRUN=%d\n", gIP, gPort, gTimeout, gRun);
+    fprintf(f, "IP=%s\nPORT=%d\nTIMEOUT=%d\nRUN=%d\nBOUND=%d\n", gIP, gPort, gTimeout, gRun, gPush);
     for (int i = 0; i < MAXP; i++)
         fprintf(f, "DEV%dNAME=%s\nDEV%dID=%s\nDEV%dPORT=%d\n",
                 i, gDevName[i], i, gDevId[i], i, gDevPort[i]);
@@ -742,6 +760,7 @@ static void config_apply(const char *text)
 
     pthread_mutex_lock(&gCfgLock);
     gOffCnt = 0;                       /* conf 是全量，每次重来，避免关掉的手柄"复活" */
+    memset(gPortExp, 0, sizeof(gPortExp));
     memset(gOffName, 0, sizeof(gOffName));
     memset(gOffId, 0, sizeof(gOffId));
     char *save = NULL;
@@ -754,6 +773,12 @@ static void config_apply(const char *text)
         if (!strcmp(k, "IP")) snprintf(gIP, sizeof(gIP), "%s", v);
         else if (!strcmp(k, "PORT")) gPort = atoi(v);
         else if (!strcmp(k, "TIMEOUT")) gTimeout = atoi(v);
+        else if (!strcmp(k, "BOUND")) {
+            /* App 那头是「已绑定 iPad 地址」还是停在扫描/手填界面 */
+            int nb = atoi(v) ? 1 : 0;
+            if (nb != gPush) logf(nb ? "iPad 地址已绑定，开始推送" : "iPad 地址已解绑，暂停推送");
+            gPush = nb;
+        }
         else if (!strcmp(k, "RUN")) {
             /* 转发恒开：App 上已经没有「启动/停止」，老版本下发 RUN=0 也当没看见。
                否则手柄插着、守护进程活着，iPad 却什么都收不到 */
@@ -763,7 +788,12 @@ static void config_apply(const char *text)
             int i = k[3] - '0';
             if (!strcmp(k + 4, "NAME")) snprintf(gDevName[i], sizeof(gDevName[i]), "%s", v);
             else if (!strcmp(k + 4, "ID")) snprintf(gDevId[i], sizeof(gDevId[i]), "%s", v);
-            else if (!strcmp(k + 4, "PORT")) gDevPort[i] = atoi(v);
+            else if (!strcmp(k + 4, "PORT")) {
+                /* 0 表示「这次没带端口」：App 只有用户亲手移动手柄时才带端口。
+                   其余场合保留表里已有的值，免得一次无关的下发把手柄拽回旧位置 */
+                int np = atoi(v);
+                if (np > 0) { gDevPort[i] = np; gPortExp[i] = 1; }
+            }
         } else if (!strncmp(k, "OFF", 3) && k[3] >= '0' && k[3] <= '7') {
             int i = k[3] - '0';
             if (!strcmp(k + 4, "ID")) snprintf(gOffId[i], sizeof(gOffId[i]), "%s", v);
@@ -797,6 +827,12 @@ static void config_apply(const char *text)
                否则会被踢成"未分配"，iPad 那张卡就一直灰着 */
             np = p->port;
             if (np >= 1) dev_bind(p->id, p->name, np);
+        } else if (np != p->port && !port_given(p->id, p->name)) {
+            /* 这次下发没带端口，不是用户在挪手柄：以设备实际所在端口为准，
+               顺手把表改过来。否则表里的历史端口每收到一次 CONF 就把手柄拽回去 */
+            logf("%s 表里记的是 P%d、实际在 P%d，按实际为准", p->name, np, p->port);
+            dev_bind(p->id, p->name, p->port);
+            np = p->port;
         }
         if (np >= 1 && np != p->port) {
             p->pkts = 0;
@@ -993,7 +1029,8 @@ static void *ctrl_thread(void *arg)
             build_probe(rep, sizeof(rep));
             sendto(fd, rep, strlen(rep), 0, (struct sockaddr *)&from, fl);
         } else if (!strncmp(buf, "SCAN", 4)) {
-            /* 下拉刷新：叫醒 monitor 立刻重扫一次（插拔手柄不用等下一轮） */
+            /* 下拉刷新：叫醒 monitor 立刻重扫一次（插拔手柄不用等下一轮）。
+               推不推送由「地址是否绑定」决定（BOUND），跟扫描本身无关 */
             pthread_mutex_lock(&gScanMtx);
             gScanNow = 1;
             pthread_cond_signal(&gScanCond);
@@ -1062,7 +1099,7 @@ static void *send_thread(void *arg)
 
         char buf[200];
         int sendFail = 0;   /* 连续发送失败计数，达阈值就重建 socket */
-        if (gRun)
+        if (gRun && gPush)
         for (int s = 0; s < MAXP; s++) {
             Pad *pd = &gPads[s];
             if (!pd->present || pd->port < 1) continue;

@@ -46,12 +46,14 @@ public class MainActivity extends Activity {
     private EditText ipField, portField;
     private LinearLayout padsBox, ipRow, scanBox, bindBox;
     private TextView bindName, bindSub, connBtn;
-    private TextView dot, empty, addBtn;
+    private TextView dot, empty, addBtn, backBtn;
     private PullRefresh pull;
     private boolean refreshing;
 
     /** 手柄名 → 最后一次被原生端报告的时间 */
     private final Map<String, Long> seen = new HashMap<>();
+    /** 记着「本地说已关闭、原生端却一直在线」多久了，超过宽限期就清掉这条脏记录 */
+    private final Map<String, Long> offOnlineSince = new HashMap<>();
     /** 卡片状态文字，key = "phys:<名>" / "virt:<port>" */
     private final Map<String, TextView> stateViews = new HashMap<>();
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -175,6 +177,15 @@ public class MainActivity extends Activity {
         super.onResume();
         pollOn = true;
         ui.post(pollTask);
+        /* 回到前台就算「在用」：自动扫一次，原生端据此放行推送。
+           否则守护进程刚重启时 App 明明开着，iPad 却一张卡都不长 */
+        ui.postDelayed(new Runnable() {
+            public void run() { if (!refreshing) refreshPads(); }
+        }, 400);
+        /* 把「地址绑没绑」再告诉原生端一次：守护进程重启后靠这份状态决定推不推 */
+        ui.postDelayed(new Runnable() {
+            public void run() { pushConf(false); }
+        }, 700);
     }
 
     @Override
@@ -229,6 +240,23 @@ public class MainActivity extends Activity {
         connBtn = conn;
         c.addView(conn, cp);
 
+        /* 手填模式下的退路：不想填了能回到扫描，别把用户关在输入框里 */
+        backBtn = Ui.label(this, L.s("← 返回扫描", "← Back to scan"), 12, Ui.SUB, false);
+        backBtn.setPadding(0, Ui.dp(this, 10), 0, 0);
+        backBtn.setVisibility(View.GONE);
+        backBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                ipRow.setVisibility(View.GONE);
+                connBtn.setVisibility(View.GONE);
+                backBtn.setVisibility(View.GONE);
+                scanBox.setVisibility(View.VISIBLE);
+                ((android.view.inputmethod.InputMethodManager)
+                        getSystemService(INPUT_METHOD_SERVICE))
+                        .hideSoftInputFromWindow(ipField.getWindowToken(), 0);
+            }
+        });
+        c.addView(backBtn);
+
         /* ① 没绑定时只有这一块：扫描 + 手动填写入口 */
         scanBox = new LinearLayout(this);
         scanBox.setOrientation(LinearLayout.VERTICAL);
@@ -250,6 +278,7 @@ public class MainActivity extends Activity {
                 boolean show = ipRow.getVisibility() != View.VISIBLE;
                 ipRow.setVisibility(show ? View.VISIBLE : View.GONE);
                 connBtn.setVisibility(show ? View.VISIBLE : View.GONE);
+                backBtn.setVisibility(show ? View.VISIBLE : View.GONE);
                 scanBox.setVisibility(show ? View.GONE : View.VISIBLE);
                 if (show) ipField.requestFocus();
             }
@@ -295,6 +324,7 @@ public class MainActivity extends Activity {
         scanBox.setVisibility(bound ? View.GONE : View.VISIBLE);
         ipRow.setVisibility(View.GONE);
         connBtn.setVisibility(View.GONE);
+        if (backBtn != null) backBtn.setVisibility(View.GONE);
         if (bound) {
             bindName.setText(nm);
             bindSub.setText(L.s("已连接", "Connected"));
@@ -306,6 +336,8 @@ public class MainActivity extends Activity {
         cfg.setIpadName("");
         bindName.setText("");
         refreshBound();
+        /* 地址解绑了，原生端立刻停止推送：界面上只剩扫描/手填，就不该再有手柄在往 iPad 走 */
+        pushConf(false);
     }
 
     /** 手填地址后先问一句 WHOAMI，回了才认 */
@@ -535,11 +567,11 @@ public class MainActivity extends Activity {
                 st.setTextColor(Ui.SUB);
             } else if (e.virt) {
                 boolean m = cfg.muted(e.port - 1);
-                st.setText(m ? L.s("不推送", "Muted") : L.s("屏幕", "On-screen"));
+                st.setText(m ? L.s("P空", "P empty") : L.s("屏幕", "On-screen"));
                 st.setTextColor(m ? Ui.WARN : Ui.ACCENT);
             } else if (e.online) {
                 boolean m = cfg.muted(e.port - 1);
-                st.setText(m ? L.s("不推送", "Muted") : L.s("在线", "Online"));
+                st.setText(m ? L.s("P空", "P empty") : L.s("在线", "Online"));
                 st.setTextColor(m ? Ui.WARN : Ui.GOOD);
             } else {
                 st.setText(L.s("离线", "Offline"));
@@ -662,9 +694,9 @@ public class MainActivity extends Activity {
             if (o.isEmpty()) who = L.s("空闲", "Free");
             else if ("virt".equals(o)) who = L.s("虚拟手柄", "On-screen");
             else who = cfg.nameOf(o.substring(5));
-            labels[i] = "P" + (i + 1) + "　" + who + (cfg.muted(i) ? L.s("（已关闭推送）", " (muted)") : "");
+            labels[i] = "P" + (i + 1) + "　" + who;
         }
-        labels[4] = L.s("关闭推送 · 安卓识别但不发 iPad", "Mute · keep on phone, don't send to iPad");
+        labels[4] = L.s("P空", "P empty");
         new AlertDialog.Builder(this)
                 .setTitle(e.virt ? L.s("虚拟手柄指到哪一位", "Move on-screen pad to")
                                  : (L.zh() ? "「" + e.name + "」指到哪一位" : "Move " + e.name + " to"))
@@ -674,7 +706,7 @@ public class MainActivity extends Activity {
                             /* 保持端口归属不变，只把这一位静音：位置和映射都不动 */
                             if (e.port >= 1) cfg.setMuted(e.port - 1, true);
                             Toast.makeText(MainActivity.this,
-                                    "P" + e.port + L.s(" 已关闭推送", " muted"), Toast.LENGTH_SHORT).show();
+                                    "P" + e.port + L.s(" 已置空", " set empty"), Toast.LENGTH_SHORT).show();
                             pushConf(false);
                             return;
                         }
@@ -685,7 +717,7 @@ public class MainActivity extends Activity {
                             cfg.setOwner(which, "virt");
                         }
                         else cfg.bind(e.id != null ? e.id : e.name, e.name, which + 1);
-                        pushConf(false);
+                        pushConf(false, true);   /* 用户亲手挪的位，这个端口必须下发 */
                     }
                 })
                 .setNegativeButton(L.s("取消", "Cancel"), null)
@@ -850,12 +882,18 @@ public class MainActivity extends Activity {
 
     /* ---------------- 与原生端通信 ---------------- */
 
-    private void pushConf(final boolean showToast) {
+    private void pushConf(final boolean showToast) { pushConf(showToast, false); }
+
+    /**
+     * @param withPorts 只有用户亲手移动手柄时才为 true：这时把「该在哪一位」一起下发。
+     *   其它场合不带端口（0 = 别动），避免 App 本地过期的端口把刚设好的位置改回去。
+     */
+    private void pushConf(final boolean showToast, final boolean withPorts) {
         cfg.setIp(ipField.getText().toString().trim());
         try { cfg.setPort(Integer.parseInt(portField.getText().toString().trim())); }
         catch (Exception ignored) { cfg.setPort(9000); }
 
-        final String msg = "CONF " + cfg.nativeConf();
+        final String msg = "CONF " + cfg.nativeConf(withPorts);
         final String toast = L.s("已下发", "Pushed");
         new Thread(new Runnable() {
             public void run() {
@@ -981,9 +1019,21 @@ public class MainActivity extends Activity {
                    重新安排位置，界面不跟着改就会出现"本地 P3、实际 P1"，
                    下一次下发配置又把它推回 P3，来回打架 */
                 if (!cfg.isOffId(id, name)) {
+                    offOnlineSince.remove(id);
                     int cur = cfg.portOf(id);
                     if (cur != kv.getKey()) {
                         cfg.bind(id, name, kv.getKey());   /* 互斥：让位给原生端报的位置 */
+                        needPush = true;
+                    }
+                } else {
+                    /* 本地记着「已关闭」，原生端却说它在线且在发数据 —— 这条关闭记录是脏的
+                       （端口或身份变过留下的），不清掉就会一直来回：关掉→恢复→再关掉。
+                       给 6 秒宽限：用户刚点关闭时 STATUS 还是上一帧，别把刚关的又打开 */
+                    Long since = offOnlineSince.get(id);
+                    if (since == null) offOnlineSince.put(id, now);
+                    else if (now - since > 6000) {
+                        cfg.setOffId(id, name, false);
+                        offOnlineSince.remove(id);
                         needPush = true;
                     }
                 }
