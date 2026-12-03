@@ -102,6 +102,7 @@ docs/
   INSTALL*.md     installation manual
   troubleshooting.md
 CHANGELOG.md
+AGENT.md          build commands, commit/release rules, legacy vs current notes
 ```
 
 ## FAQ

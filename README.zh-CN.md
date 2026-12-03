@@ -102,6 +102,7 @@ docs/
   INSTALL*.md     安装手册
   troubleshooting.md
 CHANGELOG.md
+AGENT.md          构建命令、提交与发版规矩、旧版对照
 ```
 
 ## 常见问题
