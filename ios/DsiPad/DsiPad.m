@@ -72,6 +72,8 @@ typedef struct {
     char ip[48];
     char hex[80];
     char name[56];       /* 安卓透传过来的手柄真名，如 "Microsoft X-Box 360 pad" */
+    char did[64];        /* 设备唯一 id（安卓给的 uniq，没有时是名字/名字#2） */
+    int  hasId;
     unsigned long long lastSeenSeq;  /* UI 已经处理到哪个 seq：没新包就别重复处理 */
 } DsSnap;
 
@@ -139,8 +141,33 @@ static void snap_name(int padNo, char src, const char *nm)
     s->seq++;
 }
 
-static NSString *gLogPath = nil;
-static void logLine(NSString *s) {
+/* 设备 id：安卓发完 NAME 紧跟一包 ID，低频、小包，只更新 id */
+static void snap_id(int padNo, char src, const char *id)
+{
+    DsSnap *s = &gSnap[snap_idx(padNo, src)];
+    s->seq++;
+    snprintf(s->did, sizeof(s->did), "%s", id ? id : "");
+    s->hasId = s->did[0] ? 1 : 0;
+    s->seq++;
+}
+
+/* 只发不等：给安卓控制口（9101）发一条一次性命令，比如 FORGET */
+static void udp_send_once(NSString *ip, int port, NSString *msg)
+{
+    if (!ip.length) return;
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) return;
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    inet_pton(AF_INET, ip.UTF8String, &a.sin_addr);
+    const char *m = msg.UTF8String;
+    if (m) sendto(fd, m, strlen(m), 0, (struct sockaddr *)&a, sizeof a);
+    close(fd);
+}
+
+static NSString *gLogPath = nil;static void logLine(NSString *s) {
     if (!gLogPath) {
         NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
         gLogPath = [docs stringByAppendingPathComponent:@"dsipad.log"];
@@ -267,6 +294,45 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
                 snap_name(pn, sc, nm);
             }
         }
+        return;
+    }
+    /* 设备唯一 id：安卓在 NAME 之后紧跟一包 ID <pad> <K|V> <id>。
+       卡片从此按 id 归并，不按端口 —— 换口、拔插都还是同一张卡 */
+    if (strncmp(buf, "ID ", 3) == 0) {
+        const char *q = buf + 3;
+        char *end = NULL;
+        int pn = (int)strtol(q, &end, 10);
+        if (end && *end == ' ' && pn >= 0 && pn < 8) {
+            q = end + 1;
+            char sc = *q;
+            if (sc == 'K' || sc == 'V') {
+                q++;
+                while (*q == ' ') q++;
+                char idb[64];
+                snprintf(idb, sizeof(idb), "%s", q);
+                size_t l = strlen(idb);
+                while (l > 0 && (idb[l - 1] == '\r' || idb[l - 1] == '\n' ||
+                                 idb[l - 1] == ' ')) idb[--l] = 0;
+                snap_id(pn, sc, idb);
+            }
+        }
+        return;
+    }
+    /* 安卓那边删了这台设备的记录：iPad 这张卡也一并删掉，两边不留残影 */
+    if (strncmp(buf, "FORGET ", 7) == 0) {
+        char idb[64];
+        snprintf(idb, sizeof(idb), "%s", buf + 7);
+        size_t l = strlen(idb);
+        while (l > 0 && (idb[l - 1] == '\r' || idb[l - 1] == '\n' ||
+                         idb[l - 1] == ' ')) idb[--l] = 0;
+        NSString *key = [NSString stringWithFormat:@"K:%s", idb];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (gDevices[key]) {
+                [gDevices removeObjectForKey:key];
+                logLine([NSString stringWithFormat:T(@"%@ 已被安卓端删除，卡片移除",
+                                                    @"%@ was forgotten on Android, card removed"), key]);
+            }
+        });
         return;
     }
     /* 安卓主动通知"这一格搬走了"：换端口时立刻删旧卡，不等 3 秒离线判定 */
@@ -959,6 +1025,9 @@ static void startListener(void) {
         /* 老版本把屏幕手柄按端口存成 pad2V / pad3V，同一颗手柄留了一堆卡。
            现在它只有一个身份 virtV，恢复时合并成一条（留最近活动的那条） */
         if ([k hasPrefix:@"pad"] && [k hasSuffix:@"V"]) k = @"virtV";
+        /* 实体手柄以设备 id 为身份（老记录没有 did，就沿用原来的键，等设备
+           上线拿到 id 后由 pump 迁移合并） */
+        else if ([d[@"did"] length]) k = [NSString stringWithFormat:@"K:%@", d[@"did"]];
         NSMutableDictionary *m2 = [d mutableCopy];
         m2[@"last"] = [NSDate dateWithTimeIntervalSince1970:[d[@"ts"] doubleValue]];
         m2[@"n"] = d[@"n"] ?: @0;
@@ -966,6 +1035,7 @@ static void startListener(void) {
         /* 恢复出来的卡一定是离线的，但名字、来源、端口号都得原样留着 */
         m2[@"padNo"] = d[@"padNo"] ?: @0;
         m2[@"name"] = d[@"name"] ?: @"";
+        m2[@"did"] = d[@"did"] ?: @"";
         m2[@"srcTag"] = d[@"srcTag"] ?: @"";
         NSDictionary *old = gDevices[k];
         if (old && [old[@"last"] timeIntervalSinceNow] > [m2[@"last"] timeIntervalSinceNow]) continue;
@@ -1144,17 +1214,37 @@ static void startListener(void) {
 - (void)forgetDevice:(NSString *)key {
     /* 点一下就是删掉这条记录，不再弹「确认/取消」：这个动作本来就是可逆的，
        手柄再插上/再开虚拟手柄就重新出现，没必要多问一句 */
+    NSDictionary *info = gDevices[key];
+    NSString *ip = info[@"ip"];
     [self.cards[key] removeFromSuperview];
     [self.cards removeObjectForKey:key];
     [gDevices removeObjectForKey:key];
     /* 连同收包快照一起清掉，否则 8fps 的 pump 会马上把卡片建回来 */
+    const char *ks = key.UTF8String;
     for (int i = 0; i < 16; i++) {
         DsSnap *s = &gSnap[i];
         char kb[16];
         snprintf(kb, sizeof(kb), "pad%d%c", s->padNo, s->src ? s->src : 'K');
-        if (!strcmp(kb, key.UTF8String)) { s->used = 0; s->seq++; }
+        int hit = !strcmp(kb, ks);
+        if (!hit && s->hasId && s->did[0]) {
+            char ib[80];
+            snprintf(ib, sizeof(ib), "K:%s", s->did);
+            hit = !strcmp(ib, ks);
+        }
+        if (hit) { s->used = 0; s->hasId = 0; s->did[0] = 0; s->seq++; }
     }
-    logLine([NSString stringWithFormat:T(@"已忘记 %@", @"forgot %@"), key]);
+    /* 安卓那边也存着这台设备的端口绑定和按键映射：一起删掉，
+       否则下次接上还是老配置，等于没忘 */
+    if (ip.length && [key hasPrefix:@"K:"]) {
+        NSString *id = [key substringFromIndex:2];
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            udp_send_once(ip, 9101, [NSString stringWithFormat:@"FORGET %@", id]);
+        });
+        logLine([NSString stringWithFormat:T(@"已忘记 %@（安卓端记录与映射一并清除）",
+                                            @"forgot %@ (Android binding and mapping cleared)"), key]);
+    } else {
+        logLine([NSString stringWithFormat:T(@"已忘记 %@", @"forgot %@"), key]);
+    }
     self.lastRender = 0;
     [self render];
 }
@@ -1175,11 +1265,13 @@ static void startListener(void) {
 
         char kb[16];
         snprintf(kb, sizeof(kb), "pad%d%c", c.padNo, c.src ? c.src : 'K');
-        /* 屏幕手柄是全机唯一的一路：它换到哪一位都是同一颗手柄，
-           不能拿「pad号」当身份，否则 P3 用一次、P2 用一次就留下两张历史卡 */
-        NSString *key = (c.src == 'V')
-                ? @"virtV"
-                : [NSString stringWithUTF8String:kb];
+        /* 卡片身份：屏幕手柄全机唯一，固定 virtV；实体手柄按安卓给的 id，
+           和端口号无关 —— 换 USB 口、拔插几次都还是同一张卡。
+           老版本只发 DS4P 不带 id 时，退回「端口+类型」的老键 */
+        NSString *key;
+        if (c.src == 'V') key = @"virtV";
+        else if (c.hasId && c.did[0]) key = [NSString stringWithFormat:@"K:%s", c.did];
+        else key = [NSString stringWithUTF8String:kb];
         NSMutableDictionary *info = gDevices[key];
         if (!info) {
             info = [NSMutableDictionary dictionary];
@@ -1219,9 +1311,12 @@ static void startListener(void) {
             NSMutableArray *drop = [NSMutableArray array];
             for (NSString *k2 in gDevices) {
                 if ([k2 isEqualToString:key]) continue;
+                /* 只收拾旧版按端口命名的卡（pad3K 这种）：新键 K:<id> 不随端口变，
+                   同一台设备换口不会再留第二张 */
+                if (![k2 hasPrefix:@"pad"]) continue;
                 NSDictionary *o = gDevices[k2];
                 if (![o[@"name"] isEqualToString:nm]) continue;
-                if (-[o[@"last"] timeIntervalSinceNow] > 3.0) [drop addObject:k2];
+                [drop addObject:k2];
             }
             for (NSString *k2 in drop) {
                 logLine([NSString stringWithFormat:T(@"%@ 换了端口，移除旧卡 %@", @"%@ changed port, dropped old card %@"), nm, k2]);
@@ -1245,6 +1340,7 @@ static void startListener(void) {
         info[@"lx"] = @(c.ax);
         info[@"ly"] = @(c.ay);
         if (c.src == 'K') { info[@"slot"] = @1; info[@"srcTag"] = T(@"实体", @"Wired"); }
+        if (c.hasId && c.did[0]) info[@"did"] = [NSString stringWithUTF8String:c.did];
         else if (c.src == 'V') { info[@"slot"] = @2; info[@"srcTag"] = T(@"屏幕", @"Screen"); }
         else {
             if (c.padNo >= 0 && c.padNo < 8) info[@"slot"] = @(c.padNo + 1);
@@ -1328,6 +1424,7 @@ static void startListener(void) {
                              /* 名字必须落盘：离线后 ds4net 不再发 NAME，
                                 没有这行，重开 DsiPad 就只剩一个空名字的离线卡 */
                              @"name": info[@"name"] ?: @"",
+                             @"did": info[@"did"] ?: @"",
                              @"srcTag": info[@"srcTag"] ?: @"",
                              @"n": info[@"n"] ?: @0,
                              @"btn": info[@"btn"] ?: @0,

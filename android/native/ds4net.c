@@ -53,10 +53,19 @@
 #define ABS_BRAKE 0x0a
 #endif
 
+/* 老 NDK 的 input.h 没有 uniq，自己按内核的 ioctl 编码补一个 */
+#ifndef EVIOCGUNIQ
+#define EVIOCGUNIQ(len) _IOC(_IOC_READ, 'E', 0x08, len)
+#endif
+
 typedef struct {
     int  fd;
     char path[64];
     char name[96];
+    /* 设备唯一身份：优先生成 uniq（蓝牙手柄就是它的 MAC），
+       没有 uniq 的退回名字，同型号多支再排 name#2、name#3。
+       上线/离线/忘记、iPad 上的卡片，全都认这个 id，不认端口号 */
+    char id[64];
     volatile int present;
     volatile int dead;
     volatile int port;          /* 1..4，0 = 未分配 */
@@ -72,9 +81,11 @@ typedef struct {
 
 static Pad  gPads[MAXP];
 static char gDevName[MAXP][96];      /* 名字→端口 绑定表 */
+static char gDevId[MAXP][64];        /* 设备 id→端口 绑定表（新，优先用这个） */
 static int  gDevPort[MAXP];
 /* 用户显式"关闭"的手柄：扫到了也不打开、不独占、不发包，而且不参与自动分配 */
 static char gOffName[8][96];
+static char gOffId[8][64];
 static int  gOffCnt;
 /* 按端口静音：手柄照抓、本地照用，只是不推给 iPad（P1..P4 各一位） */
 static volatile int gMute[MAXP];
@@ -227,18 +238,35 @@ static int is_gamepad_name(const char *n)
     return 0;
 }
 
-static int scan_devices(char paths[][64], char names[][96], int max)
+static int scan_devices(char paths[][64], char names[][96], char ids[][64], int max)
 {
     int n = 0;
     for (int i = 0; i < 32 && n < max; i++) {
-        char path[64], name[128];
+        char path[64], name[128], uniq[64];
         snprintf(path, sizeof(path), "/dev/input/event%d", i);
         int fd = open(path, O_RDONLY | O_NONBLOCK);
         if (fd < 0) continue;
         memset(name, 0, sizeof(name));
         if (ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name) >= 0 && is_gamepad_name(name)) {
+            /* uniq 是内核给的设备唯一串：蓝牙手柄就是适配器侧的 MAC。
+               有线杂牌柄常常是空串，那就退回名字，同型号再多支时排 #2/#3 */
+            memset(uniq, 0, sizeof(uniq));
+            ioctl(fd, EVIOCGUNIQ(sizeof(uniq) - 1), uniq);
+            uniq[sizeof(uniq) - 1] = 0;
+            for (char *q = uniq; *q; q++) if (*q == ' ') *q = '_';
             snprintf(paths[n], 64, "%s", path);
             snprintf(names[n], 96, "%s", name);
+            if (uniq[0]) snprintf(ids[n], 64, "%s", uniq);
+            else         snprintf(ids[n], 64, "%s", name);
+            /* 同型号且都拿不到 uniq：按 event 号升序编号，让两个槽位能共存。
+               序号只表示"另一支同款"，不绑定具体某一支，插拔顺序变了就换号 */
+            int dup = 1;
+            for (int k = 0; k < n; k++) if (!strcmp(ids[k], ids[n])) dup++;
+            if (dup > 1) {
+                char nb[64];
+                snprintf(nb, sizeof(nb), "%s#%d", ids[n], dup);
+                snprintf(ids[n], 64, "%s", nb);
+            }
             n++;
         }
         close(fd);
@@ -246,7 +274,16 @@ static int scan_devices(char paths[][64], char names[][96], int max)
     return n;
 }
 
-/* 名字 → 端口（1..4，0 表示未分配） */
+/* id → 端口（1..4，0 表示未分配） */
+static int port_for_id(const char *id)
+{
+    if (!id || !id[0]) return 0;
+    for (int i = 0; i < MAXP; i++)
+        if (gDevId[i][0] && !strcmp(gDevId[i], id)) return gDevPort[i];
+    return 0;
+}
+
+/* 老配置里只存了名字，没有 id：靠它把旧绑定认回来一次 */
 static int port_for_name(const char *name)
 {
     for (int i = 0; i < MAXP; i++)
@@ -254,10 +291,12 @@ static int port_for_name(const char *name)
     return 0;
 }
 
-static int name_is_off(const char *name)
+static int id_is_off(const char *id, const char *name)
 {
-    for (int i = 0; i < gOffCnt; i++)
-        if (!strcmp(gOffName[i], name)) return 1;
+    for (int i = 0; i < gOffCnt; i++) {
+        if (id && id[0] && gOffId[i][0] && !strcmp(gOffId[i], id)) return 1;
+        if (name && name[0] && gOffName[i][0] && !strcmp(gOffName[i], name)) return 1;
+    }
     return 0;
 }
 
@@ -408,10 +447,10 @@ static void release_pad(Pad *p)
 static void *monitor_thread(void *arg)
 {
     (void)arg;
-    char paths[8][64], names[8][96];
+    char paths[8][64], names[8][96], ids[8][64];
 
     while (1) {
-        int found = scan_devices(paths, names, 8);
+        int found = scan_devices(paths, names, ids, 8);
         /* 「扫不到手柄」这类问题只看日志就能定性：是内核没枚举出来，还是我们没认 */
         {
             static int lastFound = -1;
@@ -443,12 +482,12 @@ static void *monitor_thread(void *arg)
             for (int s = 0; s < MAXP; s++)
                 if (gPads[s].present && !strcmp(gPads[s].path, paths[i])) { has = 1; break; }
             if (has) continue;
-            if (name_is_off(names[i])) {
+            if (id_is_off(ids[i], names[i])) {
                 /* 用户在 App 里「关闭」过它：扫到了也不碰，但必须留一行线索，
                    否则表现就是"手柄插着却怎么都扫不到" */
                 static char skipped[96];
-                if (strcmp(skipped, names[i]) != 0) {
-                    snprintf(skipped, sizeof(skipped), "%s", names[i]);
+                if (strcmp(skipped, ids[i]) != 0) {
+                    snprintf(skipped, sizeof(skipped), "%s", ids[i]);
                     logf("%s 在关闭名单里，跳过（App 里点「恢复」可重新接管）", names[i]);
                 }
                 continue;
@@ -474,10 +513,18 @@ static void *monitor_thread(void *arg)
             p->fd = fd;
             snprintf(p->path, sizeof(p->path), "%s", paths[i]);
             snprintf(p->name, sizeof(p->name), "%s", names[i]);
-            p->port = port_for_name(p->name);
+            snprintf(p->id, sizeof(p->id), "%s", ids[i]);
+            /* 认设备只认 id；老配置里只有名字，第一次靠名字认回来并补写 id */
+            p->port = port_for_id(p->id);
+            if (p->port == 0) {
+                p->port = port_for_name(p->name);
+                if (p->port > 0)
+                    logf("%s 是旧配置里的设备，按名字认回到 P%d（补写 id=%s）",
+                         p->name, p->port, p->id);
+            }
             /* 配置里没有这个手柄（比如刚插上的 Xbox），就地占一个没人用的端口，
                否则它会一直"等待分配端口"、一个包都不发 */
-            if (p->port == 0 && !name_is_off(p->name)) {
+            if (p->port == 0 && !id_is_off(p->id, p->name)) {
                 int used[MAXP + 1] = {0};
                 for (int s = 0; s < MAXP; s++)
                     if (gPads[s].present && gPads[s].port >= 1 && gPads[s].port <= MAXP)
@@ -538,8 +585,11 @@ static void *monitor_thread(void *arg)
                 char nb[160];
                 int nl = snprintf(nb, sizeof(nb), "NAME %d K %s", p->port - 1, p->name);
                 sendto(gSock, nb, nl, 0, (struct sockaddr *)&to, sizeof(to));
+                /* id 单独一包：旧版 DsiPad 不认识这行会直接忽略，不会把 id 混进名字 */
+                int il = snprintf(nb, sizeof(nb), "ID %d K %s", p->port - 1, p->id);
+                sendto(gSock, nb, il, 0, (struct sockaddr *)&to, sizeof(to));
                 if (!nameLogged) {
-                    logf("透传手柄名 %s → P%d", p->name, p->port);
+                    logf("透传手柄 %s（id=%s）→ P%d", p->name, p->id, p->port);
                     nameLogged = 1;
                 }
             }
@@ -562,11 +612,13 @@ static void config_defaults(void)
 {
     for (int p = 0; p < MAXP; p++) {
         gDevName[p][0] = 0;
+        gDevId[p][0] = 0;
         gDevPort[p] = 0;
         for (int t = 0; t < 12; t++) gMap[p][t] = t;
     }
     gOffCnt = 0;
     memset(gOffName, 0, sizeof(gOffName));
+    memset(gOffId, 0, sizeof(gOffId));
     memset((void *)gMute, 0, sizeof(gMute));
 }
 
@@ -588,10 +640,12 @@ static void config_load(void)
         else if (!strncmp(key, "DEV", 3) && key[3] >= '0' && key[3] <= '3') {
             int i = key[3] - '0';
             if (!strcmp(key + 4, "NAME")) snprintf(gDevName[i], sizeof(gDevName[i]), "%s", val);
+            else if (!strcmp(key + 4, "ID")) snprintf(gDevId[i], sizeof(gDevId[i]), "%s", val);
             else if (!strcmp(key + 4, "PORT")) gDevPort[i] = atoi(val);
         } else if (!strncmp(key, "OFF", 3) && key[3] >= '0' && key[3] <= '7') {
             int i = key[3] - '0';
-            snprintf(gOffName[i], sizeof(gOffName[i]), "%s", val);
+            if (!strcmp(key + 4, "ID")) snprintf(gOffId[i], sizeof(gOffId[i]), "%s", val);
+            else snprintf(gOffName[i], sizeof(gOffName[i]), "%s", val);
             if (i + 1 > gOffCnt) gOffCnt = i + 1;
         } else if (!strncmp(key, "MUTE", 4) && key[4] >= '0' && key[4] <= '3') {
             gMute[key[4] - '0'] = atoi(val) ? 1 : 0;
@@ -613,9 +667,12 @@ static void config_save(void)
     if (!f) return;
     fprintf(f, "IP=%s\nPORT=%d\nTIMEOUT=%d\nRUN=%d\n", gIP, gPort, gTimeout, gRun);
     for (int i = 0; i < MAXP; i++)
-        fprintf(f, "DEV%dNAME=%s\nDEV%dPORT=%d\n", i, gDevName[i], i, gDevPort[i]);
-    for (int i = 0; i < gOffCnt; i++)
-        fprintf(f, "OFF%d=%s\n", i, gOffName[i]);
+        fprintf(f, "DEV%dNAME=%s\nDEV%dID=%s\nDEV%dPORT=%d\n",
+                i, gDevName[i], i, gDevId[i], i, gDevPort[i]);
+    for (int i = 0; i < gOffCnt; i++) {
+        if (gOffName[i][0]) fprintf(f, "OFF%d=%s\n", i, gOffName[i]);
+        if (gOffId[i][0])   fprintf(f, "OFF%dID=%s\n", i, gOffId[i]);
+    }
     for (int i = 0; i < MAXP; i++)
         if (gMute[i]) fprintf(f, "MUTE%d=1\n", i);
     for (int p = 0; p < MAXP; p++) {
@@ -660,10 +717,12 @@ static void config_apply(const char *text)
         else if (!strncmp(k, "DEV", 3) && k[3] >= '0' && k[3] <= '3') {
             int i = k[3] - '0';
             if (!strcmp(k + 4, "NAME")) snprintf(gDevName[i], sizeof(gDevName[i]), "%s", v);
+            else if (!strcmp(k + 4, "ID")) snprintf(gDevId[i], sizeof(gDevId[i]), "%s", v);
             else if (!strcmp(k + 4, "PORT")) gDevPort[i] = atoi(v);
         } else if (!strncmp(k, "OFF", 3) && k[3] >= '0' && k[3] <= '7') {
             int i = k[3] - '0';
-            snprintf(gOffName[i], sizeof(gOffName[i]), "%s", v);
+            if (!strcmp(k + 4, "ID")) snprintf(gOffId[i], sizeof(gOffId[i]), "%s", v);
+            else snprintf(gOffName[i], sizeof(gOffName[i]), "%s", v);
             if (i + 1 > gOffCnt) gOffCnt = i + 1;
         } else if (!strncmp(k, "MUTE", 4) && k[4] >= '0' && k[4] <= '3') {
             gMute[k[4] - '0'] = atoi(v) ? 1 : 0;
@@ -682,12 +741,13 @@ static void config_apply(const char *text)
     for (int s = 0; s < MAXP; s++) {
         Pad *p = &gPads[s];
         if (!p->present) continue;
-        if (name_is_off(p->name)) {
+        if (id_is_off(p->id, p->name)) {
             logf("关闭 %s（用户指定，不抓不发包）", p->name);
             release_pad(p);
             continue;
         }
-        int np = port_for_name(p->name);
+        int np = port_for_id(p->id);
+        if (np == 0) np = port_for_name(p->name);
         if (np != p->port) {
             p->pkts = 0;
             logf("%s 端口 %d → %d", p->name, p->port, np);
@@ -698,6 +758,54 @@ static void config_apply(const char *text)
     pthread_mutex_unlock(&gCfgLock);
 }
 
+/* 忘记一台设备：这是真的删记录，不是「暂时关掉」。
+   id 绑定、名字、端口占用、关闭标记一起清掉，端口上的按键映射也恢复默认，
+   下次同一支手柄接上就是一台全新的、没配过映射的手柄 */
+static void forget_device(const char *key)
+{
+    if (!key || !key[0]) return;
+    char less[96];
+    snprintf(less, sizeof(less), "%s", key);
+
+    pthread_mutex_lock(&gCfgLock);
+    for (int i = 0; i < MAXP; i++) {
+        if (!(gDevId[i][0] && !strcmp(gDevId[i], less)) &&
+            !(gDevName[i][0] && !strcmp(gDevName[i], less))) continue;
+        int port = gDevPort[i];
+        logf("已忘记 %s：绑定与 P%d 的按键映射一起清除", gDevName[i][0] ? gDevName[i] : less, port);
+        gDevId[i][0] = 0;
+        gDevName[i][0] = 0;
+        gDevPort[i] = 0;
+        if (port >= 1 && port <= MAXP)
+            for (int t = 0; t < 12; t++) gMap[port - 1][t] = t;
+    }
+    for (int i = 0; i < gOffCnt; i++) {
+        if ((gOffId[i][0] && !strcmp(gOffId[i], less)) ||
+            (gOffName[i][0] && !strcmp(gOffName[i], less))) {
+            gOffId[i][0] = 0;
+            gOffName[i][0] = 0;
+        }
+    }
+    for (int s = 0; s < MAXP; s++) {
+        Pad *p = &gPads[s];
+        if (p->present && (!strcmp(p->id, less) || !strcmp(p->name, less))) release_pad(p);
+    }
+    config_save();
+    pthread_mutex_unlock(&gCfgLock);
+
+    /* 告诉 iPad 把这张卡删掉：它那边也存了一份 */
+    if (gSock >= 0) {
+        struct sockaddr_in to;
+        memset(&to, 0, sizeof(to));
+        to.sin_family = AF_INET;
+        to.sin_port = htons(gPort);
+        inet_pton(AF_INET, gIP, &to.sin_addr);
+        char mb[128];
+        int ml = snprintf(mb, sizeof(mb), "FORGET %s", less);
+        sendto(gSock, mb, ml, 0, (struct sockaddr *)&to, sizeof(to));
+    }
+}
+
 /* ---------------- 控制端口 ---------------- */
 static void build_status(char *out, size_t cap)
 {
@@ -706,8 +814,11 @@ static void build_status(char *out, size_t cap)
     for (int s = 0; s < MAXP; s++) {
         Pad *p = &gPads[s];
         if (!p->present) continue;
-        char one[160];
+        char one[224];
+        /* 名字行不动（旧版 App/iPad 都靠它）；id 另起一行，谁需要谁读 */
         snprintf(one, sizeof(one), "\nDEV %d %ld %s", p->port, p->pkts, p->name);
+        strncat(body, one, sizeof(body) - strlen(body) - 1);
+        snprintf(one, sizeof(one), "\nIDS %d %s", p->port, p->id);
         strncat(body, one, sizeof(body) - strlen(body) - 1);
         n++;
     }
@@ -802,6 +913,10 @@ static void *ctrl_thread(void *arg)
             gScanNow = 1;
             pthread_cond_signal(&gScanCond);
             pthread_mutex_unlock(&gScanMtx);
+            sendto(fd, "OK", 2, 0, (struct sockaddr *)&from, fl);
+        } else if (!strncmp(buf, "FORGET ", 7)) {
+            /* iPad 上点「忘记」时打过来：两端的记录一起删，才算真的忘掉 */
+            forget_device(buf + 7);
             sendto(fd, "OK", 2, 0, (struct sockaddr *)&from, fl);
         } else if (!strncmp(buf, "SAVE", 4)) {
             config_save();

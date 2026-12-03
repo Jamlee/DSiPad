@@ -65,12 +65,12 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         cfg = new Cfg(this);
         L.init(cfg.lang());
-        cfg.dedupeOwners();   /* 历史数据里同名手柄占多槽时先清干净 */
-        cfg.setOff("虚拟手柄", false);   /* 屏幕手柄曾被误写进关闭名单，启动时清一次 */
-        /* 「关闭」会把这个名字钉进关闭名单，原生端从此扫到也不抓——表现就是"插着却扫不到"。
+        cfg.dedupeOwners();   /* 历史数据里同一台设备占多槽时先清干净 */
+        cfg.setOffId("虚拟手柄", "虚拟手柄", false);   /* 屏幕手柄曾被误写进关闭名单，启动时清一次 */
+        /* 「关闭」会把这个 id 钉进关闭名单，原生端从此扫到也不抓——表现就是"插着却扫不到"。
            既然它已经有端口（说明早先被正常接管过），这份关闭记录就是残留，启动时清掉 */
-        for (String n : cfg.offNames()) {
-            if (cfg.portOf(n) > 0) cfg.setOff(n, false);
+        for (String id : cfg.offIds()) {
+            if (cfg.portOf(id) > 0) cfg.setOffId(id, cfg.nameOf(id), false);
         }
         trimVirtual();                   /* 屏幕手柄全机只留一路 */
         startService(new Intent(this, BridgeService.class));
@@ -494,7 +494,8 @@ public class MainActivity extends Activity {
     /* ---------------- 卡片 ---------------- */
 
     private static class Entry {
-        String name;
+        String id;        /* 设备唯一 id：上线/离线、端口归属、关闭都认它 */
+        String name;      /* 显示用 */
         int port;         /* 1..4；关闭的条目为 0 */
         boolean online;
         boolean virt;
@@ -506,13 +507,16 @@ public class MainActivity extends Activity {
         int to = cfg.timeout() * 1000;
         List<Entry> l = new ArrayList<>();
         for (int p = 0; p < 4; p++) {
-            String n = cfg.physName(p);
-            if (n != null) {
-                Long t = seen.get(n);
+            String id = cfg.physId(p);
+            if (id != null) {
+                Long t = seen.get(id);
                 boolean fresh = t != null && now - t < to;
                 if (fresh) {
                     Entry e = new Entry();
-                    e.name = n; e.port = p + 1; e.online = true;
+                    e.id = id;
+                    e.name = cfg.physName(p);
+                    e.port = p + 1;
+                    e.online = true;
                     l.add(e);
                 }
             }
@@ -523,11 +527,12 @@ public class MainActivity extends Activity {
             }
         }
         /* 被关掉的手柄也留一条，否则关了以后没地方再打开 */
-        for (String n : cfg.offNames()) {
+        for (String id : cfg.offIds()) {
+            String n = cfg.nameOf(id);
             if ("虚拟手柄".equals(n)) continue;   /* 屏幕手柄不是实体，不该出现在关闭名单里 */
-            if (cfg.portOf(n) > 0) continue;
+            if (cfg.portOf(id) > 0) continue;
             Entry e = new Entry();
-            e.name = n; e.port = 0; e.off = true;
+            e.id = id; e.name = n; e.port = 0; e.off = true;
             l.add(e);
         }
         return l;
@@ -622,7 +627,7 @@ public class MainActivity extends Activity {
             TextView back = Ui.button(this, L.s("恢复", "Restore"), true);
             back.setTextSize(13);
             back.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) { restore(e.name); }
+                public void onClick(View v) { restore(e.id, e.name); }
             });
             LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
                     Ui.dp(this, 72), Ui.dp(this, 36));
@@ -646,7 +651,7 @@ public class MainActivity extends Activity {
             TextView off = Ui.button(this, L.s("关闭", "Close"), false);
             off.setTextSize(13);
             off.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) { shutdown(e.name, e.port); }
+                public void onClick(View v) { shutdown(e.id, e.name, e.port); }
             });
             LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
                     Ui.dp(this, 72), Ui.dp(this, 36));
@@ -658,7 +663,7 @@ public class MainActivity extends Activity {
         if (!e.off && !e.virt) {   /* 屏幕手柄只有一个、且用下面的开关关，不需要长按 */
             c.setOnLongClickListener(new View.OnLongClickListener() {
                 public boolean onLongClick(View v) {
-                    shutdown(e.name, e.port);
+                    shutdown(e.id, e.name, e.port);
                     return true;
                 }
             });
@@ -680,7 +685,7 @@ public class MainActivity extends Activity {
             String who;
             if (o.isEmpty()) who = L.s("空闲", "Free");
             else if ("virt".equals(o)) who = L.s("虚拟手柄", "On-screen");
-            else who = o.substring(5);
+            else who = cfg.nameOf(o.substring(5));
             labels[i] = "P" + (i + 1) + "　" + who + (cfg.muted(i) ? L.s("（已关闭推送）", " (muted)") : "");
         }
         labels[4] = L.s("关闭推送 · 安卓识别但不发 iPad", "Mute · keep on phone, don't send to iPad");
@@ -703,7 +708,7 @@ public class MainActivity extends Activity {
                             for (int p : cfg.virtPorts()) cfg.freePortOf(p);   /* 屏幕手柄只留一路 */
                             cfg.setOwner(which, "virt");
                         }
-                        else cfg.bind(e.name, which + 1);
+                        else cfg.bind(e.id != null ? e.id : e.name, e.name, which + 1);
                         pushConf(false);
                     }
                 })
@@ -714,10 +719,12 @@ public class MainActivity extends Activity {
     /* ---------------- 动作 ---------------- */
 
     /** 关闭这个手柄：让位 + 记住「关掉」，原生端以后扫到也不会再抓它 */
-    private void shutdown(String name, int port) {
+    private void shutdown(String name, int port) { shutdown(null, name, port); }
+
+    private void shutdown(String id, String name, int port) {
         if ("虚拟手柄".equals(name)) { removeVirtual(port); return; }   /* 屏幕手柄没有"关闭名单"，直接收摊 */
         cfg.freePortOf(port);
-        cfg.setOff(name, true);
+        cfg.setOffId(id != null ? id : name, name, true);
         Toast.makeText(this, L.zh() ? "已关闭「" + name + "」" : "Closed " + name, Toast.LENGTH_SHORT).show();
         pushConf(false);
     }
@@ -732,10 +739,13 @@ public class MainActivity extends Activity {
     }
 
     /** 恢复：从关闭名单里拿掉，占一个空位 */
-    private void restore(String name) {
-        cfg.setOff(name, false);
+    private void restore(String name) { restore(null, name); }
+
+    private void restore(String id, String name) {
+        String key = id != null ? id : name;
+        cfg.setOffId(key, name, false);
         int free = cfg.freePort();
-        if (free > 0) cfg.bind(name, free);
+        if (free > 0) cfg.bind(key, name, free);
         pushConf(false);
     }
 
@@ -970,25 +980,44 @@ public class MainActivity extends Activity {
             long now = System.currentTimeMillis();
             boolean needPush = false;
             Set<String> live = new HashSet<>();
+            /* 原生端给两行：DEV 是端口/包数/名字，IDS 是端口/设备 id。
+               id 优先（蓝牙手柄就是 MAC）；老版本只有 DEV 时退回名字 */
+            Map<Integer, String> idByPort = new HashMap<>();
+            Map<Integer, String> nameByPort = new HashMap<>();
             for (String line : txt.split("\n")) {
-                if (!line.startsWith("DEV ")) continue;
-                String[] parts = line.split(" ", 4);
-                if (parts.length < 4) continue;
-                String dev = parts[3].trim();
-                live.add(dev);
-                seen.put(dev, now);
+                if (line.startsWith("IDS ")) {
+                    String[] parts = line.split(" ", 4);
+                    if (parts.length >= 3) {
+                        try { idByPort.put(Integer.parseInt(parts[1]), parts[2].trim()); }
+                        catch (Exception ignored) { }
+                    }
+                } else if (line.startsWith("DEV ")) {
+                    String[] parts = line.split(" ", 4);
+                    if (parts.length >= 4) {
+                        try { nameByPort.put(Integer.parseInt(parts[1]), parts[3].trim()); }
+                        catch (Exception ignored) { }
+                    }
+                }
+            }
+            for (Map.Entry<Integer, String> kv : nameByPort.entrySet()) {
+                String name = kv.getValue();
+                String id = idByPort.get(kv.getKey());
+                if (id == null || id.isEmpty()) id = name;
+                cfg.setName(id, name);
+                live.add(id);
+                seen.put(id, now);
                 /* 新出现的手柄：按缓存恢复端口，缓存里没有就占第一个空位；
                    被用户关掉的绝不自动捡回来 */
-                if (cfg.portOf(dev) == 0 && !cfg.isOff(dev)) {
+                if (cfg.portOf(id) == 0 && !cfg.isOffId(id, name)) {
                     int free = cfg.freePort();
-                    if (free > 0) { cfg.bind(dev, free); needPush = true; }
+                    if (free > 0) { cfg.bind(id, name, free); needPush = true; }
                 }
             }
             /* 下拉刷新拿到的是一份完整快照：快照里没有的手柄就是真没了，
                立刻从列表里消失，不用干等失联超时那 10 秒 */
             if (authoritative) {
-                for (String n : new ArrayList<>(seen.keySet())) {
-                    if (!live.contains(n)) seen.remove(n);
+                for (String id : new ArrayList<>(seen.keySet())) {
+                    if (!live.contains(id)) seen.remove(id);
                 }
             }
             if (needPush) pushConf(false);
