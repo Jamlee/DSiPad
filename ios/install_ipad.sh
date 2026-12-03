@@ -48,6 +48,7 @@ say "3/3 DsiPad（界面 App）"
 mkdir -p "$APP"
 cp "$HERE/DsiPad" "$APP/DsiPad"
 cp "$HERE/Info.plist" "$APP/Info.plist"
+[ -f "$HERE/bg.jpg" ] && cp "$HERE/bg.jpg" "$APP/bg.jpg"
 chmod 755 "$APP/DsiPad"
 ldid -S "$APP/DsiPad"
 uicache --path "$APP" 2>/dev/null || uicache 2>/dev/null || true
