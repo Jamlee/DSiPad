@@ -72,6 +72,7 @@ typedef struct {
     char ip[48];
     char hex[80];
     char name[56];       /* 安卓透传过来的手柄真名，如 "Microsoft X-Box 360 pad" */
+    unsigned long long lastSeenSeq;  /* UI 已经处理到哪个 seq：没新包就别重复处理 */
 } DsSnap;
 
 static DsSnap gSnap[16];
@@ -590,12 +591,8 @@ static void startListener(void) {
     _meta.textColor = [UIColor colorWithWhite:0.55 alpha:1];
     [self addSubview:_meta];
 
-    _hex = [[UILabel alloc] initWithFrame:CGRectMake(frame.size.width - 170, 14, 106, 26)];
-    _hex.textAlignment = NSTextAlignmentRight;
-    _hex.font = [UIFont fontWithName:@"Menlo" size:10] ?: [UIFont systemFontOfSize:10];
-    _hex.textColor = [UIColor colorWithWhite:0.45 alpha:1];
-    _hex.text = @"—";
-    [self addSubview:_hex];
+    /* 原来这里有个 hex 标签，离线时只有一个「—」，在线时是一串 16 进制按键码：
+       对使用者没有信息量，还挤掉了手柄名字，整块去掉 */
 
     _forget = [UIButton buttonWithType:UIButtonTypeCustom];
     _forget.frame = CGRectMake(frame.size.width - 40, 13, 28, 28);
@@ -777,7 +774,6 @@ static void startListener(void) {
     self.alpha = online ? 1.0 : 0.55;
 }
 - (void)setHexText:(NSString *)hex pulse:(BOOL)pulse {
-    self.hex.text = hex.length ? hex : @"—";
     if (!pulse) return;
     /* 高包率时每包都放动画会变成抽搐，限频 0.5s 一跳 */
     CFTimeInterval now = CACurrentMediaTime();
@@ -1146,25 +1142,21 @@ static void startListener(void) {
 - (void)tapLaunch { openApp(@"com.libretro.dist.RetroArch"); logLine(T(@"请求打开 RetroArch", @"asked to open RetroArch")); }
 
 - (void)forgetDevice:(NSString *)key {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:T(@"忘记这台设备？", @"Forget this pad?")
-                                                              message:key preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:T(@"取消", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:T(@"忘记", @"Forget") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
-        [self.cards[key] removeFromSuperview];
-        [self.cards removeObjectForKey:key];
-        [gDevices removeObjectForKey:key];
-        /* 连同收包快照一起清掉，否则 8fps 的 pump 会马上把卡片建回来 */
-        for (int i = 0; i < 16; i++) {
-            DsSnap *s = &gSnap[i];
-            char kb[16];
-            snprintf(kb, sizeof(kb), "pad%d%c", s->padNo, s->src ? s->src : 'K');
-            if (!strcmp(kb, key.UTF8String)) { s->used = 0; s->seq++; }
-        }
-        logLine([NSString stringWithFormat:T(@"已忘记 %@", @"forgot %@"), key]);
-        self.lastRender = 0;
-        [self render];
-    }]];
-    [self presentViewController:a animated:YES completion:nil];
+    /* 点一下就是删掉这条记录，不再弹「确认/取消」：这个动作本来就是可逆的，
+       手柄再插上/再开虚拟手柄就重新出现，没必要多问一句 */
+    [self.cards[key] removeFromSuperview];
+    [self.cards removeObjectForKey:key];
+    [gDevices removeObjectForKey:key];
+    /* 连同收包快照一起清掉，否则 8fps 的 pump 会马上把卡片建回来 */
+    for (int i = 0; i < 16; i++) {
+        DsSnap *s = &gSnap[i];
+        char kb[16];
+        snprintf(kb, sizeof(kb), "pad%d%c", s->padNo, s->src ? s->src : 'K');
+        if (!strcmp(kb, key.UTF8String)) { s->used = 0; s->seq++; }
+    }
+    logLine([NSString stringWithFormat:T(@"已忘记 %@", @"forgot %@"), key]);
+    self.lastRender = 0;
+    [self render];
 }
 
 /* 8fps 把收包快照落进 UI 模型。60pps 的报文从此不进主线程。 */
@@ -1174,8 +1166,12 @@ static void startListener(void) {
         DsSnap *s = &gSnap[i];
         unsigned long long q1 = s->seq;
         if (!s->used || (q1 & 1ULL)) continue;
+        /* 8fps 的泵会反复扫同一格，没有新包时别再走一遍：
+           否则"重新上线/重置槽位"这类日志每 0.12s 重复一次，卡片也会被反复清空 */
+        if (q1 == s->lastSeenSeq) continue;
         DsSnap c = *s;
         if (s->seq != q1) continue;          /* 读到写一半，下一轮再说 */
+        s->lastSeenSeq = q1;
 
         char kb[16];
         snprintf(kb, sizeof(kb), "pad%d%c", c.padNo, c.src ? c.src : 'K');
@@ -1194,7 +1190,7 @@ static void startListener(void) {
             logLine([NSString stringWithFormat:T(@"新设备 · P%d · %@%@", @"new pad · P%d · %@%@"),
                      c.padNo + 1,
                      (c.src == 'V') ? T(@"屏幕手柄", @"on-screen") : T(@"实体手柄", @"physical"),
-                     c.name[0] ? [NSString stringWithFormat:@" · %s", c.name] : @""]);
+                     c.name[0] ? [NSString stringWithFormat:@" · %@", [NSString stringWithUTF8String:c.name] ?: @""] : @""]);
         }
         /* ---- 会话判定：离线再上来要覆盖这一格，不能把上次的残留混进来 ----
            ① 同槽位断超过 3 秒又收到包 = 重新上线 → 柱子/延时/计数全清

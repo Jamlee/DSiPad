@@ -984,12 +984,11 @@ public class MainActivity extends Activity {
                     if (free > 0) { cfg.bind(dev, free); needPush = true; }
                 }
             }
-            /* 下拉刷新拿到的是一份完整快照：已经拔掉的手柄立刻转「离线」，
-               不用干等失联超时那 10 秒 */
+            /* 下拉刷新拿到的是一份完整快照：快照里没有的手柄就是真没了，
+               立刻从列表里消失，不用干等失联超时那 10 秒 */
             if (authoritative) {
-                for (int p = 0; p < 4; p++) {
-                    String n = cfg.physName(p);
-                    if (n != null && !live.contains(n)) seen.remove(n);
+                for (String n : new ArrayList<>(seen.keySet())) {
+                    if (!live.contains(n)) seen.remove(n);
                 }
             }
             if (needPush) pushConf(false);
