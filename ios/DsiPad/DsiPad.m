@@ -368,11 +368,10 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         NSString *rid = tail[0] ? [NSString stringWithUTF8String:tail] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             NSMutableArray *keys = [NSMutableArray array];
+            /* 只收拾"按端口命名"的老卡：pad0K 这种。K:<id> 这张卡跟端口无关，
+               换位时删了它，下一个数据包又会重建 —— 表现就是"切个 P 变成新手柄" */
             [keys addObject:[NSString stringWithFormat:@"pad%dK", a]];
-            if (rid) {
-                [keys addObject:[NSString stringWithFormat:@"K:%@", rid]];
-                [keys addObject:rid];           /* 老版把名字当 id，键就是名字 */
-            }
+            if (rid && ![rid hasPrefix:@"K:"]) [keys addObject:rid];   /* 极老版本：键就是名字 */
             for (NSString *key in keys) {
                 if (!gDevices[key]) continue;
                 [gDevices removeObjectForKey:key];
@@ -1285,6 +1284,10 @@ static void startListener(void) {
 
         char kb[16];
         snprintf(kb, sizeof(kb), "pad%d%c", c.padNo, c.src ? c.src : 'K');
+        /* 实体手柄既没有 id 也没有名字 —— 这是"刚开机、刚重连，NAME/ID 还没到"的瞬间。
+           这时候按端口建卡，等两秒 id 到了又要并过去，用户看到的就是"切个 P 冒出个新手柄"。
+           直接跳过这一帧，下个包（几十毫秒后）或 NAME 包（两秒内）会补齐身份 */
+        if (c.src == 'K' && !c.name[0] && !(c.hasId && c.did[0])) continue;
         /* 卡片身份：屏幕手柄全机唯一，固定 virtV；实体手柄按安卓给的 id，
            和端口号无关 —— 换 USB 口、拔插几次都还是同一张卡。
            老版本只发 DS4P 不带 id 时，退回「端口+类型」的老键 */
@@ -1292,6 +1295,16 @@ static void startListener(void) {
         if (c.src == 'V') key = @"virtV";
         else if (c.hasId && c.did[0]) key = [NSString stringWithFormat:@"K:%s", c.did];
         else key = [NSString stringWithUTF8String:kb];
+        /* id 包是低频包，App 刚重启或刚换端口时它可能晚一步到。
+           这时如果已经有一张同名的 K:<id> 卡，就直接沿用那张 ——
+           否则会先按端口建一张 padNK，两秒后再并过去，看起来就是"又冒出个新手柄" */
+        if (c.src == 'K' && !(c.hasId && c.did[0]) && c.name[0]) {
+            NSString *nm = [NSString stringWithUTF8String:c.name];
+            for (NSString *k2 in gDevices) {
+                if (![k2 hasPrefix:@"K:"]) continue;
+                if ([gDevices[k2][@"name"] isEqualToString:nm]) { key = k2; break; }
+            }
+        }
         NSMutableDictionary *info = gDevices[key];
         if (!info) {
             info = [NSMutableDictionary dictionary];
