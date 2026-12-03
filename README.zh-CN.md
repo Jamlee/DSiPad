@@ -77,8 +77,6 @@ adb push ds4net /data/local/tmp/ && adb shell chmod 755 /data/local/tmp/ds4net
 adb shell "cd /data/local/tmp && (setsid nohup ./ds4net > ds4net.log 2>&1 </dev/null &)"
 ```
 
-想看每一步干了什么，就用 tar.gz + `sh install_ipad.sh`，两种方式和全部前置条件都写在安装手册里。
-
 然后：手机打开 DSiPad → **扫描局域网里的 iPad** → 选中你的 iPad → 蓝牙或 OTG 接上手柄。卡片出现，RetroArch 里就能用了。
 
 ## 仓库结构
