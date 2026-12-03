@@ -8,7 +8,7 @@ English | [简体中文](README.zh-CN.md)
 [![iOS](https://img.shields.io/badge/iOS-12.x%20jailbroken-000000?logo=apple)](https://checkra.in)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-> Video walkthrough (Chinese, Bilibili): https://www.bilibili.com/video/BV1cD1aztEXS/
+> Video walkthrough: https://www.youtube.com/watch?v=hHJ2rTVEriU&t=21s (Chinese narration) · [Bilibili mirror](https://www.bilibili.com/video/BV1cD1aztEXS/)
 
 ![Overview](docs/images/overview.png)
 
@@ -72,6 +72,7 @@ dpkg -i dsipad_2.6.0_iphoneos-arm.deb
 
 # Android
 adb install -r DSiPad.apk
+# rooted phones: the APK carries ds4net and starts it as root — skip the next two lines
 adb push ds4net /data/local/tmp/ && adb shell chmod 755 /data/local/tmp/ds4net
 adb shell "cd /data/local/tmp && (setsid nohup ./ds4net > ds4net.log 2>&1 </dev/null &)"
 ```

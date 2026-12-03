@@ -2,6 +2,20 @@
 
 只记录可观察的行为变化。版本号对应 App 的 `versionName`，原生端与 iPad 端不单独编号，按需跟随。
 
+## 2026-12-03 · 2.7
+
+**一个安装包（有条件）**
+
+- APK 的 `assets/` 里直接带上 `ds4net`，App 启动时解到私有目录。有 root 的手机上 App 用 `su -c` 以 root 拉起，免去 `adb push`。
+- 免 root 的手机做不到：`/dev/input/event*` 是 `root:input 660`，普通应用 uid 不在 `input` 组（实测 App uid 10283 的组里没有 1004，`shell` 有），只能继续由一次 `adb shell` 启动。App 检测不到 root 时**不会**拉起转发器，避免抢走 9101 把外部那个挤掉。
+- 状态查询发现原生端没回话时补一次拉起尝试（8 秒节流），开机后打开 App 即可恢复。
+- `build.ps1` 把 `out/ds4net` 塞进 APK 的 `assets/ds4net`，并开始对 `javac` / `aapt add` 的退出码做检查（之前编译失败也会打 OK）。
+
+**文档**
+
+- 英文 README 的视频换成 YouTube（`hHJ2rTVEriU`），B 站作为镜像保留。
+- 安装手册中英两版补上「为什么不能只装 APK」的权限说明。
+
 ## 2026-12-03
 
 这天做的事都围绕一句话：**别让 iPad 上出现「这台机其实没在用」的手柄**。

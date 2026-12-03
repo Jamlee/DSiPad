@@ -125,6 +125,12 @@ Open it: the home card shows *iPad address · scan the LAN*.
 
 ### 2.2 Push the native relay
 
+> **Why isn't the APK enough on its own?**
+> The APK ships `ds4net` inside it, but reading a pad means opening `/dev/input/event*`, and those nodes are `root:input 660`.
+> A normal app uid is not in the `input` group (measured: app uid 10283, groups are inet and friends; `shell` has 1004 input),
+> so **on a non-rooted phone the relay has to be started once over `adb shell`** — the same limit every raw-input tool on Android hits.
+> **On a rooted phone you can ignore all of this**: the app unpacks `ds4net` and starts it under root by itself, so a single APK really is enough.
+
 The release ships a prebuilt `ds4net` (arm64, works on Android 8+):
 
 ```sh

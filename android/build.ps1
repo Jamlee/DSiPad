@@ -35,6 +35,7 @@ $src = Get-ChildItem "$App\src" -Recurse -Filter *.java | ForEach-Object { $_.Fu
 $gen = Get-ChildItem "$Out\gen" -Recurse -Filter *.java -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
 & "$Java\javac.exe" -encoding UTF-8 -source 1.8 -target 1.8 -bootclasspath $Jar `
     -d "$Out\classes" ($src + $gen)
+if ($LASTEXITCODE -ne 0) { throw "javac 失败，见上面的报错" }
 
 # 3) dex（d8.bat 静默失效，直接调 jar；打包成 jar 再喂给 d8 更稳）
 & "$Java\jar.exe" cf "$Out\classes.jar" -C "$Out\classes" .
@@ -42,11 +43,18 @@ $gen = Get-ChildItem "$Out\gen" -Recurse -Filter *.java -ErrorAction SilentlyCon
     --lib $Jar --min-api 26 --output "$Out\dex" "$Out\classes.jar"
 if (-not (Test-Path "$Out\dex\classes.dex")) { throw "d8 未产出 classes.dex" }
 
-# 4) 打包
+# 4) 打包（ds4net 一起塞进 assets，App 自己解出来跑，不再需要 adb push）
 Copy-Item "$Out\dex\classes.dex" "$Out\classes.dex" -Force
+$Relay = "$Out\ds4net"
+if (-not (Test-Path $Relay)) { $Relay = "$Root\native\out\ds4net" }
+New-Item -ItemType Directory -Force -Path "$Out\assets" | Out-Null
+if (Test-Path $Relay) { Copy-Item $Relay "$Out\assets\ds4net" -Force }
+else { throw "找不到 ds4net：先编译 native，或把现成二进制放到 $Out\ds4net" }
+
 & "$Bt\aapt.exe" package -f -M "$App\AndroidManifest.xml" -S "$App\res" -I $Jar -F "$Out\app.apk"
 Push-Location $Out
-& "$Bt\aapt.exe" add app.apk classes.dex | Out-Null
+& "$Bt\aapt.exe" add app.apk classes.dex assets/ds4net
+if ($LASTEXITCODE -ne 0) { Pop-Location; throw "aapt add 失败" }
 Pop-Location
 
 # 5) 对齐 + 签名
