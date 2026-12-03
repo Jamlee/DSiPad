@@ -72,6 +72,7 @@ dpkg -i dsipad_2.6.0_iphoneos-arm.deb
 
 # 安卓
 adb install -r DSiPad.apk
+# 有 root 的手机：APK 里已经带了 ds4net，打开 App 会自动以 root 拉起，下面两行跳过
 adb push ds4net /data/local/tmp/ && adb shell chmod 755 /data/local/tmp/ds4net
 adb shell "cd /data/local/tmp && (setsid nohup ./ds4net > ds4net.log 2>&1 </dev/null &)"
 ```

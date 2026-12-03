@@ -20,9 +20,17 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -78,6 +86,7 @@ public class MainActivity extends Activity {
         }
         trimVirtual();                   /* 屏幕手柄全机只留一路 */
         startService(new Intent(this, BridgeService.class));
+        ensureRelay(true);   /* 转发器内置在 APK 里，打开 App 就把自己拉起来 */
         getWindow().setStatusBarColor(Ui.BG);
         getWindow().setNavigationBarColor(Ui.BG);
 
@@ -173,6 +182,82 @@ public class MainActivity extends Activity {
 
     /** 转发一直是开着的：接上手柄就转发，没有「启动/停止」这个概念 */
     private void refreshRunBtn() { }
+
+    /* ===== 内置转发器 =====
+       ds4net 跟着 APK 一起装（assets 里），但要读 /dev/input/event* 就得有 input 组。
+       普通应用 uid 打不开那些节点（root:input 660），所以只有手机有 root 时
+       App 才能自己把转发器拉起来；没 root 的手机仍然需要一次 adb 启动。
+       这里只在能拿到 root 的机器上动手，拿不到就什么都不做——
+       否则会抢走 9101，把外部启动的那个挤掉。 */
+
+    private volatile long lastSpawn;
+    private static final long SPAWN_GAP = 8000L;
+    private Boolean hasRoot;
+
+    /** 有 su 且能拿到 uid=0 才算有 root */
+    private boolean haveRoot() {
+        if (hasRoot != null) return hasRoot;
+        boolean ok = false;
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", "id"});
+            BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
+            String out = r.readLine();
+            p.waitFor();
+            ok = out != null && out.contains("uid=0");
+        } catch (Throwable ignored) { }
+        hasRoot = ok;
+        return ok;
+    }
+
+    /** 原生端在不在：pidof 最省事，拿不到再退回 TCP 探测 */
+    private boolean relayAlive() {
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{"pidof", "ds4net"});
+            BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
+            String out = r.readLine();
+            p.waitFor();
+            if (out != null && out.trim().length() > 0) return true;
+        } catch (Throwable ignored) { }
+        Socket s = new Socket();
+        try {
+            s.connect(new InetSocketAddress("127.0.0.1", 9101), 300);
+            return true;
+        } catch (Throwable e) {
+            return false;
+        } finally {
+            try { s.close(); } catch (IOException ignored) { }
+        }
+    }
+
+    private void ensureRelay(boolean force) {
+        long now = System.currentTimeMillis();
+        if (!force && now - lastSpawn < SPAWN_GAP) return;
+        lastSpawn = now;
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    if (relayAlive()) return;
+                    if (!haveRoot()) return;      /* 没 root：交给外部 adb 启动的那个 */
+                    File bin = new File(getFilesDir(), "ds4net");
+                    InputStream in = getAssets().open("ds4net");
+                    byte[] buf = new byte[8192];
+                    /* 每次覆盖写：APK 升级后二进制跟着换，别让旧版本赖着 */
+                    FileOutputStream out = new FileOutputStream(bin);
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    out.close();
+                    in.close();
+                    File log = new File(getFilesDir(), "ds4net.log");
+                    /* 以 root 起：只有 root 才读得到 /dev/input */
+                    String cmd = "chmod 755 " + bin + "; " + bin + " >> " + log + " 2>&1 &";
+                    Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
+                } catch (Throwable t) {
+                    android.util.Log.w("DSiPad", "spawn relay: " + t);
+                }
+            }
+        }).start();
+    }
+
 
     @Override
     protected void onResume() {
@@ -998,6 +1083,8 @@ public class MainActivity extends Activity {
     private void applyStatus(String txt, boolean authoritative) {
         refreshing = false;
         alive = txt != null && txt.contains("run=1");
+        /* 原生端没回话：要么没起来（被系统清了、刚开机），要么崩了。补一次，8 秒节流 */
+        if (!alive) ensureRelay(false);
         /* 转发永远开着（接上手柄就转发），这里只看原生端在不在 */
         /* 地址还没绑（界面停在扫描/手填）= 这台机当前没在用：黄灯；
            绑好了再看原生端在不在：绿 / 灰 */

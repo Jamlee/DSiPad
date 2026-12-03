@@ -138,6 +138,12 @@ adb install -r DSiPad.apk
 
 ### 2.2 放入原生转发器
 
+> **为什么不能只装一个 APK？**
+> APK 里其实已经带了 `ds4net`，但读手柄靠的是 `/dev/input/event*`，这些节点权限是 `root:input 660`。
+> 普通应用的 uid 不在 `input` 组里（实测：App uid 10283，组里只有 inet 之类；`shell` 的组里有 1004 input），
+> 所以**免 root 的手机上，转发器必须由一次 `adb shell` 启动**——这也是 Android 上所有"读原始输入"的工具的共同限制。
+> **手机有 root 的话不用管这些**：App 打开时会自己解出 `ds4net` 并以 root 拉起，真的只装一个 APK 就行。
+
 release 包里已经带好 `ds4net`（arm64，Android 8+ 可直接跑）：
 
 ```sh
