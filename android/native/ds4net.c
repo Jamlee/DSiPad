@@ -343,6 +343,16 @@ static void notify_moved(const char *name, const char *id, int oldPort, int newP
     int n = snprintf(b, sizeof(b), "MOVED %d %d K %s",
                      oldPort - 1, (newPort >= 1 ? newPort - 1 : -1), tag);
     sendto(gSock, b, n, 0, (struct sockaddr *)&to, sizeof(to));
+    /* 立刻补发身份：NAME/ID 平时 2 秒一轮，端口刚变时界面可能只拿到数据包，
+       那一瞬间没有 id 就会当成新设备建一张卡 */
+    if (newPort >= 1) {
+        n = snprintf(b, sizeof(b), "NAME %d K %s", newPort - 1, name);
+        sendto(gSock, b, n, 0, (struct sockaddr *)&to, sizeof(to));
+        if (id && id[0]) {
+            n = snprintf(b, sizeof(b), "ID %d K %s", newPort - 1, id);
+            sendto(gSock, b, n, 0, (struct sockaddr *)&to, sizeof(to));
+        }
+    }
     logf("通知 iPad：%s 从 P%d 搬走（新位置 P%d）", name, oldPort, newPort);
 }
 
