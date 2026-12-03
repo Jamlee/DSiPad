@@ -70,7 +70,7 @@ Short version:
 
 ```sh
 # iPad (over SSH, as root) — the .deb route
-dpkg -i dsipad_2.6.0_iphoneos-arm.deb
+dpkg -i dsipad_2.7.0_iphoneos-arm.deb
 
 # Android
 adb install -r DSiPad.apk

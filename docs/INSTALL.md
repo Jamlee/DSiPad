@@ -11,10 +11,10 @@ One command on the iPad, two on the phone.
 
 ## 1. iPad: install the deb
 
-Copy `dsipad_2.6.0_iphoneos-arm.deb` to the iPad and run:
+Copy `dsipad_2.7.0_iphoneos-arm.deb` to the iPad and run:
 
 ```sh
-dpkg -i dsipad_2.6.0_iphoneos-arm.deb
+dpkg -i dsipad_2.7.0_iphoneos-arm.deb
 ```
 
 It installs the daemon, the RetroArch tweak and the card UI in one go, then re-signs and starts everything. Opening the same file in Sileo or Filza works too.

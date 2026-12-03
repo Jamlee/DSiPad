@@ -17,7 +17,7 @@
 | `android/out/DSiPad.apk` | `powershell -File android/build.ps1` | 会把 `out/ds4net` 打进 `assets/ds4net` |
 | `ds4net` | `aarch64-linux-android26-clang -O2 -o ds4net native/ds4net.c` | NDK 21.4.7075529 |
 | `DsiPad`（iPad） | 设备上跑 `ios/DsiPad/build.sh` | 需要越狱机的 clang + iPhoneOS.sdk |
-| `.deb` | `python packaging/build_deb.py 2.6.0` | 需先把三个 iPad 二进制放进 `dist/ipad/` |
+| `.deb` | `python packaging/build_deb.py 2.7.0` | 需先把三个 iPad 二进制放进 `dist/ipad/` |
 | 图标 | `python tools/make_icons.py` | 源图 `assets/icon-source.png` |
 
 ## 旧版对照
