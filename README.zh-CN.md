@@ -8,6 +8,8 @@
 [![iOS](https://img.shields.io/badge/iOS-12.x%20已越狱-000000?logo=apple)](https://checkra.in)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
+> ⚠️ **本软件全部由 AI 编写。** 没有人逐行审过，也没有测试团队，更没有售后。**你每次打游戏，本质上都在帮我做测试。** 真机确实跑通了（见「要求」一节），但请把它当成一个需要你帮忙折腾的玩具——坏了就提 issue。
+
 > 介绍视频（B 站）：https://www.bilibili.com/video/BV1cD1aztEXS/
 
 ![总览](docs/images/overview.png)

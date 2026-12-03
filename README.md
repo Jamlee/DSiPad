@@ -8,6 +8,8 @@ English | [简体中文](README.zh-CN.md)
 [![iOS](https://img.shields.io/badge/iOS-12.x%20jailbroken-000000?logo=apple)](https://checkra.in)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
+> ⚠️ **This project is written entirely by AI.** No one has reviewed every line, there is no QA team, and there is no warranty. Every time you play a game on it, you are testing it. It has been run on real hardware (see *Requirements*), but treat it as a toy you are helping to shake out — if something breaks, please open an issue.
+
 > Video walkthrough: https://www.youtube.com/watch?v=hHJ2rTVEriU&t=21s (Chinese narration) · [Bilibili mirror](https://www.bilibili.com/video/BV1cD1aztEXS/)
 
 ![Overview](docs/images/overview.png)
