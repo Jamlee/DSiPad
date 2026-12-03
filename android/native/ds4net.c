@@ -904,17 +904,8 @@ static void *send_thread(void *arg)
         }
         seq++;
 
-        time_t now = time(NULL);
-        if (now - last >= 60) {
-            last = now;
-            for (int s = 0; s < MAXP; s++) {
-                Pad *pd = &gPads[s];
-                if (pd->present && pd->port >= 1)
-                    logf("P%d %s seq=%ld bits=0x%x L=%d/%d R=%d/%d",
-                         pd->port, pd->name, seq, pack_bits(pd),
-                         pd->lx, pd->ly, pd->rx, pd->ry);
-            }
-        }
+        /* 这里原来每分钟打一条 "P1 ... seq= bits= L= R="：
+           卡片上本来就实时显示这些，写进日志只是噪音，已删除 */
         /* 不再 usleep：等待已在循环开头由条件变量完成 */
     }
     return NULL;

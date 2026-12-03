@@ -386,7 +386,17 @@ static void startLatencyProbe(void) {
     });
 }
 
+/* 当前界面这路监听。iOS 把 App 挂起过之后，原来的 UDP 绑定会收不到包
+   （日志上看就是"回到前台"之后一直没动静），所以前台恢复时要整条重建 */
+static volatile int gLisFd = -1;
+static volatile int gLisPort = 0;
+
 static void listen_on(int port) {
+    /* 先关掉旧的：同一个端口重复 bind 会失败，而且旧线程还阻塞在 recvfrom 上 */
+    int old = gLisFd;
+    gLisFd = -1;
+    if (old >= 0) { shutdown(old, SHUT_RDWR); close(old); }
+
     int s = socket(AF_INET, SOCK_DGRAM, 0);
     if (s < 0) return;
     struct sockaddr_in a; memset(&a, 0, sizeof(a));
@@ -398,14 +408,22 @@ static void listen_on(int port) {
         close(s);
         return;
     }
+    gLisFd = s;
+    gLisPort = port;
     logLine([NSString stringWithFormat:T(@"开始监听 UDP %d", @"listening on UDP %d"), port]);
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
         char buf[2048];
         while (1) {
+            if (gLisFd != s) break;          /* 已被新的一路替换，这条线程该退了 */
             struct sockaddr_in from; socklen_t fl = sizeof(from);
             memset(&from, 0, sizeof(from));
             ssize_t n = recvfrom(s, buf, sizeof(buf), 0, (struct sockaddr *)&from, &fl);
-            if (n <= 0) continue;
+            if (n < 0) {
+                if (gLisFd != s) break;
+                usleep(20000);               /* 不忙等，等下一拍或等被替换 */
+                continue;
+            }
+            if (n == 0) continue;
             buf[n < (ssize_t)sizeof(buf) - 1 ? n : (ssize_t)sizeof(buf) - 1] = 0;
             dsipadHandle(buf, n, from, port);
         }
@@ -1457,6 +1475,9 @@ static void startListener(void) {
 }
 - (void)applicationWillEnterForeground:(UIApplication *)app {
     logLine(T(@"回到前台", @"back to foreground"));
+    /* 被系统挂起过之后，原来的 UDP 绑定就收不到包了（表现：插着手柄但界面一直没有卡）。
+       回前台把这条监听整条重建，日志里会看到一条新的「开始监听」 */
+    listen_on(gLisPort > 0 ? gLisPort : 9009);
 }
 @end
 
