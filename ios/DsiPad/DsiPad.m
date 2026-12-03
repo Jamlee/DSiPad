@@ -407,6 +407,7 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
 
 
 /* 每 0.5 秒向安卓伪造口测一次 RTT，只用来画卡片上的延时数字。
+   只探「还在线的」设备：离线格子不探，安静的设备就该被真正放过。
    日志里不写每一次采样（每秒两条、全是噪音），只在链路真的断了/接回来时记一笔。 */
 static void startLatencyProbe(void) {
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
@@ -417,14 +418,27 @@ static void startLatencyProbe(void) {
         NSMutableDictionary *lostMap = [NSMutableDictionary dictionary];
         while (1) {
             __block NSArray *ips = nil;
+            __block NSUInteger liveN = 0;
             dispatch_sync(dispatch_get_main_queue(), ^{
                 NSMutableSet *set = [NSMutableSet set];
+                NSDate *now = [NSDate date];
                 for (NSString *k in gDevices) {
                     NSString *ip = gDevices[k][@"ip"];
-                    if (ip.length) [set addObject:ip];
+                    if (!ip.length) continue;
+                    /* 只探在线的那几路：卡片已经按 3 秒无包判离线了，
+                       离线的格子还每 0.5 秒打一发 PING 纯属白耗电、白刷日志，
+                       等它真有包回来自己就会重新变在线，探针不必守着 */
+                    NSDate *last = gDevices[k][@"last"];
+                    if (last && [now timeIntervalSinceDate:last] >= 3.0) continue;
+                    [set addObject:ip];
                 }
+                liveN = set.count;
                 ips = [set allObjects];
             });
+            if (liveN == 0) {   /* 全离线：这一轮直接睡过去，不发任何包 */
+                [NSThread sleepForTimeInterval:0.5];
+                continue;
+            }
             for (NSString *ip in ips) {
                 struct sockaddr_in a; memset(&a, 0, sizeof(a));
                 a.sin_family = AF_INET;
