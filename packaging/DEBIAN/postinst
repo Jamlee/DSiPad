@@ -1,0 +1,27 @@
+#!/bin/sh
+# 安装后：签名、拉起守护进程、刷新图标
+set -e
+CH=${CHIMERA_DIR:-/chimera/demo}
+APP=/Applications/DsiPad.app
+
+mkdir -p "$CH" /usr/lib/TweakInject "$APP"
+
+# 越狱环境必须重新签名，deb 解包会丢掉原来的签名信息
+if [ -x /usr/bin/ldid ]; then
+    ldid -S "$CH/dsipadd" 2>/dev/null || true
+    ldid -S /usr/lib/TweakInject/rdmfi.dylib 2>/dev/null || true
+    ldid -S "$APP/DsiPad" 2>/dev/null || true
+fi
+
+chmod 755 "$CH/dsipadd" "$APP/DsiPad"
+chmod 644 /usr/lib/TweakInject/rdmfi.dylib /usr/lib/TweakInject/rdmfi.plist \
+          "$APP/Info.plist" "$APP"/Icon*.png 2>/dev/null || true
+
+PL=/Library/LaunchDaemons/com.jamlee.dsipadd.plist
+launchctl unload "$PL" 2>/dev/null || true
+launchctl load -w "$PL" 2>/dev/null || true
+
+uicache --path "$APP" 2>/dev/null || uicache 2>/dev/null || true
+
+echo "DSiPad 已安装：守护进程 $(launchctl list | grep -c com.jamlee.dsipadd) 个，图标已刷新"
+exit 0

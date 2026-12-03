@@ -1,56 +1,130 @@
 # DSiPad
 
-把 PS4 / Xbox 等实体手柄，或者手机屏幕上的虚拟手柄，通过局域网送进越狱 iPad 上的 RetroArch，让模拟器认为是原生的 MFi 手柄。
+**Play arcade games on a 10-year-old jailbroken iPad with a real PS4 / Xbox controller — without buying an MFi pad.**
 
-一个仓库两半：**安卓端**（App + 原生转发器）抓手柄、管配置、发 UDP；**iPad 端**（注入模块）在 RetroArch 进程里伪造 `GCController`。中间只用局域网 UDP，手机不需要 root。
+English | [简体中文](README.zh-CN.md)
 
-- [中文说明](README.zh-CN.md)
-- [English README](README.en.md)
-- 协议与端口：[docs/protocol.md](docs/protocol.md)
-- 排障：[docs/troubleshooting.md](docs/troubleshooting.md)
-- 变更记录：[CHANGELOG.md](CHANGELOG.md)
+[![Platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android)](https://developer.android.com)
+[![iOS](https://img.shields.io/badge/iOS-12.x%20jailbroken-000000?logo=apple)](https://checkra.in)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-仓库里的 iOS 端由两部分组成，各自有单独的编译/安装说明：
+> Video walkthrough (Chinese, Bilibili): https://www.bilibili.com/video/BV1cD1aztEXS/
 
-- 界面 App：`ios/DsiPad/` —— 拉起 RetroArch、设备卡片、流量与延时
-- 数据面守护进程：`ios/dsipadd/` —— launchd 常驻，收包后分发到 rdmfi 与界面
+![Overview](docs/images/overview.png)
 
----
+## The problem
 
-## 快速上手（TL;DR）
+iOS 12 only accepts *official MFi* controllers over Bluetooth. A DualShock 4 needs iOS 13+. So an iPad mini 2 running 12.5.8 is stuck: the emulator works, the screen and speakers are great, and there is no way to plug in a normal controller.
 
-```powershell
-# 1) 构建并安装 App
-cd android; .\build.ps1
-adb install -r out\DSiPad.apk
+DSiPad routes around it. The pad plugs into an **Android phone**, the phone turns its input events into tiny UDP packets, and a **jailbreak tweak inside RetroArch** presents them as an MFi controller. The emulator never knows the pad is on another device.
 
-# 2) 推送并启动手机侧原生转发器（shell 身份，无需 root）
-adb push <交叉编译产物 ds4net> /data/local/tmp/ds4net
-adb shell chmod 755 /data/local/tmp/ds4net
+The phone does no rendering and no screen mirroring — it is a protocol translator. Latency depends only on the local Wi-Fi hop.
+
+## How it works
+
+![Architecture](docs/images/architecture.png)
+
+```
+DS4 (Bluetooth)  ─┐
+                  ├─▶ Android: ds4net ──UDP 9000──▶ iPad: dsipadd ─┬─▶ 9003 rdmfi ─▶ RetroArch
+Xbox 360 (USB)   ─┘    + DSiPad app                  (daemon)      └─▶ 9009 DsiPad UI
+```
+
+| Piece | Where | Role |
+|---|---|---|
+| `ds4net` | Android (adb, no root) | Reads `/dev/input/event*`, resolves a stable device id, assigns ports P1–P4, sends frames |
+| `DSiPad` app | Android | Bind the iPad address, port/mapping UI, pull-to-refresh |
+| `dsipadd` | iPad (LaunchDaemon) | Owns UDP 9000, fans out to `9003` (tweak) and `9009` (UI) |
+| `rdmfi` | iPad (injected into RetroArch) | Fakes a `GCController`, plus an on-screen latency bar |
+| `DsiPad.app` | iPad | Shows which pads are live, their port and RTT |
+
+Full packet formats and the control port are specified in [`docs/protocol.md`](docs/protocol.md).
+
+## Features
+
+- **Up to 4 pad sources → P1..P4**, physical or on-screen virtual pads, mixed freely.
+- **Stable identity**: DS4 resolved by Bluetooth MAC (`EVIOCGUNIQ`), Xbox 360 falls back to its device name; two pads of the same model get `#2`. Unplug, replug, move port — it is still the same pad, with the same mapping.
+- **No accidental output**: nothing is sent unless an iPad address is bound. The UI state and the wire state are the same thing.
+- **No start/stop button**: plug in, play. Pull down to re-scan pads.
+- **Per-port muting ("P empty")** and a 12-entry button remap, applied on the phone.
+- **Screen stays clean**: no overlay buttons drawn over the game; the injected controller is invisible to the emulator's UI.
+- Works with **no root** on the phone, and keeps sending after the phone screen turns off.
+
+## Requirements
+
+| | |
+|---|---|
+| iPad | iOS 12.x, **jailbroken** (tested: iPad mini 2 / iPad4,4 / 12.5.8 / Chimera 1.6.5) |
+| Emulator | RetroArch iOS (tested 1.22.2 build 497), FBNeo core |
+| Phone | Android 8.0+, **no root required** (tested: OPPO R17 Pro) |
+| Pads | DualShock 4 (Bluetooth) and/or Xbox 360 (USB OTG); anything exposing a Linux evdev gamepad node with a usable name |
+| Network | Both devices on the same LAN. No internet needed |
+
+## Install
+
+Step-by-step, both sides: **[docs/INSTALL.md](docs/INSTALL.md)** (English) · **[docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md)** (中文)
+
+Short version:
+
+```sh
+# iPad (over SSH, as root) — the .deb route
+dpkg -i dsipad_2.6.0_iphoneos-arm.deb
+
+# Android
+adb install -r DSiPad.apk
+adb push ds4net /data/local/tmp/ && adb shell chmod 755 /data/local/tmp/ds4net
 adb shell "cd /data/local/tmp && (setsid nohup ./ds4net > ds4net.log 2>&1 </dev/null &)"
 ```
 
-```sh
-# 3) iPad 侧（设备上执行）
-sh ios/install_v5.sh        # 编译 rdmfi.m → 备份旧版 → 安装
-sbreload; sleep 16; uiopen -b com.libretro.dist.RetroArch
+Prefer the tarball + script (`sh install_ipad.sh`) if you want to see each step; both routes and every prerequisite are covered in the install manual.
+
+Then: open DSiPad on the phone → **Scan for iPad on the LAN** → tap your iPad → connect the pad over Bluetooth or OTG. The card appears, and RetroArch sees a controller.
+
+## Repository layout
+
+```
+android/
+  app/            DSiPad Android app (Java, no Gradle — build.ps1 drives aapt/javac/d8)
+  native/         ds4net.c — the only native source, cross-compiled with the NDK
+  build.ps1       builds out/DSiPad.apk
+ios/
+  DsiPad/         the on-device UI app (Objective-C, build.sh compiles on device)
+  dsipadd/        the UDP fan-out daemon (C, LaunchDaemon plist included)
+  rdmfi.m         the tweak: fake GCController + latency HUD
+  install_v5.sh   builds and installs the tweak
+  install_ipad.sh installs the daemon, tweak and app in one shot
+packaging/
+  DEBIAN/         control + postinst/prerm for the jailbreak .deb
+  build_deb.py    packs the iPad binaries into dsipad_<ver>_iphoneos-arm.deb
+tools/
+  make_icons.py   regenerates every launcher icon from assets/icon-source.png
+docs/
+  protocol.md     authoritative packet + control-port spec
+  INSTALL*.md     installation manual
+  troubleshooting.md
+CHANGELOG.md
 ```
 
-然后蓝牙连上手柄，App 里会自动冒出一张手柄卡片，直接去玩。
+## FAQ
 
----
+**Does it need a jailbreak?** Yes, on the iPad. The tweak has to run inside RetroArch's process. The phone needs no root.
 
-## 已验证环境
+**Why not just use Bluetooth on the iPad?** iOS 12 has no DS4 driver. Only MFi-certified pads work, and those cost more than the iPad is worth.
 
-| 角色 | 具体设备 / 版本 |
-|---|---|
-| iPad | iPad mini 2（iPad4,4 / A7 / iOS 12.5.8 / Chimera 1.6.5 越狱） |
-| 模拟器 | RetroArch 1.22.2（build 497），核心 FBNeo |
-| 手机 | OPPO R17 Pro，Android 8.x，**未 root** |
-| 手柄 | PS4 DualShock 4（蓝牙），`/dev/input/event*` 名字 `Wireless Controller` |
+**Will the delay be noticeable?** It is one Wi-Fi hop plus a 30–60 Hz packet stream. In testing it sits in single-digit to low-tens of milliseconds on a clean 5 GHz network. Contention on 2.4 GHz is what hurts, not the phone's CPU.
 
----
+**Can I use it outside RetroArch?** The tweak is filtered to RetroArch only. Other apps would need their own filter and a controller-API shim.
 
-## 授权与致谢
+**Multiplayer?** Yes — up to four sources. The second player can be the on-screen pad on the phone.
 
-MIT，见 [LICENSE](LICENSE)。思路来自 RetroArch 的 `mfi_joypad` 驱动行为与 GameController 框架的通知机制，代码与文档均由本项目自行实现。
+More in [`docs/troubleshooting.md`](docs/troubleshooting.md).
+
+## Changelog & releases
+
+See [`CHANGELOG.md`](CHANGELOG.md). Release artefacts and notes live under **Releases**.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
+
+Not affiliated with Sony, Microsoft, Apple, or the RetroArch project. Controller and product names are trademarks of their owners, used here only to describe compatibility.

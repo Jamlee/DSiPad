@@ -41,6 +41,14 @@
 - `pad_thread` 改用局部 `pfd`，修掉点「忘记」时 `FD_SET(-1)` 触发 bionic `FORTIFY: FD_ISSET` abort 的崩溃。
 - 界面侧延时探针只探 3 秒内来过包的设备；整表全离线时空转，不再对离线格子每 0.5 秒打 `PING`。
 
+**打包与文档（首次公开发布）**
+
+- 新增 `.deb` 发行包：`packaging/` 里放 control、postinst、prerm，`build_deb.py` 打成 `dsipad_<ver>_iphoneos-arm.deb`，越狱设备上 `dpkg -i` 一行装完，装后自动签名、拉起守护进程、刷新图标。已在真机（iOS 12.5.8 / Chimera）实测通过。
+- 应用图标统一：安卓五个密度 `mipmap-ic_launcher`、iPad `Icon.png/@2x/@3x`，`tools/make_icons.py` 从同一张源图生成，manifest 首次带上 `android:icon`。
+- `build.ps1` 改为只清中间产物，不再删掉 `out/ds4net`；并显式 `-S app/res`，否则图标打不进包。
+- README 中英双语重写，安装手册拆成中英两份（`docs/INSTALL.md`、`docs/INSTALL.zh-CN.md`），iPad 端给出 deb / 脚本两条路径。
+- 删除 `ios/legacy/`（`recv9009` 退役留档），历史仍可在 git 里查到。
+
 ## 2026-12-02
 
 一天里把链路从头到尾捋了一遍：iPad 侧从「App 自己收包」改成「守护进程收包」，两端补齐了手柄识别、命名、卡片生死和延时显示。App 的 `versionName` 仍是 2.6（下面这些改动没跟着升号）。

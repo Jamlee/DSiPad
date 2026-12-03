@@ -22,11 +22,13 @@ if (-not (Test-Path $Jar)) {
 }
 if (-not (Test-Path $Jar)) { throw "找不到 android.jar" }
 
-Remove-Item -Recurse -Force $Out -ErrorAction SilentlyContinue
+# 只清构建中间件，保留手工放进去的 ds4net 等产物
+Remove-Item -Recurse -Force "$Out\gen", "$Out\classes", "$Out\dex" -ErrorAction SilentlyContinue
+Remove-Item -Force "$Out\app.apk", "$Out\app-aligned.apk" -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path "$Out\gen", "$Out\classes", "$Out\dex" | Out-Null
 
-# 1) 生成 R.java（当前没有 res，仍走一遍以兼容后续加资源）
-& "$Bt\aapt.exe" package -f -m -J "$Out\gen" -M "$App\AndroidManifest.xml" -I $Jar
+# 1) 生成 R.java
+& "$Bt\aapt.exe" package -f -m -J "$Out\gen" -M "$App\AndroidManifest.xml" -S "$App\res" -I $Jar
 
 # 2) 编译 Java
 $src = Get-ChildItem "$App\src" -Recurse -Filter *.java | ForEach-Object { $_.FullName }
@@ -42,7 +44,7 @@ if (-not (Test-Path "$Out\dex\classes.dex")) { throw "d8 未产出 classes.dex" 
 
 # 4) 打包
 Copy-Item "$Out\dex\classes.dex" "$Out\classes.dex" -Force
-& "$Bt\aapt.exe" package -f -M "$App\AndroidManifest.xml" -I $Jar -F "$Out\app.apk"
+& "$Bt\aapt.exe" package -f -M "$App\AndroidManifest.xml" -S "$App\res" -I $Jar -F "$Out\app.apk"
 Push-Location $Out
 & "$Bt\aapt.exe" add app.apk classes.dex | Out-Null
 Pop-Location
