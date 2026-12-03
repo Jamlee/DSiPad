@@ -111,6 +111,7 @@ typedef struct {
     volatile int   have;
     volatile int   reads;
     volatile int   pkts;
+    volatile time_t lastPkt;   /* 最后一次收到包的时间：用来收掉没人用的端口 */
 } RDPort;
 
 static RDPort gPorts[N_PORTS];
@@ -395,6 +396,19 @@ static void rd_post_connect(int p)
                                                         object:gCtls[p]];
 }
 
+/** 收掉一个端口的假手柄：先从列表里摘掉，再广播断开，RetroArch 才会删卡 */
+static void rd_post_disconnect(int p)
+{
+    id c = gCtls[p];
+    if (!c) return;
+    gCtls[p] = nil;
+    RDLog("[v5] 收掉 P%d 假手柄（端口空闲）", p + 1);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"GCControllerDidDisconnectNotification"
+                                                            object:c];
+    });
+}
+
 /* ---------------- UDP ---------------- */
 static void rd_fire_pause(int p)
 {
@@ -601,6 +615,7 @@ static void rd_udp_thread(void)
         s->lx = lx; s->ly = ly; s->rx = rx; s->ry = ry;
         s->l2 = l2; s->r2 = r2;
         s->have = 1;
+        s->lastPkt = time(NULL);
         int cnt = ++s->pkts;
 
         /* 首次收到该端口的包 → 创建手柄并通知 RetroArch */
@@ -649,6 +664,17 @@ static void rd_watchdog(void)
         for (int p = 0; p < N_PORTS; p++) {
             if (gPorts[p].have) any = 1;
         }
+
+        /* 端口没人用了：把假手柄收掉并通知断开，免得 RetroArch
+           里一直挂着空端口（P1 留着不删，它是常驻的那只） */
+        for (int p = 1; p < N_PORTS; p++) {
+            if (!gCtls[p]) continue;
+            if (gPorts[p].have && time(NULL) - gPorts[p].lastPkt > 8) {
+                gPorts[p].have = 0;
+                rd_post_disconnect(p);
+            }
+        }
+
         if (!any) continue;
 
         int stall = 1, tot = 0;
@@ -717,7 +743,9 @@ static void rdmfi_init(void)
         gUseFake = 1;
         /* 关键：RetroArch 的 mfi 驱动在初始化时缓存控制器列表，
            等首包才创建就太晚了，所以启动先把 P1/P2 建出来并反复补通知 */
-        for (int p = 0; p < 2; p++) {
+        /* 只预建 P1：多建的端口 RetroArch 会当成「多了个手柄」，
+           真的插第二只时再按首包新建（见收包处） */
+        for (int p = 0; p < 1; p++) {
             if (!gCtls[p]) {
                 gCtls[p] = [[RDController alloc] initPort:p];
                 RDLog("[v5] 启动预建 P%d 假手柄", p + 1);
@@ -727,10 +755,9 @@ static void rdmfi_init(void)
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
                 rd_post_connect(0);
-                rd_post_connect(1);
             });
         }
-        RDLog("[v5] fake 已启用（预建 P1/P2）");
+        RDLog("[v5] fake 已启用（预建 P1，其余端口按首包新建）");
         rd_spawn(rd_watchdog);
         rd_hud_start();
     } else {
