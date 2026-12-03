@@ -77,8 +77,6 @@ adb push ds4net /data/local/tmp/ && adb shell chmod 755 /data/local/tmp/ds4net
 adb shell "cd /data/local/tmp && (setsid nohup ./ds4net > ds4net.log 2>&1 </dev/null &)"
 ```
 
-Prefer the tarball + script (`sh install_ipad.sh`) if you want to see each step; both routes and every prerequisite are covered in the install manual.
-
 Then: open DSiPad on the phone → **Scan for iPad on the LAN** → tap your iPad → connect the pad over Bluetooth or OTG. The card appears, and RetroArch sees a controller.
 
 ## Repository layout
