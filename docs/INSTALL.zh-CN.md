@@ -11,10 +11,10 @@ iPad 一条命令，手机两条，装完就能玩。
 
 ## 1. iPad：装 deb
 
-把 `dsipad_2.6.0_iphoneos-arm.deb` 传到 iPad，执行：
+把 `dsipad_2.7.0_iphoneos-arm.deb` 传到 iPad，执行：
 
 ```sh
-dpkg -i dsipad_2.6.0_iphoneos-arm.deb
+dpkg -i dsipad_2.7.0_iphoneos-arm.deb
 ```
 
 守护进程、RetroArch 插件、卡片界面一次装齐，自动签名、自动启动。也可以直接丢进 Sileo / Filza 点安装。

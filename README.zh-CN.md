@@ -70,7 +70,7 @@ Xbox 360（USB）┘    + DSiPad App            （守护进程）   └─▶ 9
 
 ```sh
 # iPad（SSH 上以 root 执行）—— deb 一步装
-dpkg -i dsipad_2.6.0_iphoneos-arm.deb
+dpkg -i dsipad_2.7.0_iphoneos-arm.deb
 
 # 安卓
 adb install -r DSiPad.apk
