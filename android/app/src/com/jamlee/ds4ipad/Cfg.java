@@ -36,6 +36,9 @@ public class Cfg {
     public String ipadName() { return sp.getString("ipadName", ""); }
     public void setIpadName(String v) { sp.edit().putString("ipadName", v == null ? "" : v).apply(); }
 
+    /** 地址是否已绑定：扫描/手填界面就是没绑，这时不该往任何 iPad 推数据 */
+    public boolean isBound() { String n = ipadName(); return n != null && n.length() > 0; }
+
     public int port() { return sp.getInt("port", 9000); }
     public void setPort(int v) { sp.edit().putInt("port", v).apply(); }
 
@@ -222,19 +225,31 @@ public class Cfg {
 
     /* ---------------- 下发原生端 ---------------- */
 
-    public String nativeConf() {
+    public String nativeConf() { return nativeConf(false); }
+
+    /**
+     * @param withPorts 是否连「这台设备该在哪一位」一起下发。
+     *   只有用户亲手在界面上移动手柄时才传 true；改映射、静音、开关、刷新后的
+     *   自动回写一律传 false，端口字段填 0 表示「别动」。
+     *   否则 App 本地那份可能过期的端口会把手柄从刚设好的位置拽回去，
+     *   表现就是「P1 设成 P3，过一会儿自己又变回 P1」。
+     */
+    public String nativeConf(boolean withPorts) {
         StringBuilder sb = new StringBuilder();
         sb.append("IP=").append(ip()).append(";PORT=").append(port())
           .append(";TIMEOUT=").append(timeout())
-          .append(";RUN=").append(running() ? 1 : 0);
+          .append(";RUN=").append(running() ? 1 : 0)
+          /* 只认「地址绑没绑」：界面还停在扫描/手填时 BOUND=0，原生端就不往 iPad 推 */
+          .append(";BOUND=").append(isBound() ? 1 : 0);
         Set<String> seen = new HashSet<>();
         for (int i = 0; i < MAXP; i++) {
             String id = physId(i);
             if (id != null && !seen.add(id)) id = null;
             String nm = id == null ? null : nameOf(id);
+            int pt = (id == null || !withPorts) ? 0 : i + 1;
             sb.append(";DEV").append(i).append("ID=").append(id == null ? "" : id)
               .append(";DEV").append(i).append("NAME=").append(nm == null ? "" : nm)
-              .append(";DEV").append(i).append("PORT=").append(id == null ? 0 : i + 1);
+              .append(";DEV").append(i).append("PORT=").append(pt);
             sb.append(";MUTE").append(i).append('=').append(muted(i) ? 1 : 0);
         }
         int on = 0;
