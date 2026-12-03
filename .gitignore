@@ -16,3 +16,6 @@ android/ds4ipad.jks.bak
 # stray device dumps
 *.dylib
 *.dylib.v4.bak
+
+# release artifacts (generated)
+dist/

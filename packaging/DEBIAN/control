@@ -1,0 +1,15 @@
+Package: com.jamlee.dsipad
+Name: DSiPad
+Version: {{VERSION}}
+Architecture: iphoneos-arm
+Description: 手机当无线手柄桥，让老 iPad 跑街机模拟器
+ DSiPad 把安卓手机变成手柄接收端：DS4（蓝牙）与 Xbox 360（USB）接到手机上，
+ 手机经 Wi-Fi 把输入推给 iPad，RetroArch 里就出现一个标准 MFi 手柄。
+ 本包含三部分：dsipadd 守护进程、rdmfi 注入插件、DsiPad 卡片界面。
+Homepage: https://github.com/Jamlee/DSiPad
+Maintainer: Jamlee <jamlee@users.noreply.github.com>
+Author: Jamlee
+Section: Tweaks
+Priority: optional
+Depends: firmware (>= 12.0), mobilesubstrate
+Installed-Size: {{SIZE}}

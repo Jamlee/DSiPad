@@ -1,0 +1,6 @@
+#!/bin/sh
+# 卸载前：先停守护进程，避免文件被占用
+PL=/Library/LaunchDaemons/com.jamlee.dsipadd.plist
+launchctl unload "$PL" 2>/dev/null || true
+killall dsipadd 2>/dev/null || true
+exit 0
