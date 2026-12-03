@@ -64,6 +64,33 @@ public class Cfg {
         sp.edit().putString("nm_" + id, name == null ? id : name).apply();
     }
 
+    /**
+     * 老数据迁移：以前 own 里存的是名字（那时还没有 id），现在这台设备有了真 id（MAC），
+     * 就把「名字当 id」的那条旧记录并到真 id 名下，别让同一支手柄在表里存两份。
+     * 端口归属、关闭名单一起搬过去；名字相同的其它真 id 记录（另一支同款）不动。
+     */
+    public void migrateLegacy(String id, String name) {
+        if (id == null || id.isEmpty() || name == null || name.isEmpty() || id.equals(name)) return;
+        setName(id, name);
+        int has = portOf(id);          /* 真 id 已经有自己的端口了 */
+        SharedPreferences.Editor e = null;
+        for (int p = 0; p < MAXP; p++) {
+            String o = owner(p);
+            if (!("phys:" + name).equals(o)) continue;
+            if (e == null) e = sp.edit();
+            /* 真 id 已经有位置：旧名字那条直接删掉，别让一台设备占两个端口 */
+            e.putString("own" + p, has > 0 && has != p + 1 ? "" : "phys:" + id);
+            if (has == 0) has = p + 1;
+        }
+        Set<String> off = offIds();
+        if (off.remove(name)) {
+            off.add(id);
+            if (e == null) e = sp.edit();
+            e.putStringSet("offids", off);
+        }
+        if (e != null) e.apply();
+    }
+
     /* ---------------- 端口归属 ---------------- */
 
     public String owner(int p) { return sp.getString("own" + p, ""); }

@@ -291,6 +291,32 @@ static int port_for_name(const char *name)
     return 0;
 }
 
+/* 写一条设备记录：一支手柄在表里只能有一条。
+   清除三类旧记录后再写：同 id 的、同一支的"老名字记录"（id 空或 id 就是名字）、
+   占着同一端口的。老版本按名字存过一条，新版本又按 MAC 存一条，
+   两支"双胞胎"会让端口在 P1/P3 之间来回跳，iPad 一直在删卡建卡 */
+static void dev_bind(const char *id, const char *name, int port)
+{
+    if (!id || !id[0] || port < 1 || port > MAXP) return;
+    int slot = -1;
+    for (int i = 0; i < MAXP; i++) {
+        int sameId = gDevId[i][0] && !strcmp(gDevId[i], id);
+        int legacy = (!gDevId[i][0] || (gDevName[i][0] && !strcmp(gDevId[i], gDevName[i])))
+                     && gDevName[i][0] && name && name[0] && !strcmp(gDevName[i], name);
+        int samePort = gDevPort[i] == port;
+        if (sameId || legacy || samePort) {
+            gDevId[i][0] = 0;
+            gDevName[i][0] = 0;
+            gDevPort[i] = 0;
+        }
+        if (slot < 0 && !gDevId[i][0]) slot = i;
+    }
+    if (slot < 0) slot = 0;
+    snprintf(gDevId[slot], sizeof(gDevId[slot]), "%s", id);
+    if (name) snprintf(gDevName[slot], sizeof(gDevName[slot]), "%s", name);
+    gDevPort[slot] = port;
+}
+
 static int id_is_off(const char *id, const char *name)
 {
     for (int i = 0; i < gOffCnt; i++) {
@@ -301,8 +327,10 @@ static int id_is_off(const char *id, const char *name)
 }
 
 /* 端口变了立刻告诉 iPad "这一格搬走了"，让它当场删旧卡，
-   不用等 3 秒离线判定（否则同一支手柄会短暂出现两张卡） */
-static void notify_moved(const char *name, int oldPort, int newPort)
+   不用等 3 秒离线判定（否则同一支手柄会短暂出现两张卡）。
+   尾巴带的是设备 id 而不是名字：iPad 的卡片键就是 id，按 id 删才不会删错卡
+   （同型号两支手柄名字一模一样） */
+static void notify_moved(const char *name, const char *id, int oldPort, int newPort)
 {
     if (gSock < 0 || oldPort < 1) return;
     struct sockaddr_in to;
@@ -310,9 +338,10 @@ static void notify_moved(const char *name, int oldPort, int newPort)
     to.sin_family = AF_INET;
     to.sin_port = htons(gPort);
     inet_pton(AF_INET, gIP, &to.sin_addr);
-    char b[160];
+    char b[192];
+    const char *tag = (id && id[0]) ? id : name;
     int n = snprintf(b, sizeof(b), "MOVED %d %d K %s",
-                     oldPort - 1, (newPort >= 1 ? newPort - 1 : -1), name);
+                     oldPort - 1, (newPort >= 1 ? newPort - 1 : -1), tag);
     sendto(gSock, b, n, 0, (struct sockaddr *)&to, sizeof(to));
     logf("通知 iPad：%s 从 P%d 搬走（新位置 P%d）", name, oldPort, newPort);
 }
@@ -514,13 +543,16 @@ static void *monitor_thread(void *arg)
             snprintf(p->path, sizeof(p->path), "%s", paths[i]);
             snprintf(p->name, sizeof(p->name), "%s", names[i]);
             snprintf(p->id, sizeof(p->id), "%s", ids[i]);
-            /* 认设备只认 id；老配置里只有名字，第一次靠名字认回来并补写 id */
+            /* 认设备只认 id；老配置里只有名字，第一次靠名字认回来并就地补写 id
+               （补写是把那条老记录改造成 id 记录，不是再加一条） */
             p->port = port_for_id(p->id);
             if (p->port == 0) {
                 p->port = port_for_name(p->name);
-                if (p->port > 0)
+                if (p->port > 0) {
+                    dev_bind(p->id, p->name, p->port);
                     logf("%s 是旧配置里的设备，按名字认回到 P%d（补写 id=%s）",
                          p->name, p->port, p->id);
+                }
             }
             /* 配置里没有这个手柄（比如刚插上的 Xbox），就地占一个没人用的端口，
                否则它会一直"等待分配端口"、一个包都不发 */
@@ -531,6 +563,7 @@ static void *monitor_thread(void *arg)
                         used[gPads[s].port] = 1;
                 for (int q = 1; q <= MAXP; q++)
                     if (!used[q]) { p->port = q; break; }
+                if (p->port > 0) dev_bind(p->id, p->name, p->port);
             }
 
             load_abs(fd, ABS_X,  &p->ax);
@@ -565,7 +598,10 @@ static void *monitor_thread(void *arg)
                 if (gPads[s].present) { n++; idx = s; }
             if (n == 1 && idx >= 0 && gPads[idx].port != 1) {
                 logf("%s 是唯一在线手柄，端口 %d → 1", gPads[idx].name, gPads[idx].port);
-                notify_moved(gPads[idx].name, gPads[idx].port, 1);
+                notify_moved(gPads[idx].name, gPads[idx].id, gPads[idx].port, 1);
+                /* 绑定表跟着改：否则下一轮 port_for_id 又把它拽回原端口，
+                   iPad 就会一直收到"P3→P1/P1→P3"，卡片反复删了又建 */
+                dev_bind(gPads[idx].id, gPads[idx].name, 1);
                 gPads[idx].port = 1;
             }
         }
@@ -692,6 +728,7 @@ static void config_apply(const char *text)
     pthread_mutex_lock(&gCfgLock);
     gOffCnt = 0;                       /* conf 是全量，每次重来，避免关掉的手柄"复活" */
     memset(gOffName, 0, sizeof(gOffName));
+    memset(gOffId, 0, sizeof(gOffId));
     char *save = NULL;
     for (char *tok = strtok_r(buf, ";", &save); tok; tok = strtok_r(NULL, ";", &save)) {
         while (*tok == ' ') tok++;
@@ -735,7 +772,6 @@ static void config_apply(const char *text)
                        &gMap[p][8], &gMap[p][9], &gMap[p][10], &gMap[p][11]);
         }
     }
-    config_save();
 
     /* 已在线的设备按新表重新分配端口；被用户关掉的当场释放 */
     for (int s = 0; s < MAXP; s++) {
@@ -748,13 +784,54 @@ static void config_apply(const char *text)
         }
         int np = port_for_id(p->id);
         if (np == 0) np = port_for_name(p->name);
-        if (np != p->port) {
+        if (np == 0) {
+            /* 表里没有它（App 重装过、或老数据里没这条）：留在这个端口并补一条记录，
+               否则会被踢成"未分配"，iPad 那张卡就一直灰着 */
+            np = p->port;
+            if (np >= 1) dev_bind(p->id, p->name, np);
+        }
+        if (np >= 1 && np != p->port) {
             p->pkts = 0;
             logf("%s 端口 %d → %d", p->name, p->port, np);
-            notify_moved(p->name, p->port, np);
+            notify_moved(p->name, p->id, p->port, np);
             p->port = np;
         }
     }
+
+    /* 收敛绑定表：一条记录就代表一台设备。
+       App 那边的老数据里可能留着"phys:名字"和"phys:MAC"两条指向同一支手柄，
+       App 全量下发后表里就会出现双胞胎，端口在两条之间来回摆 */
+    {
+        char kId[MAXP][64], kNm[MAXP][96];
+        int  kPort[MAXP];
+        int  kn = 0;
+        for (int s = 0; s < MAXP && kn < MAXP; s++) {
+            Pad *p = &gPads[s];
+            if (!p->present || p->port < 1) continue;
+            snprintf(kId[kn], sizeof(kId[kn]), "%s", p->id);
+            snprintf(kNm[kn], sizeof(kNm[kn]), "%s", p->name);
+            kPort[kn] = p->port;
+            kn++;
+        }
+        for (int i = 0; i < MAXP && kn < MAXP; i++) {
+            if (!gDevId[i][0] && !gDevName[i][0]) continue;
+            int dup = 0;
+            for (int k = 0; k < kn; k++)
+                if ((gDevId[i][0] && !strcmp(kId[k], gDevId[i])) ||
+                    (gDevName[i][0] && !strcmp(kNm[k], gDevName[i]))) { dup = 1; break; }
+            if (dup) continue;
+            snprintf(kId[kn], sizeof(kId[kn]), "%s", gDevId[i]);
+            snprintf(kNm[kn], sizeof(kNm[kn]), "%s", gDevName[i]);
+            kPort[kn] = gDevPort[i];
+            kn++;
+        }
+        for (int i = 0; i < MAXP; i++) { gDevId[i][0] = 0; gDevName[i][0] = 0; gDevPort[i] = 0; }
+        for (int k = 0; k < kn; k++) {
+            const char *id = kId[k][0] ? kId[k] : kNm[k];
+            dev_bind(id, kNm[k], kPort[k]);
+        }
+    }
+    config_save();
     pthread_mutex_unlock(&gCfgLock);
 }
 

@@ -335,32 +335,38 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         });
         return;
     }
-    /* 安卓主动通知"这一格搬走了"：换端口时立刻删旧卡，不等 3 秒离线判定 */
+    /* 安卓主动通知"这一格搬走了"：换端口时立刻删旧卡，不等 3 秒离线判定。
+       尾巴是设备 id（新版）或名字（老版）。卡片键是 K:<id>，跟端口无关，
+       所以这里主要是清掉历史残卡（老键 pad%dK、名字当 id 的老卡） */
     if (strncmp(buf, "MOVED ", 6) == 0) {
-        int a = -1, b = -1;
+        int a = -1, b = -1, used = 0;
         char sc = 'K';
-        if (sscanf(buf, "MOVED %d %d %c", &a, &b, &sc) >= 2 && a >= 0 && a < 8) {
-            if (sc == 'V') return;      /* 屏幕手柄身份固定，换位不换卡 */
-            sc = 'K';
-            char kb[16];
-            snprintf(kb, sizeof(kb), "pad%d%c", a, sc);
-            NSString *key = [NSString stringWithUTF8String:kb];
-            NSString *newKey = nil;
-            if (b >= 0 && b < 8) {
-                char nb[16];
-                snprintf(nb, sizeof(nb), "pad%d%c", b, sc);
-                newKey = [NSString stringWithUTF8String:nb];
-            }
-            dispatch_async(dispatch_get_main_queue(), ^{
-                /* 旧卡的数据整条丢掉；新位置由随后的数据包重新建卡（含名字） */
-                if (gDevices[key]) {
-                    [gDevices removeObjectForKey:key];
-                    logLine([NSString stringWithFormat:T(@"%@ 搬家，删旧卡（新位置 %@）",
-                                                        @"%@ moved, old card dropped (now %@)"),
-                             key, newKey ?: T(@"无", @"none")]);
-                }
-            });
+        int got = sscanf(buf, "MOVED %d %d %c %n", &a, &b, &sc, &used);
+        if (got < 2 || a < 0 || a >= 8) return;
+        if (got >= 3 && sc == 'V') return;      /* 屏幕手柄身份固定，换位不换卡 */
+        char tail[128];
+        tail[0] = 0;
+        if (got >= 3 && used > 0 && used < n) {
+            snprintf(tail, sizeof(tail), "%s", buf + used);
+            size_t tl = strlen(tail);
+            while (tl > 0 && (tail[tl-1] == ' ' || tail[tl-1] == '\r' || tail[tl-1] == '\n')) tail[--tl] = 0;
         }
+        NSString *rid = tail[0] ? [NSString stringWithUTF8String:tail] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSMutableArray *keys = [NSMutableArray array];
+            [keys addObject:[NSString stringWithFormat:@"pad%dK", a]];
+            if (rid) {
+                [keys addObject:[NSString stringWithFormat:@"K:%@", rid]];
+                [keys addObject:rid];           /* 老版把名字当 id，键就是名字 */
+            }
+            for (NSString *key in keys) {
+                if (!gDevices[key]) continue;
+                [gDevices removeObjectForKey:key];
+                logLine([NSString stringWithFormat:T(@"%@ 搬家，删旧卡（新位置 P%d）",
+                                                    @"%@ moved, old card dropped (now P%d)"),
+                         key, (b >= 0 && b < 8) ? b + 1 : 0]);
+            }
+        });
         return;
     }
     if (strncmp(buf, "DS4P ", 5) != 0) return;   /* 杂包不建卡（守护进程会镜像所有流量） */
@@ -1123,8 +1129,8 @@ static void startListener(void) {
     [self.emptyWrap addSubview:self.emptyLabel];
 
     self.emptyHint = [[UILabel alloc] initWithFrame:CGRectMake(0, 242, w, 18)];
-    self.emptyHint.text = T(@"UDP 9009 · 收到首个报文后自动出现",
-                            @"UDP 9009 · appears after the first packet");
+    self.emptyHint.text = T(@"安卓端发来第一个报文后自动出现",
+                            @"appears after the first packet from Android");
     self.emptyHint.textAlignment = NSTextAlignmentCenter;
     self.emptyHint.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
     self.emptyHint.textColor = [UIColor colorWithWhite:0.4 alpha:1];

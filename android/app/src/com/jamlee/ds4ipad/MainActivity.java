@@ -1003,6 +1003,8 @@ public class MainActivity extends Activity {
                 String name = kv.getValue();
                 String id = idByPort.get(kv.getKey());
                 if (id == null || id.isEmpty()) id = name;
+                /* 老数据里这台设备是按名字存的，现在拿到真 id 就并过来，只留一条 */
+                cfg.migrateLegacy(id, name);
                 cfg.setName(id, name);
                 live.add(id);
                 seen.put(id, now);
