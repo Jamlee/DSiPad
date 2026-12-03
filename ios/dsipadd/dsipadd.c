@@ -191,8 +191,11 @@ int main(void) {
     setsockopt(s, SOL_SOCKET, SO_RCVBUF, &rcv, sizeof rcv);
     struct sockaddr_in a; memset(&a, 0, sizeof a);
     a.sin_family = AF_INET; a.sin_port = htons(9000); a.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (bind(s, (struct sockaddr *)&a, sizeof a) != 0) { L("bind 9000 失败 errno=%d", errno); return 2; }
-    L("dsipadd 启动 pid=%d 监听 9000 → 9003(rdmfi) + 9009(DsiPad)", getpid());
+    if (bind(s, (struct sockaddr *)&a, sizeof a) != 0) { L("bind 0.0.0.0:9000 失败 errno=%d", errno); return 2; }
+    /* 对外这一路才是真正的入口：安卓按 192.168.31.x:9000 发过来，
+       9003/9009 都是本机回环，别把两者混在一起写，排查时会看错方向 */
+    L("dsipadd 启动 pid=%d : 监听 0.0.0.0:9000 ← 安卓，转发 127.0.0.1:9003(rdmfi) + 127.0.0.1:9009(DsiPad)",
+      getpid());
 
     int f = socket(AF_INET, SOCK_DGRAM, 0);
     struct sockaddr_in ra, ui; memset(&ra, 0, sizeof ra); memset(&ui, 0, sizeof ui);
