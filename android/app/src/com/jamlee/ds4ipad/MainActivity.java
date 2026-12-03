@@ -703,7 +703,10 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 4; i++) {
             String o = cfg.owner(i);
             String who;
-            if (o.isEmpty()) who = L.s("空闲", "Free");
+            /* 这一位已经被置空（P空）：在「指到哪一位」的列表里它就是空的，
+               手柄名只挂在下面 P空 那一行，不能再在这里挂一份 */
+            if (cfg.muted(i)) who = L.s("空闲", "Free");
+            else if (o.isEmpty()) who = L.s("空闲", "Free");
             else if ("virt".equals(o)) who = L.s("虚拟手柄", "On-screen");
             else who = cfg.nameOf(o.substring(5));
             labels[i] = "P" + (i + 1) + "　" + who;
