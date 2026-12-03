@@ -11,8 +11,12 @@ import java.util.Set;
 /**
  * 设置全部落 SharedPreferences。
  *
- * 端口归属（P1–P4 互斥）：own0..own3 = "" | "phys:<手柄名>" | "virt"。
- * 实体手柄按「名字」记配置，同名即同一份配置，拔掉再插回来端口和映射都还在。
+ * 端口归属（P1–P4 互斥）：own0..own3 = "" | "phys:<设备id>" | "virt"。
+ *
+ * 设备 id 来自原生端：蓝牙手柄是 uniq（MAC），读不到 uniq 的退回名字，
+ * 同型号多支再排 name#2、name#3。名字只用来显示，配端口、判断在线、
+ * 记映射都用 id —— 所以换个 USB 口、拔插几次，还是同一台设备。
+ * 老数据里 own 存的是名字，读取时当 id 用，天然兼容（id 就等于名字）。
  */
 public class Cfg {
     public static final int MAXP = 4;
@@ -47,6 +51,19 @@ public class Cfg {
     public boolean running() { return sp.getBoolean("running", true); }
     public void setRunning(boolean v) { sp.edit().putBoolean("running", v).apply(); }
 
+    /* ---------------- 设备 id ↔ 名字 ---------------- */
+
+    /** id 对应的显示名；没登记过就认为 id 本身就是名字（老数据） */
+    public String nameOf(String id) {
+        if (id == null) return null;
+        return sp.getString("nm_" + id, id);
+    }
+
+    public void setName(String id, String name) {
+        if (id == null) return;
+        sp.edit().putString("nm_" + id, name == null ? id : name).apply();
+    }
+
     /* ---------------- 端口归属 ---------------- */
 
     public String owner(int p) { return sp.getString("own" + p, ""); }
@@ -55,32 +72,43 @@ public class Cfg {
         sp.edit().putString("own" + p, v == null ? "" : v).apply();
     }
 
-    /** 该端口的实体手柄名；不是实体返回 null */
-    public String physName(int p) {
+    /** 该端口的实体手柄 id；不是实体返回 null */
+    public String physId(int p) {
         String o = owner(p);
         return o.startsWith("phys:") ? o.substring(5) : null;
     }
 
+    /** 该端口的实体手柄显示名；不是实体返回 null */
+    public String physName(int p) {
+        String id = physId(p);
+        return id == null ? null : nameOf(id);
+    }
+
     public boolean virt(int p) { return "virt".equals(owner(p)); }
 
-    /** 手柄名当前占用的端口，1..4；0 = 未分配 */
-    public int portOf(String name) {
+    /** 设备当前占用的端口，1..4；0 = 未分配。参数可以是 id，也可以是名字 */
+    public int portOf(String idOrName) {
+        if (idOrName == null) return 0;
         for (int p = 0; p < MAXP; p++) {
-            String n = physName(p);
-            if (n != null && n.equals(name)) return p + 1;
+            String id = physId(p);
+            if (id == null) continue;
+            if (id.equals(idOrName) || nameOf(id).equals(idOrName)) return p + 1;
         }
         return 0;
     }
 
-    /** 把实体手柄绑到 port（1..4）：同名旧位与目标位上的旧主人一起让位，即互斥 */
-    public void bind(String name, int port) {
-        String target = "phys:" + name;
+    /** 把设备绑到 port（1..4）：同一 id 旧位与目标位上的旧主人一起让位，即互斥 */
+    public void bind(String id, String name, int port) {
+        setName(id, name);
+        String target = "phys:" + id;
         for (int p = 0; p < MAXP; p++) {
-            String o = owner(p);
-            if (o.equals(target)) setOwner(p, "");
+            if (owner(p).equals(target)) setOwner(p, "");
         }
-        setOwner(port - 1, target);
+        if (port >= 1 && port <= MAXP) setOwner(port - 1, target);
     }
+
+    /** 老签名：只有名字时把它当 id 用（兼容老调用点） */
+    public void bind(String name, int port) { bind(name, name, port); }
 
     public int freePort() {
         for (int p = 0; p < MAXP; p++)
@@ -88,14 +116,14 @@ public class Cfg {
         return 0;
     }
 
-    /** 自愈：同一支实体手柄若占了多个端口，只留端口号最小的那个，其余清空 */
+    /** 自愈：同一台设备若占了多个端口，只留端口号最小的那个，其余清空 */
     public void dedupeOwners() {
         Set<String> seen = new HashSet<>();
         SharedPreferences.Editor e = null;
         for (int p = 0; p < MAXP; p++) {
-            String n = physName(p);
-            if (n == null) continue;
-            if (!seen.add(n)) {
+            String id = physId(p);
+            if (id == null) continue;
+            if (!seen.add(id)) {
                 if (e == null) e = sp.edit();
                 e.putString("own" + p, "");
             }
@@ -108,18 +136,41 @@ public class Cfg {
     }
 
     /* ---------------- 显式关闭 ----------------
-       "关掉就是关掉"：名字进 offSet 后，原生端扫到它也不打开、不独占、不发包，
+       "关掉就是关掉"：id 进 offSet 后，原生端扫到它也不打开、不独占、不发包，
        也不参与自动分配；卡片上留一条灰的，点「恢复」才回来。 */
-    public Set<String> offNames() {
-        return new HashSet<>(sp.getStringSet("offnames", new HashSet<String>()));
+    public Set<String> offIds() {
+        return new HashSet<>(sp.getStringSet("offids", new HashSet<String>()));
     }
 
-    public boolean isOff(String name) { return offNames().contains(name); }
+    public Set<String> offNames() {
+        Set<String> out = new HashSet<>();
+        for (String id : offIds()) out.add(nameOf(id));
+        return out;
+    }
 
-    public void setOff(String name, boolean off) {
-        Set<String> s = offNames();
-        if (off) s.add(name); else s.remove(name);
-        sp.edit().putStringSet("offnames", s).apply();
+    public boolean isOffId(String id, String name) {
+        Set<String> s = offIds();
+        if (id != null && s.contains(id)) return true;
+        if (name == null) return false;
+        for (String o : s) if (nameOf(o).equals(name)) return true;
+        return false;
+    }
+
+    public boolean isOff(String idOrName) {
+        return isOffId(idOrName, idOrName);
+    }
+
+    /** 老签名：按名字关闭，id 也用名字（老数据路径） */
+    public void setOff(String name, boolean off) { setOffId(name, name, off); }
+
+    public void setOffId(String id, String name, boolean off) {
+        if (id == null) return;
+        if (off) setName(id, name);
+        Set<String> s = offIds();
+        if (off) s.add(id); else s.remove(id);
+        /* 老数据里按名字存的那条一并清掉，避免同一台设备出现两条关闭记录 */
+        if (name != null && !name.equals(id)) s.remove(name);
+        sp.edit().putStringSet("offids", s).apply();
     }
 
     /** 虚拟手柄占的端口列表（1..4，可以多个） */
@@ -130,8 +181,7 @@ public class Cfg {
     }
 
     /* ---------------- 按端口静音 ----------------
-       跟"关闭手柄"不同：手柄照抓、安卓本地照用，只是这个位不推给 iPad。
-       用途是安卓上还有别的活要干（比如自用），暂时别让 iPad 接到。 */
+       跟"关闭手柄"不同：手柄照抓、安卓本地照用，只是这个位不推给 iPad。 */
     public boolean muted(int p) { return sp.getBoolean("mute" + p, false); }
 
     public void setMuted(int p, boolean v) { sp.edit().putBoolean("mute" + p, v).apply(); }
@@ -148,20 +198,21 @@ public class Cfg {
         sb.append("IP=").append(ip()).append(";PORT=").append(port())
           .append(";TIMEOUT=").append(timeout())
           .append(";RUN=").append(running() ? 1 : 0);
-        /* 同一支手柄只认第一个槽：历史数据可能让同名出现在两个端口上，
-           原生端按名字取第一个匹配，多出来的槽纯属噪音（曾经因此改端口没反应） */
         Set<String> seen = new HashSet<>();
         for (int i = 0; i < MAXP; i++) {
-            String n = physName(i);
-            if (n != null && !seen.add(n)) n = null;
-            sb.append(";DEV").append(i).append("NAME=").append(n == null ? "" : n)
-              .append(";DEV").append(i).append("PORT=").append(n == null ? 0 : i + 1);
+            String id = physId(i);
+            if (id != null && !seen.add(id)) id = null;
+            String nm = id == null ? null : nameOf(id);
+            sb.append(";DEV").append(i).append("ID=").append(id == null ? "" : id)
+              .append(";DEV").append(i).append("NAME=").append(nm == null ? "" : nm)
+              .append(";DEV").append(i).append("PORT=").append(id == null ? 0 : i + 1);
             sb.append(";MUTE").append(i).append('=').append(muted(i) ? 1 : 0);
         }
         int on = 0;
-        for (String n : offNames()) {
+        for (String id : offIds()) {
             if (on >= 8) break;
-            sb.append(";OFF").append(on).append('=').append(n);
+            sb.append(";OFF").append(on).append("ID=").append(id);
+            sb.append(";OFF").append(on).append('=').append(nameOf(id));
             on++;
         }
         for (int i = 0; i < MAXP; i++)
@@ -172,8 +223,9 @@ public class Cfg {
     /** 用于判断界面是否需要重建 */
     public String signature() {
         StringBuilder sb = new StringBuilder();
-        for (int p = 0; p < MAXP; p++) sb.append(owner(p)).append(muted(p) ? "m|" : "|");
-        for (String n : offNames()) sb.append("off:").append(n).append('|');
+        for (int p = 0; p < MAXP; p++)
+            sb.append(owner(p)).append('/').append(physName(p)).append(muted(p) ? "m|" : "|");
+        for (String id : offIds()) sb.append("off:").append(id).append('|');
         return sb.toString();
     }
 }
