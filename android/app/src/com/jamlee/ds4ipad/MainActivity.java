@@ -56,6 +56,8 @@ public class MainActivity extends Activity {
     private final Map<String, Long> offOnlineSince = new HashMap<>();
     /** 卡片状态文字，key = "phys:<名>" / "virt:<port>" */
     private final Map<String, TextView> stateViews = new HashMap<>();
+    /** 卡片左下角那个「P1 / P空」小按钮：静音时它自己变成 P空，状态位只管在不在线 */
+    private final Map<String, TextView> portViews = new HashMap<>();
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     private String lastSig = "";
@@ -338,6 +340,7 @@ public class MainActivity extends Activity {
         refreshBound();
         /* 地址解绑了，原生端立刻停止推送：界面上只剩扫描/手填，就不该再有手柄在往 iPad 走 */
         pushConf(false);
+        dot.setTextColor(Ui.WARN);   /* 状态点当场变黄，不用等下一轮 PING */
     }
 
     /** 手填地址后先问一句 WHOAMI，回了才认 */
@@ -555,6 +558,7 @@ public class MainActivity extends Activity {
         if (!sig.toString().equals(lastSig)) {
             lastSig = sig.toString();
             stateViews.clear();
+            portViews.clear();
             padsBox.removeAllViews();
             for (Entry e : list) padsBox.addView(buildCard(e));
         }
@@ -566,16 +570,22 @@ public class MainActivity extends Activity {
                 st.setText(L.s("已关闭", "Closed"));
                 st.setTextColor(Ui.SUB);
             } else if (e.virt) {
-                boolean m = cfg.muted(e.port - 1);
-                st.setText(m ? L.s("P空", "P empty") : L.s("屏幕", "On-screen"));
-                st.setTextColor(m ? Ui.WARN : Ui.ACCENT);
+                st.setText(L.s("屏幕", "On-screen"));
+                st.setTextColor(Ui.ACCENT);
             } else if (e.online) {
-                boolean m = cfg.muted(e.port - 1);
-                st.setText(m ? L.s("P空", "P empty") : L.s("在线", "Online"));
-                st.setTextColor(m ? Ui.WARN : Ui.GOOD);
+                st.setText(L.s("在线", "Online"));
+                st.setTextColor(Ui.GOOD);
             } else {
                 st.setText(L.s("离线", "Offline"));
                 st.setTextColor(Ui.SUB);
+            }
+            /* 这一位被置空（P空）时，标签直接写在左下角那个小按钮上，
+               右边只回答「在不在线」，两件事别挤在同一个位置 */
+            TextView pv = portViews.get(key(e));
+            if (pv != null && !e.off) {
+                boolean m = cfg.muted(e.port - 1);
+                pv.setText(m ? L.s("P空", "P empty") : ("P" + e.port));
+                pv.setTextColor(m ? Ui.WARN : Ui.ACCENT);
             }
         }
         empty.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
@@ -613,11 +623,13 @@ public class MainActivity extends Activity {
         foot.setPadding(0, Ui.dp(this, 10), 0, 0);
 
         if (!e.off) {
-            TextView chip = Ui.button(this, "P" + e.port, false);
-            chip.setTextColor(Ui.ACCENT);
+            boolean mutedHere = cfg.muted(e.port - 1);
+            TextView chip = Ui.button(this, mutedHere ? L.s("P空", "P empty") : ("P" + e.port), false);
+            chip.setTextColor(mutedHere ? Ui.WARN : Ui.ACCENT);
             chip.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { showPortDialog(e); }
             });
+            portViews.put(key(e), chip);
             foot.addView(chip, new LinearLayout.LayoutParams(Ui.dp(this, 64), Ui.dp(this, 36)));
 
             TextView map = Ui.button(this, L.s("⚙ 映射", "⚙ Map"), false);
@@ -981,7 +993,10 @@ public class MainActivity extends Activity {
         refreshing = false;
         alive = txt != null && txt.contains("run=1");
         /* 转发永远开着（接上手柄就转发），这里只看原生端在不在 */
-        dot.setTextColor(alive ? Ui.GOOD : 0xFF39414F);
+        /* 地址还没绑（界面停在扫描/手填）= 这台机当前没在用：黄灯；
+           绑好了再看原生端在不在：绿 / 灰 */
+        if (!cfg.isBound()) dot.setTextColor(Ui.WARN);
+        else dot.setTextColor(alive ? Ui.GOOD : 0xFF39414F);
 
         if (txt != null) {
             long now = System.currentTimeMillis();
