@@ -132,16 +132,21 @@ sbreload; sleep 16; uiopen -b com.libretro.dist.RetroArch
 
 Tap the `Px` badge on a card to open the P1–P4 ownership list. One port belongs to exactly one card at a time; the previous owner yields immediately (a physical pad then finds another free slot).
 
-### Start / Stop
+### When does it actually push?
 
-The top button is a toggle:
+There is no start/stop. Plug the pad in and it works; the only thing that decides whether anything is sent is **whether the iPad address is bound**:
 
-| State | Label | Behaviour |
-|---|---|---|
-| Forwarding | 停止 / Stop | `EVIOCGRAB 0` right away — the pad goes back to the system and can drive the Android UI; UDP stops |
-| Stopped | 启动 / Start | Re-grabs the pad and resumes forwarding |
+| UI state | Behaviour |
+|---|---|
+| "扫描局域网里的 iPad" or the manual address field is visible | nothing is sent at all, not even names |
+| an iPad is bound | frames are pushed normally |
+| "重设" pressed | stops immediately, status dot turns amber |
 
-Any other change (port swap, mapping edit, card add/remove) also pushes the whole config, so you rarely need this button twice.
+The dot follows the same rule: amber = no address bound (this phone is idle), green = bound and daemon alive, grey = bound but daemon not running.
+
+### Forget a pad
+
+✕ on a card sends `FORGET <id>` to Android: that record, its port slot and its mapping are deleted together. Reconnecting later registers a new pad. This is irreversible and different from "close for now".
 
 ### Mapping
 
@@ -149,13 +154,13 @@ Each card's `⚙ 映射` opens a 12-entry table: RetroPad target ← source. The
 
 ### Logs
 
-The dot next to the title is the daemon heartbeat (green = forwarding, yellow = stopped, grey = not running). ⚙ → "查看运行日志" tails the last 40 lines kept in the daemon's ring buffer.
+⚙ → "查看运行日志" tails the last 40 lines kept in the daemon's ring buffer (one forwarding summary every 500 frames).
 
 ## Config and protocol
 
-- Phone config: `/data/local/tmp/ds4ipad.conf` (`IP`, `PORT`, `TIMEOUT`, `RUN`, `DEVnNAME`, `DEVnPORT`, `MAPn`)
+- Phone config: `/data/local/tmp/ds4ipad.conf` (`IP`, `PORT`, `TIMEOUT`, `RUN`, `BOUND`, `DEVnNAME`, `DEVnID`, `DEVnPORT`, `OFFn`, `MUTEn`, `MAPn`)
 - Data port: `<iPad>:9000`, one text line per frame, `DS4P ...`
-- Control port: `127.0.0.1:9101`, verbs `PING` / `CONF` / `LOG` / `SAVE`
+- Control port: `127.0.0.1:9101`, verbs `PING` / `CONF` / `LOG` / `SAVE` / `SCAN` / `PROBE` / `FORGET <id>`
 
 Field-by-field details in [docs/protocol.md](docs/protocol.md).
 
