@@ -708,7 +708,10 @@ public class MainActivity extends Activity {
             else who = cfg.nameOf(o.substring(5));
             labels[i] = "P" + (i + 1) + "　" + who;
         }
-        labels[4] = L.s("P空", "P empty");
+        /* 和上面四条同一个样式：位号 + 名字。P空 也是「这一位给谁」，得写明是哪支手柄指空 */
+        String self = e.virt ? L.s("虚拟手柄", "On-screen")
+                             : (e.name == null || e.name.length() == 0 ? L.s("空闲", "Free") : e.name);
+        labels[4] = L.s("P空", "P empty") + "　" + self;
         new AlertDialog.Builder(this)
                 .setTitle(e.virt ? L.s("虚拟手柄指到哪一位", "Move on-screen pad to")
                                  : (L.zh() ? "「" + e.name + "」指到哪一位" : "Move " + e.name + " to"))
