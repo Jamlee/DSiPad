@@ -1,6 +1,7 @@
 package com.jamlee.ds4ipad;
 
 import android.content.Context;
+import android.graphics.Color;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -41,7 +42,7 @@ public class PullRefresh extends FrameLayout {
         addView(head, new LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(c, 48)));
 
         addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        setBackgroundColor(Ui.BG);
+        setBackgroundColor(Color.TRANSPARENT);
     }
 
     public void setListener(Listener l) { listener = l; }

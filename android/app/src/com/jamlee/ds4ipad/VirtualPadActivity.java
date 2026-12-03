@@ -41,8 +41,8 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        getWindow().setStatusBarColor(0xFF07090C);
-        getWindow().setNavigationBarColor(0xFF07090C);
+        getWindow().setStatusBarColor(0xFF171121);
+        getWindow().setNavigationBarColor(0xFF171121);
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                 | View.SYSTEM_UI_FLAG_FULLSCREEN
@@ -58,7 +58,12 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
         udpPort = c.port();
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(0xFF07090C);
+        /* 深紫渐变底：纯黑太死，压一层竖向渐变让键帽浮起来 */
+        android.graphics.drawable.GradientDrawable bgG =
+                new android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                        new int[]{0xFF2C2144, 0xFF1C142B, 0xFF100B1A});
+        root.setBackground(bgG);
 
         PadView pad = new PadView(this, this);
         root.addView(pad, new FrameLayout.LayoutParams(
@@ -71,7 +76,7 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
         bar.setGravity(android.view.Gravity.CENTER);
 
         L.init(c.lang());
-        final TextView modeBtn = Ui.button(this, L.s("摇杆", "Stick"), false);
+        final TextView modeBtn = glassBtn(L.s("摇杆", "Stick"));
         modeBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 int m = pad.getMode() == PadView.MODE_STICK ? PadView.MODE_DPAD : PadView.MODE_STICK;
@@ -80,7 +85,7 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
             }
         });
 
-        TextView exit = Ui.button(this, L.s("退出", "Exit"), false);
+        TextView exit = glassBtn(L.s("退出", "Exit"));
         exit.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { finish(); }
         });
@@ -101,6 +106,24 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
 
         setContentView(root);
         startSender();
+    }
+
+    /** 顶部那两颗小按钮：深色玻璃胶囊，别在游戏画面上晃眼 */
+    private TextView glassBtn(String label) {
+        TextView v = new TextView(this);
+        v.setText(label);
+        v.setTextSize(14);
+        v.setTextColor(0xFFF3EAFE);
+        v.setGravity(android.view.Gravity.CENTER);
+        v.setTypeface(null, android.graphics.Typeface.BOLD);
+        android.graphics.drawable.GradientDrawable g =
+                new android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                        new int[]{0x40FFFFFF, 0x14FFFFFF});
+        g.setCornerRadius(Ui.dp(this, 22));
+        g.setStroke(Math.max(1, Ui.dp(this, 1)), 0x59FFFFFF);
+        v.setBackground(g);
+        return v;
     }
 
     @Override

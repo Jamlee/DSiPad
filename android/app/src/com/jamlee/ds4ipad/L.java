@@ -14,6 +14,8 @@ public class L {
         mode = (lang == null || lang.isEmpty()) ? AUTO : lang;
     }
 
+    public static String mode() { return mode; }
+
     public static boolean zh() {
         if (ZH.equals(mode)) return true;
         if (EN.equals(mode)) return false;

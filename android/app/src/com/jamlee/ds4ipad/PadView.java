@@ -3,9 +3,12 @@ package com.jamlee.ds4ipad;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RadialGradient;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -13,13 +16,16 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 全屏虚拟手柄：右侧 ○△□✕、上方 L1/R1、下方 START/SELECT。
+ * 全屏虚拟手柄：右侧 ○△□✕、左上 L1、右上 R1、下方 START/SELECT。
  * 左侧是「摇杆 / 十字」二选一的操控区，由顶部切换按钮决定当前用哪个。
  *
- * 摇杆手感（王者荣耀式）：
+ * 手感（王者荣耀式）：
  * 1. 按下即定位，底盘跟着手指走；
  * 2. 认领后绑定 pointerId，滑出圆圈也不脱离；
  * 3. 越界只限幅，不回弹归零；死区按合向量扣。
+ *
+ * 皮肤：每个键一个主题色，静止时是半透明玻璃，按下时整颗亮起来并带光晕，
+ * 像手游里的技能键。所有渐变在尺寸确定后建一次并缓存，onDraw 里不再 new 对象。
  */
 public class PadView extends View {
 
@@ -38,18 +44,23 @@ public class PadView extends View {
 
     private static final float DEAD = 0.12f;
 
+    /* 四个面键各一个主题色：绿 / 红 / 蓝 / 紫，跟手游技能键一个路子 */
+    private static final int C_TRI = 0xFF3DDC97;
+    private static final int C_O   = 0xFFFF5E6E;
+    private static final int C_X   = 0xFF4C9BFF;
+    private static final int C_SQ  = 0xFFB57CFF;
+    private static final int C_STICK = 0xFFA98CFF;
+    private static final int C_MAIN = 0xFFFF8FBE;
+
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint icon = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint grad = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
-
-    /* 绘制用画笔全部预分配：onDraw 里每帧 new Paint 会持续制造垃圾，
-       60fps 下每秒几百个对象，GC 停顿直接表现为摇杆发滞 */
-    private final Paint faceFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint faceStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint arrow = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint knob = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint knobRing = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF arcRect = new RectF();
 
     /* 摇杆脏区：MOVE 只刷这一块，不再整屏重绘 */
     private final RectF dirty = new RectF();
@@ -68,6 +79,15 @@ public class PadView extends View {
     private final RectF[] face = new RectF[4];
     private final RectF l1 = new RectF(), r1 = new RectF();
     private final RectF start = new RectF(), sel = new RectF();
+    private final int[] faceColor = {C_TRI, C_O, C_X, C_SQ};
+
+    /* 尺寸一变就作废，onDraw 里首次用到时重建 */
+    private Shader[] faceOff, faceOn;
+    private Shader headOff, headOn;
+    private Shader pillL1Off, pillL1On, pillR1Off, pillR1On;
+    private Shader pillSelOff, pillSelOn, pillStartOff, pillStartOn;
+    private final RectF pillGlow = new RectF();
+    private float unit = 1f;
 
     private Listener listener;
     private int bits, hatX, hatY;
@@ -78,8 +98,11 @@ public class PadView extends View {
         listener = l;
         text.setColor(0xFFFFFFFF);
         text.setTextAlign(Paint.Align.CENTER);
+        icon.setColor(0xFFFFFFFF);
+        icon.setTextAlign(Paint.Align.CENTER);
         stroke.setStyle(Paint.Style.STROKE);
-        stroke.setColor(0x99FFFFFF);
+        line.setStyle(Paint.Style.STROKE);
+        line.setStrokeCap(Paint.Cap.ROUND);
         setBackgroundColor(Color.TRANSPARENT);
     }
 
@@ -103,8 +126,10 @@ public class PadView extends View {
     @Override
     protected void onSizeChanged(int w, int h, int ow, int oh) {
         float u = (float) h;
+        unit = u;
         text.setTextSize(u * 0.070f);
-        stroke.setStrokeWidth(u * 0.007f);
+        stroke.setStrokeWidth(u * 0.0055f);
+        line.setStrokeWidth(u * 0.006f);
 
         stickR = u * 0.170f;
         stickHomeX = w * 0.180f;
@@ -118,33 +143,105 @@ public class PadView extends View {
         zoneR = w * 0.46f;
         zoneB = h * 0.94f;
 
-        dpadR = u * 0.200f;
+        dpadR = u * 0.195f;
         dpadX = w * 0.180f;
         dpadY = h * 0.52f;
 
-        float br = u * 0.088f;
-        float off = u * 0.185f;
+        float br = u * 0.086f;
+        float off = u * 0.180f;
         float cx = w * 0.825f, cy = h * 0.56f;
         face[BIT_TRI] = box(cx, cy - off, br);
         face[BIT_O]   = box(cx + off, cy, br);
         face[BIT_X]   = box(cx, cy + off, br);
         face[BIT_SQ]  = box(cx - off, cy, br);
 
-        float bw = u * 0.20f, bh = u * 0.115f;
-        l1.set(w * 0.10f - bw / 2, h * 0.07f, w * 0.10f + bw / 2, h * 0.07f + bh);
-        r1.set(w * 0.94f - bw / 2, h * 0.07f, w * 0.94f + bw / 2, h * 0.07f + bh);
+        float bw = u * 0.215f, bh = u * 0.108f;
+        l1.set(w * 0.105f - bw / 2, h * 0.06f, w * 0.105f + bw / 2, h * 0.06f + bh);
+        r1.set(w * 0.945f - bw / 2, h * 0.06f, w * 0.945f + bw / 2, h * 0.06f + bh);
 
-        float sw = u * 0.165f, sh = u * 0.098f;
-        sel.set(w * 0.375f - sw / 2, h * 0.90f - sh / 2, w * 0.375f + sw / 2, h * 0.90f + sh / 2);
-        start.set(w * 0.555f - sw / 2, h * 0.90f - sh / 2, w * 0.555f + sw / 2, h * 0.90f + sh / 2);
+        float sw = u * 0.205f, sh = u * 0.088f;
+        sel.set(w * 0.375f - sw / 2, h * 0.905f - sh / 2, w * 0.375f + sw / 2, h * 0.905f + sh / 2);
+        start.set(w * 0.555f - sw / 2, h * 0.905f - sh / 2, w * 0.555f + sw / 2, h * 0.905f + sh / 2);
+
+        faceOff = null; faceOn = null; headOff = null; headOn = null;
     }
 
     private RectF box(float cx, float cy, float r) {
         return new RectF(cx - r, cy - r, cx + r, cy + r);
     }
 
+    /* ---------------- 颜色小工具（只在建设渐变时用，不进 onDraw 热路径） ---------------- */
+
+    private static int withA(int c, int a) {
+        return (c & 0x00FFFFFF) | ((a & 0xFF) << 24);
+    }
+
+    /** k>0 往白里混，k<0 往黑里混 */
+    private static int shade(int c, float k) {
+        int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+        if (k >= 0) {
+            r += (255 - r) * k; g += (255 - g) * k; b += (255 - b) * k;
+        } else {
+            r += r * k; g += g * k; b += b * k;
+        }
+        return 0xFF000000 | ((int) r << 16) | ((int) g << 8) | (int) b;
+    }
+
+    private void ensureShaders() {
+        if (faceOff != null && faceOn != null && headOff != null) return;
+
+        faceOff = new Shader[4];
+        faceOn = new Shader[4];
+        for (int i = 0; i < 4; i++) {
+            RectF r = face[i];
+            if (r == null) continue;
+            float rad = r.width() / 2f, cx = r.centerX(), cy = r.centerY() - rad * 0.34f;
+            int c = faceColor[i];
+            faceOff[i] = new RadialGradient(cx, cy, rad * 1.30f,
+                    new int[]{withA(shade(c, 0.20f), 135), withA(c, 88), withA(shade(c, -0.22f), 62)},
+                    new float[]{0f, 0.60f, 1f}, Shader.TileMode.CLAMP);
+            faceOn[i] = new RadialGradient(cx, cy, rad * 1.30f,
+                    new int[]{shade(c, 0.42f), c, shade(c, -0.32f)},
+                    new float[]{0f, 0.58f, 1f}, Shader.TileMode.CLAMP);
+        }
+
+        float kr = stickR * 0.30f;
+        headOff = new RadialGradient(stickHomeX, stickHomeY - kr * 0.42f, kr * 1.35f,
+                new int[]{withA(shade(C_STICK, 0.30f), 210), withA(C_STICK, 170), withA(shade(C_STICK, -0.42f), 175)},
+                new float[]{0f, 0.62f, 1f}, Shader.TileMode.CLAMP);
+        headOn = new RadialGradient(stickHomeX, stickHomeY - kr * 0.42f, kr * 1.35f,
+                new int[]{shade(C_STICK, 0.52f), C_STICK, shade(C_STICK, -0.40f)},
+                new float[]{0f, 0.60f, 1f}, Shader.TileMode.CLAMP);
+
+        pillL1Off = makePillGrad(l1, false);       pillL1On = makePillGrad(l1, true);
+        pillR1Off = makePillGrad(r1, false);       pillR1On = makePillGrad(r1, true);
+        pillSelOff = makePillGrad(sel, false);     pillSelOn = makePillGrad(sel, true);
+        pillStartOff = makePillGrad(start, false); pillStartOn = makePillGrad(start, true);
+    }
+
+    /** 胶囊的渐变：上下打的竖线，按下走粉紫 */
+    private Shader makePillGrad(RectF r, boolean on) {
+        if (r == null || r.width() <= 0) return null;
+        return new LinearGradient(r.left, r.top, r.left, r.bottom,
+                on ? new int[]{shade(C_MAIN, 0.34f), C_MAIN, 0xFFA98CFF}
+                   : new int[]{0x38FFFFFF, 0x18FFFFFF, 0x0DFFFFFF},
+                on ? new float[]{0f, 0.58f, 1f} : new float[]{0f, 0.55f, 1f},
+                Shader.TileMode.CLAMP);
+    }
+
+    /** 绘制时按矩形取缓存好的渐变 */
+    private Shader pillShader(RectF r, boolean on) {
+        if (r == l1) return on ? pillL1On : pillL1Off;
+        if (r == r1) return on ? pillR1On : pillR1Off;
+        if (r == sel) return on ? pillSelOn : pillSelOff;
+        if (r == start) return on ? pillStartOn : pillStartOff;
+        return makePillGrad(r, on);
+    }
+
     @Override
     protected void onDraw(Canvas c) {
+        ensureShaders();
+
         if (mode == MODE_STICK) drawStick(c);
         else drawDpadPad(c);
 
@@ -159,52 +256,124 @@ public class PadView extends View {
         drawPill(c, start, "START", isOn(BIT_START));
     }
 
+    /* ---------------- 摇杆 ---------------- */
+
     private void drawStick(Canvas c) {
         boolean held = stickPtr >= 0;
         float bx = held ? stickOX : stickHomeX;
         float by = held ? stickOY : stickHomeY;
 
+        /* 底盘：深色玻璃 + 细内环 + 四向刻度 */
         fill.setStyle(Paint.Style.FILL);
-        fill.setColor(held ? 0x18FFFFFF : 0x10FFFFFF);
+        fill.setShader(null);
+        fill.setColor(held ? 0x26FFFFFF : 0x14FFFFFF);
         c.drawCircle(bx, by, stickR, fill);
-        stroke.setStyle(Paint.Style.STROKE);
-        stroke.setColor(held ? 0xBBFFFFFF : 0x99FFFFFF);
-        c.drawCircle(bx, by, stickR, stroke);
-        c.drawCircle(bx, by, stickR * 0.55f, stroke);
 
-        float kx = bx + lx * stickR * 0.62f;
-        float ky = by + ly * stickR * 0.62f;
+        line.setColor(held ? 0x66FFFFFF : 0x40FFFFFF);
+        line.setStrokeWidth(unit * 0.0045f);
+        c.drawCircle(bx, by, stickR, line);
+        line.setColor(held ? 0x40FFFFFF : 0x26FFFFFF);
+        c.drawCircle(bx, by, stickR * 0.60f, line);
 
-        if (held) {
-            stroke.setColor(0x554C8DFF);
-            c.drawLine(bx, by, kx, ky, stroke);
-            stroke.setColor(0xBBFFFFFF);
+        line.setStrokeWidth(unit * 0.006f);
+        line.setColor(held ? 0x55FFFFFF : 0x30FFFFFF);
+        for (int i = 0; i < 4; i++) {
+            double a = Math.PI / 2 * i;
+            float x1 = bx + (float) Math.cos(a) * stickR * 0.78f;
+            float y1 = by + (float) Math.sin(a) * stickR * 0.78f;
+            float x2 = bx + (float) Math.cos(a) * stickR * 0.92f;
+            float y2 = by + (float) Math.sin(a) * stickR * 0.92f;
+            c.drawLine(x1, y1, x2, y2, line);
         }
 
-        Paint knobP = knob;
-        knobP.setStyle(Paint.Style.FILL);
-        knobP.setColor(0xFF4C8DFF);
-        c.drawCircle(kx, ky, stickR * 0.30f, knobP);
-        knobRing.setStyle(Paint.Style.STROKE);
-        knobRing.setStrokeWidth(stroke.getStrokeWidth());
-        knobRing.setColor(0xFF8FBEFF);
-        c.drawCircle(kx, ky, stickR * 0.30f, knobRing);
+        /* 摇杆头：跟手走，渐变 + 高光 + 外圈光晕 */
+        float kx = bx + lx * stickR * 0.62f;
+        float ky = by + ly * stickR * 0.62f;
+        float kr = stickR * 0.31f;
+
+        if (held) {
+            glow.setStyle(Paint.Style.FILL);
+            glow.setColor(withA(C_STICK, 46));
+            c.drawCircle(kx, ky, kr * 1.55f, glow);
+            glow.setColor(withA(C_STICK, 60));
+            c.drawCircle(kx, ky, kr * 1.22f, glow);
+        }
+
+        grad.setStyle(Paint.Style.FILL);
+        grad.setShader(held ? headOn : headOff);
+        c.drawCircle(kx, ky, kr, grad);
+        grad.setShader(null);
+
+        line.setStrokeWidth(unit * 0.005f);
+        line.setColor(held ? 0xCCFFFFFF : 0x88FFFFFF);
+        c.drawCircle(kx, ky, kr, line);
+
+        /* 顶部一小段高光弧，塑料感来源 */
+        arcRect.set(kx - kr * 0.66f, ky - kr * 0.72f, kx + kr * 0.66f, ky + kr * 0.50f);
+        line.setStrokeWidth(unit * 0.0075f);
+        line.setColor(held ? 0x77FFFFFF : 0x3DFFFFFF);
+        c.drawArc(arcRect, -168, 156, false, line);
     }
 
+    /* ---------------- 十字 ---------------- */
+
+    private final RectF dArc = new RectF();
+
+    /** 十字：一圈圆环切成四段扇形，按哪段哪段亮 —— 比四个方块拼十字干净 */
     private void drawDpadPad(Canvas c) {
-        fill.setStyle(Paint.Style.FILL);
-        fill.setColor(0x14FFFFFF);
-        c.drawCircle(dpadX, dpadY, dpadR, fill);
-        stroke.setStyle(Paint.Style.STROKE);
-        stroke.setColor(0x99FFFFFF);
-        c.drawCircle(dpadX, dpadY, dpadR, stroke);
+        float rm = dpadR * 0.62f;
+        float w = dpadR * 0.50f;
 
-        drawDpad(c, DPAD_UP);
-        drawDpad(c, DPAD_DOWN);
-        drawDpad(c, DPAD_LEFT);
-        drawDpad(c, DPAD_RIGHT);
+        line.setStyle(Paint.Style.STROKE);
+        line.setStrokeCap(Paint.Cap.BUTT);
+        line.setStrokeWidth(w);
+        line.setColor(0x12FFFFFF);
+        c.drawCircle(dpadX, dpadY, rm, line);
+
+        dArc.set(dpadX - rm, dpadY - rm, dpadX + rm, dpadY + rm);
+        drawSeg(c, DPAD_UP, 270);
+        drawSeg(c, DPAD_RIGHT, 0);
+        drawSeg(c, DPAD_DOWN, 90);
+        drawSeg(c, DPAD_LEFT, 180);
     }
 
+    private void drawSeg(Canvas c, int code, float mid) {
+        boolean on = hatOn(code);
+        float w = dpadR * 0.50f;
+        float sweep = 70f;
+
+        line.setStyle(Paint.Style.STROKE);
+        line.setStrokeCap(Paint.Cap.BUTT);
+
+        if (on) {
+            line.setStrokeWidth(w * 1.38f);
+            line.setColor(withA(C_MAIN, 42));
+            c.drawArc(dArc, mid - sweep / 2, sweep, false, line);
+        }
+        line.setStrokeWidth(w);
+        line.setColor(on ? withA(C_MAIN, 235) : 0x1FFFFFFF);
+        c.drawArc(dArc, mid - sweep / 2, sweep, false, line);
+
+        /* 弧中央的小箭头，朝外指 */
+        double a = Math.toRadians(mid);
+        float px = dpadX + (float) Math.cos(a) * dpadR * 0.62f;
+        float py = dpadY + (float) Math.sin(a) * dpadR * 0.62f;
+        float t = dpadR * 0.135f;
+
+        c.save();
+        c.translate(px, py);
+        c.rotate(mid - 270);
+        path.reset();
+        path.moveTo(0, -t);
+        path.lineTo(t * 0.80f, t * 0.62f);
+        path.lineTo(-t * 0.80f, t * 0.62f);
+        path.close();
+        arrowPaint().setStyle(Paint.Style.FILL);
+        arrowPaint().setShader(null);
+        arrowPaint().setColor(on ? 0xFFFFFFFF : 0xB3FFFFFF);
+        c.drawPath(path, arrowPaint());
+        c.restore();
+    }
     private boolean isOn(int bit) { return ((bits >> bit) & 1) != 0; }
 
     private boolean hatOn(int code) {
@@ -214,61 +383,110 @@ public class PadView extends View {
         return hatX > 0;
     }
 
-    private void drawDpad(Canvas c, int code) {
-        boolean on = hatOn(code);
-        float r = dpadR * 0.86f;
-        float t = dpadR * 0.30f;
-        float px, py, rot;
-        if (code == DPAD_UP)         { px = dpadX; py = dpadY - r * 0.5f; rot = 0; }
-        else if (code == DPAD_DOWN)  { px = dpadX; py = dpadY + r * 0.5f; rot = 180; }
-        else if (code == DPAD_LEFT)  { px = dpadX - r * 0.5f; py = dpadY; rot = 270; }
-        else                         { px = dpadX + r * 0.5f; py = dpadY; rot = 90; }
 
-        c.save();
-        c.translate(px, py);
-        c.rotate(rot);
-        path.reset();
-        path.moveTo(0, -t);
-        path.lineTo(t * 0.72f, t * 0.55f);
-        path.lineTo(-t * 0.72f, t * 0.55f);
-        path.close();
+    private final Paint arrowP = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        arrow.setStyle(Paint.Style.FILL);
-        arrow.setAntiAlias(true);
-        arrow.setColor(on ? 0xFF4C8DFF : 0x77FFFFFF);
-        c.drawPath(path, arrow);
-        c.restore();
-    }
+    private Paint arrowPaint() { return arrowP; }
+
+    /* ---------------- 面键 ---------------- */
 
     private void drawFace(Canvas c, int bit, String label) {
         RectF r = face[bit];
+        if (r == null) return;
         boolean on = isOn(bit);
-        faceFill.setStyle(Paint.Style.FILL);
-        faceFill.setColor(on ? 0xFF4C8DFF : 0x1AFFFFFF);
-        c.drawOval(r, faceFill);
-        faceStroke.setStyle(Paint.Style.STROKE);
-        faceStroke.setStrokeWidth(stroke.getStrokeWidth());
-        faceStroke.setColor(on ? 0xFF8FBEFF : 0x99FFFFFF);
-        c.drawOval(r, faceStroke);
+        float rad = r.width() / 2f;
+        int col = faceColor[bit];
 
-        text.setTextSize(r.height() * 0.5f);
-        c.drawText(label, r.centerX(), r.centerY() + text.getTextSize() * 0.34f, text);
+        /* 按下：两圈同色淡光当光晕（比 BlurMaskFilter 稳，硬件加速下有效） */
+        if (on) {
+            glow.setStyle(Paint.Style.FILL);
+            glow.setColor(withA(col, 34));
+            c.drawCircle(r.centerX(), r.centerY(), rad * 1.42f, glow);
+            glow.setColor(withA(col, 52));
+            c.drawCircle(r.centerX(), r.centerY(), rad * 1.16f, glow);
+        }
+
+        grad.setStyle(Paint.Style.FILL);
+        grad.setShader(on ? faceOn[bit] : faceOff[bit]);
+        c.drawOval(r, grad);
+        grad.setShader(null);
+
+        line.setStrokeWidth(on ? unit * 0.0075f : unit * 0.0055f);
+        line.setColor(on ? 0xF2FFFFFF : 0x66FFFFFF);
+        c.drawOval(r, line);
+
+        /* 顶部高光弧 */
+        arcRect.set(r.left + rad * 0.26f, r.top + rad * 0.20f,
+                r.right - rad * 0.26f, r.bottom - rad * 0.34f);
+        line.setStrokeWidth(unit * 0.0075f);
+        line.setColor(on ? 0xAAFFFFFF : 0x38FFFFFF);
+        c.drawArc(arcRect, -170, 160, false, line);
+
+        /* 符号不再用字体画：△○✕□ 在同一字号下体积差很多，看着歪。
+           这里按同一个外接尺寸手绘，线宽一致，四颗键才齐 */
+        drawGlyph(c, bit, r.centerX(), r.centerY(), rad * 1.04f,
+                on ? 0xFFFFFFFF : 0xD9FFFFFF);
     }
+
+    private final RectF gRect = new RectF();
+
+    private void drawGlyph(Canvas c, int bit, float cx, float cy, float s, int color) {
+        line.setStyle(Paint.Style.STROKE);
+        line.setStrokeCap(Paint.Cap.ROUND);
+        line.setStrokeJoin(Paint.Join.ROUND);
+        line.setStrokeWidth(s * 0.125f);
+        line.setColor(color);
+
+        if (bit == BIT_O) {
+            c.drawCircle(cx, cy, s * 0.395f, line);
+        } else if (bit == BIT_SQ) {
+            float h = s * 0.385f;
+            gRect.set(cx - h, cy - h, cx + h, cy + h);
+            float rr = s * 0.12f;
+            c.drawRoundRect(gRect, rr, rr, line);
+        } else if (bit == BIT_TRI) {
+            path.reset();
+            path.moveTo(cx, cy - s * 0.415f);
+            path.lineTo(cx + s * 0.415f, cy + s * 0.345f);
+            path.lineTo(cx - s * 0.415f, cy + s * 0.345f);
+            path.close();
+            c.drawPath(path, line);
+        } else {
+            float d = s * 0.365f;
+            c.drawLine(cx - d, cy - d, cx + d, cy + d, line);
+            c.drawLine(cx + d, cy - d, cx - d, cy + d, line);
+        }
+        line.setStrokeCap(Paint.Cap.BUTT);
+    }
+    /* ---------------- 胶囊键 ---------------- */
 
     private void drawPill(Canvas c, RectF r, String label, boolean on) {
         float rad = r.height() / 2f;
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(on ? 0xFF4C8DFF : 0x1AFFFFFF);
-        c.drawRoundRect(r, rad, rad, p);
-        Paint s = new Paint(Paint.ANTI_ALIAS_FLAG);
-        s.setStyle(Paint.Style.STROKE);
-        s.setStrokeWidth(stroke.getStrokeWidth());
-        s.setColor(on ? 0xFF8FBEFF : 0x99FFFFFF);
-        c.drawRoundRect(r, rad, rad, s);
+        Shader s = pillShader(r, on);
+        if (s == null) return;
 
-        text.setTextSize(r.height() * 0.42f);
-        c.drawText(label, r.centerX(), r.centerY() + text.getTextSize() * 0.34f, text);
+        if (on) {
+            pillGlow.set(r.left - rad * 0.22f, r.top - rad * 0.22f,
+                    r.right + rad * 0.22f, r.bottom + rad * 0.22f);
+            glow.setStyle(Paint.Style.FILL);
+            glow.setColor(withA(C_MAIN, 40));
+            c.drawRoundRect(pillGlow, rad * 1.2f, rad * 1.2f, glow);
+        }
+
+        grad.setStyle(Paint.Style.FILL);
+        grad.setShader(s);
+        c.drawRoundRect(r, rad, rad, grad);
+        grad.setShader(null);
+
+        line.setStrokeWidth(unit * 0.005f);
+        line.setColor(on ? 0xCCFFFFFF : 0x59FFFFFF);
+        c.drawRoundRect(r, rad, rad, line);
+
+        text.setTextSize(r.height() * 0.34f);
+        text.setColor(on ? 0xFFFFFFFF : 0xE6FFFFFF);
+        text.setFakeBoldText(true);
+        c.drawText(label, r.centerX(), r.centerY() + text.getTextSize() * 0.35f, text);
+        text.setFakeBoldText(false);
     }
 
     @Override

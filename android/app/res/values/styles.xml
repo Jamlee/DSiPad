@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 二次元粉紫装扮：主色、强调色、底部导航条都跟着粉紫走 -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">#FF6FAE</item>
+        <item name="android:colorPrimaryDark">#FDF6FF</item>
+        <item name="android:colorAccent">#FF6FAE</item>
+        <item name="android:windowBackground">#FDF6FF</item>
+        <item name="android:navigationBarColor">#FDF6FF</item>
+        <item name="android:statusBarColor">#FDF6FF</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <style name="AppDialog" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#FF6FAE</item>
+        <item name="android:colorPrimary">#FF6FAE</item>
+    </style>
+</resources>
