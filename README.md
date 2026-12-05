@@ -10,9 +10,10 @@ Video: [YouTube](https://www.youtube.com/watch?v=hHJ2rTVEriU&t=21s) · [Bilibili
 
 ## Screenshots
 
-| Android | iPad |
-| --- | --- |
-| ![DSiPad on Android: bound iPad, DS4 and Xbox 360 pads online](docs/images/app-android.png) | ![DsiPad on iPad: two online pads and empty slots](docs/images/app-ipad.png) |
+<div style="display: flex; justify-content: center; align-items: center; gap: 20px; margin: 20px 0;">
+  <img src="docs/images/app-android.png" alt="DSiPad on Android" height="300" style="border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1);">
+  <img src="docs/images/app-ipad.png" alt="DsiPad on iPad" height="300" style="border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1);">
+</div>
 
 ## How it works
 
@@ -29,16 +30,16 @@ Packet formats: [docs/protocol.md](docs/protocol.md).
 ## Requirements
 
 - iPad: iOS 12.x, jailbroken; RetroArch iOS + FBNeo
-- Phone: Android 8.0+, no root
+- Phone: Android 8.0+, no root. Tested on 8.0, 8.1, 9, 10 and 11
 - Pads: DualShock 4 (Bluetooth), Xbox 360 (USB OTG), any evdev pad
 - Network: same LAN, no internet
 
 ## Install
 
-Guide: [docs/INSTALL.md](docs/INSTALL.md) · [中文](docs/INSTALL.zh-CN.md)
+Guide: [docs/INSTALL.md](docs/INSTALL.md) · [中文](docs/INSTALL.zh-CN.md). Binaries: [Releases](https://github.com/Jamlee/DSiPad/releases).
 
 ```sh
-dpkg -i dsipad_0.2.0_iphoneos-arm.deb   # iPad, SSH as root
+dpkg -i dsipad_0.1.0_iphoneos-arm.deb   # iPad, SSH as root
 adb install -r DSiPad.apk               # Android
 ```
 

@@ -10,9 +10,10 @@
 
 ## 截图
 
-| 安卓 | iPad |
-| --- | --- |
-| ![安卓 DSiPad：已绑定 iPad，DS4 与 Xbox 360 在线](docs/images/app-android.png) | ![iPad DsiPad：两台在线手柄与空位](docs/images/app-ipad.png) |
+<div style="display: flex; justify-content: center; align-items: center; gap: 20px; margin: 20px 0;">
+  <img src="docs/images/app-android.png" alt="DSiPad on Android" height="300" style="border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1);">
+  <img src="docs/images/app-ipad.png" alt="DsiPad on iPad" height="300" style="border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1);">
+</div>
 
 ## 结构
 
@@ -29,16 +30,16 @@ Xbox 360 (USB) ─┘                     (守护进程)            └─▶ 90
 ## 要求
 
 - iPad：iOS 12.x，已越狱；RetroArch iOS + FBNeo
-- 手机：Android 8.0+，不需要 root
+- 手机：Android 8.0+，不需要 root。实测过 8.0、8.1、9、10、11
 - 手柄：DS4（蓝牙）、Xbox 360（USB OTG），任意 evdev 手柄
 - 网络：同一局域网，不需要外网
 
 ## 安装
 
-完整步骤：[docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md) · [English](docs/INSTALL.md)
+完整步骤：[docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md) · [English](docs/INSTALL.md)。安装包：[Releases](https://github.com/Jamlee/DSiPad/releases)。
 
 ```sh
-dpkg -i dsipad_0.2.0_iphoneos-arm.deb   # iPad，SSH 以 root 执行
+dpkg -i dsipad_0.1.0_iphoneos-arm.deb   # iPad，SSH 以 root 执行
 adb install -r DSiPad.apk                 # 安卓
 ```
 
