@@ -10,9 +10,14 @@ import android.widget.FrameLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.jamlee.ds4ipad.core.PullGesture;
+
 /**
  * 极简下拉刷新：内容在顶部时向下拉，松手刷新一次。
  * 不依赖 appcompat / SwipeRefreshLayout。
+ *
+ * 「拖到哪算准备刷新、松手算不算数」这条规则在 core/PullGesture 里，这里只负责画：
+ * 位移、透明度、提示语都从它读。规则出错时 PC 上的用例先红，不用靠手指试。
  */
 public class PullRefresh extends FrameLayout {
 
@@ -24,10 +29,7 @@ public class PullRefresh extends FrameLayout {
     private final TextView head;
     private final ScrollView content;
     private final int trigger;
-
-    private boolean refreshing;
-    private float downY;
-    private float dy;
+    private final PullGesture gesture;
 
     private Listener listener;
 
@@ -35,6 +37,7 @@ public class PullRefresh extends FrameLayout {
         super(c);
         this.content = content;
         trigger = Ui.dp(c, 56);
+        gesture = new PullGesture(trigger);
 
         head = Ui.label(c, L.s("下拉刷新手柄", "Pull to refresh pads"), 13, Ui.SUB, false);
         head.setGravity(Gravity.CENTER);
@@ -49,8 +52,7 @@ public class PullRefresh extends FrameLayout {
 
     /** 刷新完成，收起 */
     public void done() {
-        refreshing = false;
-        dy = 0;
+        gesture.finish();
         content.animate().translationY(0).setDuration(220)
                 .setInterpolator(new DecelerateInterpolator()).start();
         head.animate().alpha(0f).setDuration(160).start();
@@ -61,15 +63,11 @@ public class PullRefresh extends FrameLayout {
 
     @Override
     public boolean onInterceptTouchEvent(MotionEvent e) {
-        if (refreshing) return false;
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                downY = e.getY();
-                dy = 0;
-                return false;
+                return gesture.begin(e.getY());
             case MotionEvent.ACTION_MOVE:
-                if (atTop() && e.getY() - downY > trigger * 0.6f) return true;
-                return false;
+                return gesture.capture(e.getY(), atTop());
             default:
                 return false;
         }
@@ -79,18 +77,15 @@ public class PullRefresh extends FrameLayout {
     public boolean onTouchEvent(MotionEvent e) {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_MOVE:
-                dy = e.getY() - downY;
-                if (dy < 0) dy = 0;
-                if (dy > trigger * 1.8f) dy = trigger * 1.8f;
-                content.setTranslationY(dy);
-                head.setAlpha(Math.min(1f, dy / (float) trigger));
-                head.setText(dy >= trigger ? L.s("松开重新扫描", "Release to rescan")
-                                          : L.s("下拉刷新手柄", "Pull to refresh pads"));
+                gesture.drag(e.getY());
+                content.setTranslationY(gesture.offset());
+                head.setAlpha(gesture.progress());
+                head.setText(gesture.armed() ? L.s("松开重新扫描", "Release to rescan")
+                                             : L.s("下拉刷新手柄", "Pull to refresh pads"));
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                if (dy >= trigger) {
-                    refreshing = true;
+                if (gesture.release() == PullGesture.Release.REFRESH) {
                     head.setText(L.s("重新扫描手柄…", "Rescanning pads…"));
                     head.setAlpha(1f);
                     content.animate().translationY(trigger * 0.7f).setDuration(160).start();
@@ -98,7 +93,6 @@ public class PullRefresh extends FrameLayout {
                 } else {
                     done();
                 }
-                dy = 0;
                 return true;
         }
         return true;

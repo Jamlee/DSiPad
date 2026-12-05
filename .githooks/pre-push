@@ -1,0 +1,5 @@
+#!/bin/sh
+# 推送前：再加整包构建（约 25 秒）。
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+python -X utf8 test/gate.py --level pre-push

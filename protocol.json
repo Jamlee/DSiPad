@@ -1,0 +1,20 @@
+{
+  "_说明": "跨端唯一的真相。改这里，然后跑 python test\\gen_proto.py 生成两端常量，别手改生成物。",
+
+  "ports": {
+    "DATA":    { "value": 9000, "who": "安卓 → iPad 数据口：dsipadd 收帧，App 的 PadBus 也 bind 这个口应答探针、接 FORGET" },
+    "VIRTUAL": { "value": 9001, "who": "虚拟手柄（iPad 侧）" },
+    "RELAY":   { "value": 9002, "who": "中继 relay（iPad 侧）" },
+    "RDMFI":   { "value": 9003, "who": "rdmfi 收帧口 + dsipadd 推 RTT 的目标口（本机回环）" },
+    "APP":     { "value": 9009, "who": "dsipadd 镜像给 DsiPad App 的入口，安卓换主题也走这里" }
+  },
+
+  "tokens": {
+    "PING":   { "value": "PING ",   "who": "按端口分路的探针，iPad 每 0.5s 发一次" },
+    "PONG":   { "value": "PONG ",   "who": "尾随空格不能少：dsipadd 用 sscanf(\"PONG %d\") 且要求 back == 端口号" },
+    "STATUS": { "value": "STATUS",  "who": "老探针：不带端口号，只问通不通" },
+    "THEME":  { "value": "THEME ",  "who": "两端互相下皮肤" },
+    "MTRIG":  { "value": "MTRIG ",  "who": "整张连招帧表一包发过去" },
+    "OPEN":   { "value": "OPEN ",   "who": "安卓让 iPad 把某个 App 拉到前台，守护进程认这个包，不转发" }
+  }
+}

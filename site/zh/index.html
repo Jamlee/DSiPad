@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DSiPad — 用安卓手机当 iPad 手柄</title>
+<meta name="description" content="DSiPad 把一台安卓手机变成越狱 iPad 上 RetroArch 的手柄，走局域网，不用线，不用配对。">
+<link rel="alternate" hreflang="en" href="../">
+<link rel="alternate" hreflang="zh-CN" href="./">
+<style>
+  :root {
+    --ink: #241d3d;
+    --body: #4b4266;
+    --muted: #7d739b;
+    --lilac: #c9b8f0;
+    --line: rgba(123, 92, 214, 0.18);
+    --paper: #f7f2fd;
+    --card: rgba(255, 255, 255, 0.72);
+    --accent: #7b5cd6;
+    --accent-2: #a37ceb;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    color: var(--ink);
+    background:
+      radial-gradient(900px 500px at 85% -10%, #e9dcff 0%, rgba(233,220,255,0) 70%),
+      radial-gradient(700px 420px at 0% 20%, #fde9f6 0%, rgba(253,233,246,0) 65%),
+      var(--paper);
+    font: 16px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", Roboto, sans-serif;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+
+  /* ---------- hero ---------- */
+  .hero { position: relative; overflow: hidden; border-bottom: 1px solid var(--line); }
+  .hero::before {
+    content: "";
+    position: absolute; inset: 0;
+    background: url(../hero.jpg) right center / cover no-repeat;
+    opacity: 0.9;
+  }
+  .hero::after {
+    content: "";
+    position: absolute; inset: 0;
+    background: linear-gradient(100deg, #f7f2fd 0%, rgba(247,242,253,0.94) 38%, rgba(247,242,253,0.45) 68%, rgba(247,242,253,0.05) 100%);
+  }
+  .hero .wrap { position: relative; z-index: 1; padding-top: 76px; padding-bottom: 76px; }
+
+  .tag {
+    display: inline-flex; align-items: center; gap: 8px;
+    font: 11px/1 var(--mono);
+    letter-spacing: 0.16em; text-transform: uppercase;
+    color: var(--accent);
+    background: rgba(255,255,255,0.66);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 7px 14px;
+  }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: #46c08a; box-shadow: 0 0 0 3px rgba(70,192,138,0.16); }
+  .top { display: flex; align-items: center; gap: 12px; }
+  a.lang {
+    margin-left: auto;
+    font: 12px/1 var(--mono);
+    letter-spacing: 0.06em;
+    color: var(--accent);
+    text-decoration: none;
+    padding: 7px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: rgba(255,255,255,0.55);
+  }
+  a.lang:hover { background: #fff; box-shadow: 0 4px 14px rgba(123,92,214,0.18); }
+
+  .mark { display: flex; align-items: baseline; gap: 14px; margin: 26px 0 0; }
+  h1 {
+    margin: 0;
+    font-size: 58px; line-height: 1; letter-spacing: -0.03em; font-weight: 800;
+    background: linear-gradient(120deg, #4a32a8 0%, #8a63e6 55%, #c77fd2 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .ver { font: 12px/1 var(--mono); color: var(--muted); letter-spacing: 0.1em; }
+  .lede { margin: 22px 0 0; font-size: 28px; line-height: 1.45; font-weight: 600; letter-spacing: -0.01em; max-width: 15em; }
+  .sub { margin: 14px 0 0; color: var(--body); font-size: 16px; max-width: 28em; }
+
+  .links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+  a.btn {
+    display: inline-block; padding: 12px 22px; border-radius: 10px;
+    border: 1px solid var(--lilac);
+    background: rgba(255,255,255,0.75);
+    color: var(--ink); text-decoration: none;
+    font-size: 15px; font-weight: 600;
+    transition: transform .12s ease, box-shadow .12s ease;
+  }
+  a.btn:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(123,92,214,0.18); }
+  a.btn.primary {
+    border-color: transparent; color: #fff;
+    background: linear-gradient(120deg, var(--accent) 0%, var(--accent-2) 100%);
+    box-shadow: 0 8px 22px rgba(123,92,214,0.32);
+  }
+  a.btn.primary:hover { box-shadow: 0 10px 26px rgba(123,92,214,0.44); }
+
+  /* ---------- sections ---------- */
+  section { padding: 56px 0; border-bottom: 1px solid var(--line); }
+  .label {
+    font: 11px/1 var(--mono); letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--muted); margin: 0 0 22px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .label::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 20px 20px 22px;
+    box-shadow: 0 2px 10px rgba(94, 66, 160, 0.06);
+  }
+  .stage { font: 11px/1 var(--mono); letter-spacing: 0.14em; color: var(--accent); }
+  .glyph { font-size: 22px; line-height: 1; margin: 14px 0 10px; color: #8a63e6; }
+  .card strong { display: block; font-size: 16px; margin-bottom: 6px; }
+  .card span { color: var(--body); font-size: 14px; line-height: 1.65; }
+
+  dl.facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 0; }
+  dl.facts > div {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 18px 20px;
+  }
+  dl.facts dt { font: 11px/1.4 var(--mono); letter-spacing: 0.12em; color: var(--muted); text-transform: uppercase; margin: 0 0 8px; }
+  dl.facts dd { margin: 0; font-size: 15px; line-height: 1.6; }
+  .note { margin: 18px 0 0; font-size: 14px; color: var(--muted); }
+  .note b { color: var(--body); font-weight: 600; }
+
+  a.quiet { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(123,92,214,0.28); }
+  a.quiet:hover { border-bottom-color: var(--accent); }
+
+  footer {
+    padding: 34px 0 64px; color: var(--muted); font-size: 14px;
+    display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: space-between;
+  }
+
+  @media (max-width: 760px) {
+    .hero .wrap { padding-top: 52px; padding-bottom: 56px; }
+    h1 { font-size: 42px; }
+    .lede { font-size: 21px; }
+    .cards, dl.facts { grid-template-columns: 1fr; }
+    section { padding: 42px 0; }
+  }
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <div class="wrap">
+    <div class="top">
+      <span class="tag"><span class="dot"></span>DS4 / Xbox → Android → LAN → iPad</span>
+      <a class="lang" href="../" hreflang="en" lang="en">EN</a>
+    </div>
+    <div class="mark">
+      <h1>DSiPad</h1>
+      <span class="ver">v0.2.0</span>
+    </div>
+    <p class="lede">把一台安卓手机，变成越狱 iPad 的手柄。</p>
+    <p class="sub">十年前的 iPad 不认 DS4、也不认 Xbox 手柄。DSiPad 让手机读手柄的输入，走局域网发给 iPad；iPad 上的插件把它当作一只普通的 MFi 手柄交给 RetroArch。两台机器连同一个 Wi-Fi，手机上填一次 iPad 的地址就行。</p>
+    <div class="links">
+      <a class="btn primary" href="https://github.com/Jamlee/DSiPad/releases/latest">下载 APK</a>
+      <a class="btn" href="https://github.com/Jamlee/DSiPad/blob/main/docs/INSTALL.zh-CN.md">安装说明</a>
+      <a class="btn" href="https://github.com/Jamlee/DSiPad">源码</a>
+    </div>
+  </div>
+</div>
+
+<div class="wrap">
+
+  <section>
+    <p class="label">How it works</p>
+    <div class="cards">
+      <div class="card">
+        <div class="stage">STAGE 01</div>
+        <div class="glyph">✛</div>
+        <strong>手机读手柄</strong>
+        <span>蓝牙或 USB 手柄都行。摇杆八方向，四个面键，L1/R1/L2。每次变化打成一个小 UDP 包。</span>
+      </div>
+      <div class="card">
+        <div class="stage">STAGE 02</div>
+        <div class="glyph">⇄</div>
+        <strong>包走局域网</strong>
+        <span>端口和协议字只有一份定义，两端都从它生成，不会各写各的而对不上。</span>
+      </div>
+      <div class="card">
+        <div class="stage">STAGE 03</div>
+        <div class="glyph">▣</div>
+        <strong>iPad 看到一只手柄</strong>
+        <span>iPad 上的守护进程把包交给 RetroArch 插件，插件按 MFi 手柄上报。浮窗显示真实延迟。</span>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="label">What you need</p>
+    <dl class="facts">
+      <div>
+        <dt>Phone</dt>
+        <dd>Android 8.0 及以上<br>不用 root</dd>
+      </div>
+      <div>
+        <dt>Tablet</dt>
+        <dd>越狱 iPad<br>iOS 12</dd>
+      </div>
+      <div>
+        <dt>Emulator</dt>
+        <dd>RetroArch</dd>
+      </div>
+    </dl>
+    <p class="note">构建目标最低是 Android 8.0，<b>实测过 8.0、8.1、9、10、11</b>。iOS 13 及以上，以及上面没列出的版本，<b>都未测试</b>。</p>
+  </section>
+
+  <section>
+    <p class="label">Read more</p>
+    <p style="margin:0;font-size:15px;">
+      <a class="quiet" href="https://github.com/Jamlee/DSiPad/blob/main/docs/INSTALL.zh-CN.md">安装</a> ·
+      <a class="quiet" href="https://github.com/Jamlee/DSiPad/blob/main/docs/protocol.md">协议</a> ·
+      <a class="quiet" href="https://github.com/Jamlee/DSiPad/blob/main/docs/build.md">构建</a> ·
+      <a class="quiet" href="https://github.com/Jamlee/DSiPad/blob/main/README.zh-CN.md">中文说明</a>
+    </p>
+  </section>
+
+  <footer>
+    <span>DSiPad — 安卓手机当 iPad 手柄。</span>
+    <span><a class="quiet" href="https://github.com/Jamlee/DSiPad">github.com/Jamlee/DSiPad</a></span>
+  </footer>
+
+</div>
+</body>
+</html>

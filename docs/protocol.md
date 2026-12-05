@@ -1,225 +1,154 @@
-# 协议与控制口
+# Protocol
 
-本文是数据格式的权威定义。任何一端改动都以这里为准；历史与废弃路径不在本文，见仓库根目录 `AGENT.md`。
+The authoritative wire format. Change this file first, then both sides.
 
-同一 `9000` 端口上跑着四类短包，按首词区分，谁都不加长度前缀：
+Packets are short plain-text lines on UDP `9000`. The first word is the kind. No length prefix.
 
-| 首词 | 频率 | 方向 | 用途 |
+| First word | Rate | Direction | Purpose |
 |---|---|---|---|
-| `DS4P` | 30–60 Hz | 安卓 → iPad | 手柄帧，唯一的高频包 |
-| `NAME` | 2 s 一次 | 安卓 → iPad | 手柄真名，供界面显示 |
-| `ID` | 2 s 一次（与 `NAME` 同轮） | 安卓 → iPad | 设备唯一 id，卡片的真正主键 |
-| `MOVED` | 事件触发 | 安卓 → iPad | 换槽位通知，界面据此当场删旧卡 |
-| `PING` / `PONG` | 0.5 s 一次 | iPad → 安卓 → iPad | 逐端口测往返延时 |
-| `WHOAMI` / `HERE` | 点「扫描」时 | 安卓 → iPad → 安卓 | 扫网段找 iPad，回型号与系统版本 |
+| `DS4P` | 30–60 Hz | Android → iPad | Controller frame |
+| `NAME` | 2 s | Android → iPad | Controller name for the UI |
+| `ID` | 2 s, same round as `NAME` | Android → iPad | Device identity, the card key |
+| `MOVED` | on change | Android → iPad | Slot changed, drop the stale card |
+| `PING` / `PONG` | 0.5 s | iPad → Android → iPad | Round-trip latency |
+| `WHOAMI` / `HERE` | on scan | Android → iPad → Android | Find iPads on the subnet |
 
-`FORGET` 不走这个口，它走控制口（见第 2 节）：界面点「忘记」时由安卓删掉那条记录。
+`FORGET <id>` also travels on this port. The iPad sends it when "Forget" is tapped; Android drops
+that device's binding and mapping and does not reply.
 
----
-
-## 1. 手柄数据包（手机 → iPad，UDP 9000）
-
-一行一帧纯文本，UTF-8，无换行前缀：
+## Controller frame
 
 ```
 DS4P <port> <seq> <bits_hex> <lx> <ly> <rx> <ry> <l2> <r2> <hatX> <hatY> [K|V]\n
 ```
 
-| 字段 | 类型 | 含义 |
+| Field | Type | Meaning |
 |---|---|---|
-| `port` | 0..3 | 0 → 1P，3 → 4P。iPad 端只在**首次收到某端口**的包时创建对应假手柄 |
-| `seq` | 递增整数 | 帧序号，用于判断是否还在发（熄屏保活验证就靠它） |
-| `bits_hex` | `%03x` | 12 位按键位图，见下表 |
-| `lx ly rx ry` | -1.000 ~ 1.000 | 左/右摇杆，三位小数 |
-| `l2 r2` | 0.000 ~ 1.000 | 左右扳机模拟量 |
-| `hatX hatY` | -1 / 0 / 1 | 十字键 |
-| `K\|V` | 可选 | 来源标记：`K` 实体手柄（默认，省略即 K）、`V` 屏幕虚拟手柄 |
-
-示例：
+| `port` | 0..3 | 0 is P1, 3 is P4. The iPad creates the fake controller on the first packet for that port |
+| `seq` | int, increasing | Frame counter. Also proves the phone is still sending |
+| `bits_hex` | `%03x` | 12-bit button bitmap |
+| `lx ly rx ry` | -1.000..1.000 | Sticks, three decimals |
+| `l2 r2` | 0.000..1.000 | Analog triggers |
+| `hatX hatY` | -1 / 0 / 1 | D-pad |
+| `K\|V` | optional | `K` physical pad (default), `V` on-screen pad |
 
 ```
 DS4P 1 10596 000 0.000 0.000 0.000 0.000 0.000 0.000 0 0
 DS4P 1 10597 001 0.412 -0.334 0.000 0.000 1.000 0.000 0 0
 ```
 
-### 位图
+### Bitmap
 
 | bit | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | RetroPad | ✕ (B) | ○ (A) | △ (Y) | □ (X) | L1 | R1 | L2 | R2 | L3 | R3 | START | SELECT |
 
-### 附带控制包
-
-`NAME`、`ID`、`MOVED` 都是短包，只有一两个字段和一个短名，不带空格包裹：
+### Companion packets
 
 ```
-NAME  <port> <K|V> <手柄名>
-ID    <port> <K|V> <设备id>
-MOVED <旧port> <新port> <K|V> <设备id>
+NAME  <port> <K|V> <controller name>
+ID    <port> <K|V> <device id>
+MOVED <old port> <new port> <K|V> <device id>
 ```
 
-- `NAME` 每 2 s 一轮随热插拔监控发出，界面拿它填卡片上那行设备名。虚拟手柄由安卓 `VirtualPadActivity` 每 5 s 发一次 `NAME <port> V 屏幕手柄`。
-- `ID` 与 `NAME` 同一轮发出，带的是**设备身份**（见下一节），界面用它当卡片主键。
-- `MOVED` 在端口变了的那一瞬间发一次，带**新位置和新 id**；`新port` 为 -1 表示这个位置没搬去任何地方。界面收到就删旧卡，不等离线判定，避免同一支手柄短暂出现两张卡。
-- 三者都低频，不参与 30 Hz 帧循环，不占链路时间。
+- `NAME` is sent every 2 s while hot-plug monitoring runs. The virtual pad sends
+  `NAME <port> V 屏幕手柄` (the literal UI label for "on-screen pad") every 5 s.
+- `ID` carries the device identity below. The UI uses it as the card key.
+- `MOVED` is sent when a slot changes, with the new slot and the same id. `-1` means "nowhere".
+  The UI deletes the old card on receipt instead of waiting for a timeout.
+- All three are low rate and stay out of the frame loop.
 
-### 设备身份（id）
+### Device identity
 
-一支手柄的身份只由「能不能读到硬件唯一号」决定，与端口无关：
+Identity comes from the hardware, never from the port.
 
-| 设备 | 取法 | 结果 |
+| Device | Source | Result |
 |---|---|---|
-| DS4 | `EVIOCGUNIQ` 读蓝牙 MAC | `B8:54:BB:6B:51:4F` |
-| Xbox 360 | 内核没有 `uniq` | 退回 `Microsoft X-Box 360 pad`（设备名） |
-| 同名两支 | 名字相同时按发现顺序补序号 | 第二支在后面带 `#2` |
+| DS4 | `EVIOCGUNIQ` reads the Bluetooth MAC | `B8:54:BB:6B:51:4F` |
+| Xbox 360 | no `uniq` in the kernel | device name, `Microsoft X-Box 360 pad` |
+| Two pads, same name | number in discovery order | second one gets `#2` |
 
-这个 id 在**两端是同一条记录的主键**：iPad 侧卡片键 `K:<id>` / `V:virtV`，安卓侧绑定表和关闭名单也按 id 记。端口只是「现在指到第几位」，拔掉再插回来 id 不变，配置、映射、卡片都还在原位。
+The id is the primary key on both sides: `K:<id>` / `V:virtV` for iPad cards, the binding table and
+the blocklist on Android. A port only says which slot it points at now, so unplugging and replugging
+keeps mappings and cards in place.
 
-用户点「忘记」时，界面发 `FORGET <id>`，安卓删掉这条记录（含映射与该位归属），iPad 删卡。**忘记是不可逆的**：下次这支手柄再来会被当成新的，映射回到默认。
+`FORGET <id>` deletes the record on Android and the card on the iPad. It is irreversible: the next
+appearance counts as a new pad with a default mapping.
 
-### 扫网段：WHOAMI / HERE
+### Sweep: WHOAMI / HERE
 
-地址那一栏可以不手填。安卓端按自己的 IPv4 推出 /24，向 1–254 的 `9000` 各发一个 7 字节的 `WHOAMI`，1.2 秒内谁回 `HERE <型号 · 系统版本>` 就把谁列出来，点一下填进地址栏并下发配置。列表只显示身份串，不显示 IP。
-
-```
-WHOAMI                        （安卓 → 广播/单播）
-HERE iPad mini 2 · iOS 12.5.8 （dsipadd 回）
-```
-
-型号取自 `uname()` 的 `machine`（`iPad4,4` 这类标识符经内置表翻成市场名，表里没有就原样给出），版本读 `/System/Library/CoreServices/SystemVersion.plist` 的 `ProductVersion`。不用 hostname 是因为满屏的「iPad」分不清谁是谁。
-
-只有跑着 `dsipadd` 的 iPad 会应答，同网段的其它设备、以及安卓自己的 `ds4net` 都不回，所以扫出来的是可用目标而不是一堆 IP。整轮 254 个包合计不到 2 KB。
-
-### 映射语义
-
-`MAPn` 是「目标位 ← 源位」的 12 项表，默认 `0,1,2,…,11` 即一一对应。想交换 ○ 与 △ 写成 `0,2,1,3,4,5,6,7,8,9,10,11`。映射在手机侧完成，iPad 端不参与，所以改映射无需重装 dylib。
-
----
-
-## 2. 控制口（App ↔ 本机原生端，UDP 127.0.0.1:9101）
-
-请求和响应都是单行文本，无握手、无重传：丢一个包就等下一次。
-
-| 请求 | 响应 |
-|---|---|
-| `PING` | `STATUS run=<0\|1> pads=<n> timeout=<T> fwd=<0\|1>`，随后每设备两行 `\nDEV <port> <pkts> <name>` 与 `\nIDS <port> <id>` |
-| `CONF <k=v;k=v;...>` | `OK` / `ERR <reason>`，写入后立即生效并落盘 |
-| `LOG` | 最近 40 行运行日志，每行一条 |
-| `SAVE` | `OK`，仅把内存配置刷到磁盘 |
-| `SCAN` | `OK`，叫醒扫描线程立刻重扫（**不放行推送**） |
-| `PROBE` | 诊断文本：每支手柄的 evdev 名、能否读到 uniq、当前是否被独占 |
-| `FORGET <id>` | `OK`，删掉这条绑定记录与该位归属 |
-
-`pads` 是当前真实打开着的设备数；`fwd` 表示是否真的在发 UDP（等于 `RUN` 且 `BOUND=1` 且至少有一个设备）。`DEV` 行的 `<port>` 是该设备当前绑定的端口（0 = 不发送），`<name>` 原样去空格；`IDS` 行给出同一个端口的 id。
-
-### CONF 的键
+Android builds a /24 from its own address, sends a 7-byte `WHOAMI` to port `9000` of hosts 1–254, and
+lists every host that answers `HERE <model · OS version>` within 1.2 s. Picking one fills the address
+field and pushes the configuration. The list shows the identity string, never the IP.
 
 ```
-IP=192.168.31.123
-PORT=9000
-TIMEOUT=10
-RUN=1
-BOUND=1
-DEV0NAME=Wireless Controller   DEV0ID=B8:54:BB:6B:51:4F   DEV0PORT=1
-DEV1NAME=                      DEV1ID=                     DEV1PORT=0
-DEV2NAME=                      DEV2ID=                     DEV2PORT=0
-DEV3NAME=                      DEV3ID=                     DEV3PORT=0
-MUTE0=0 MUTE1=0 MUTE2=0 MUTE3=0
-OFF0=Old Pad Name   OFF0ID=AA:BB:CC:DD:EE:FF
-MAP1=0,1,2,3,4,5,6,7,8,9,10,11
-MAP2=0,1,2,3,4,5,6,7,8,9,10,11
-MAP3=0,1,2,3,4,5,6,7,8,9,10,11
-MAP4=0,1,2,3,4,5,6,7,8,9,10,11
+WHOAMI
+HERE iPad mini 2 · iOS 12.5.8
 ```
 
-- `BOUND=1` 表示「App 那头 iPad 地址已绑定」，是**唯一的推送闸门**：`BOUND=0` 时数据帧、`NAME`、`ID`、`MOVED` 一律不发。
-- `DEVnNAME` 是设备名字串匹配（区分大小写，完整行为准）；`DEVnID` 是身份，两条一起决定这一位归谁。`DEVnPORT` 0 表示丢弃该设备。
-- **`DEVnPORT` 只有 `> 0` 才被采纳**，且只有「用户亲手在端口对话框里挪位」时才下发端口；改映射、静音、开关、恢复、界面自动回写一律不带端口。
-- 同名字设备重连自动回位。**一支手柄只认一条记录**：`dev_bind()` 写入时清掉三类重复记录（同 id、同一支的老名字记录、占着同一端口的记录），`config_apply` 末尾再做一次收敛（在线优先，一条一台）。
-- 表里没有的手柄不是丢掉，而是**就地在第一个空端口落脚**。
-- `MUTE<i>=1` 是端口级静音，界面上叫「P空」：手柄照抓、安卓本地照用，只是这个位不推给 iPad。
-- `OFF<i>=<名字>` / `OFF<i>ID=<id>` 是显式关闭：进表的名字原生端扫到也不打开、不独占、不发包，卡片留一条灰的等恢复。每次 CONF 全量重来。
-- 落盘路径 `/data/local/tmp/ds4ipad.conf`，重跑原生端自动加载（`BOUND` 也在其中）。
+Model comes from `uname()` (`iPad4,4` and friends are translated; unknown values are shown as-is).
+Version comes from `ProductVersion` in `/System/Library/CoreServices/SystemVersion.plist`. Hostname is
+not used — a screen of "iPad" tells you nothing.
 
-### 端口分配规则
+Only hosts running `dsipadd` answer. The full sweep is under 2 KB.
 
-一个端口同时只能归一个源：
+### Mapping
 
-1. 实体设备出现 → 查绑定表，有记录就回原位；没有就占第一个空端口。
-2. 端口被虚拟手柄占着时，实体占下一个空位；四路都满则该设备不发送。
-3. 把虚拟手柄改指到某端口，该端口原主人立刻让位。
-4. 只在设备还没有端口（`port < 1`）时才给默认 P1；用户设成 P3 就留在 P3。
-5. 表里记的端口与实际不一致、而这一次下发并没有人亲手给端口时，**以设备实际端口为准**并把表改过来。
+`MAPn` is a 12-entry table meaning "target bit ← source bit", default `0,1,2,…,11`. Swapping ○ and △
+is `0,2,1,3,4,5,6,7,8,9,10,11`. Mapping happens on the phone, so a remap never re-installs the dylib.
 
-### 推送闸门（BOUND）
+## Sequence
 
-判据是**iPad 地址有没有绑定**，不是「有没有点过扫描」：
+```
+Android (PadBus + accessibility)            iPad (rdmfi)
+  DS4P 60 Hz ─────────────────────────────▶ first packet for port N
+                                            fake GCController created
+  PING <n> every 0.5 s ───────────────────▶
+  ◀───────────────────────────── PONG <n>
+```
 
-| App 界面状态 | `BOUND` | 行为 |
+Cards come from slots in the local PadBus. The iPad only builds cards by port number. Phone-side
+configuration lives in SharedPreferences and survives restarts.
+
+## iPad side
+
+A launchd daemon handles the data plane; the app only displays, because apps are suspended in the
+background and daemons are not.
+
+```
+Android / virtual pad
+   │ DS4P ... K|V        UDP → iPad:9000
+   ▼
+dsipadd (LaunchDaemon)
+   ├── raw packet ───────────────▶ 127.0.0.1:9003  rdmfi (virtual MFi in RetroArch)
+   └── @<source ip># + packet ───▶ 127.0.0.1:9009  DsiPad UI (strips the prefix)
+```
+
+- `9003` gets raw packets. Only the mirror path carries the `@ip#` prefix, which the UI uses for latency.
+- Four kinds pass through: `DS4P `, `NAME `, `ID `, `MOVED `. `PING` and status chatter are not
+  forwarded, so the UI cannot mistake them for a controller.
+- `FORGET ` bypasses `dsipadd` and goes straight to Android `9000`.
+- The UI never forwards. Two forwarders would deliver packets twice and stale ones would overwrite
+  button state.
+- Card key: `K:<id>` or `V:virtV`.
+
+### Latency
+
+`dsipadd` runs `rtt_thread` next to the receive loop; a loop blocked in `recvfrom` would let packets
+pile up in the socket buffer.
+
+- Every 0.5 s it sends one `PING <port>` for each port active in the last 3 s, with a 40 ms timeout
+  and at most two receives. Only a matching `PONG <number>` counts, so a late reply from the previous
+  round is never used.
+- Each port is smoothed on its own: `new = old × 0.7 + sample × 0.3`, converged in about 2 s.
+- The value goes to `127.0.0.1:9003` as `RTT <port> <ms>`. rdmfi draws it over the game: under 20 ms
+  green, 20–40 ms yellow, over 40 ms red.
+- Three seconds without a packet resets the port and removes the overlay entry.
+
+## Ports
+
+| Port | Owner | Purpose |
 |---|---|---|
-| 显示「扫描局域网里的 iPad」/ 手填地址 | 0 | 一个包都不发，连 `NAME`、`ID` 都不透 |
-| 已绑定某台 iPad（顶部绿点） | 1 | 正常推送数据帧与控制包 |
-| 点「重设」解绑 | 0（立即） | 当场停推，并 `pushConf(false)` 让原生端落盘 |
-
-`SCAN` 只负责叫醒扫描线程，**不置 `BOUND`**。App 重启或守护进程重启后，`onResume` 会延迟补一次 `pushConf(false)`，按落盘的 `BOUND` 恢复。
-
-### 数据口上的探针
-
-控制口的 `PING` 是问状态；数据口 `9000` 上的 `PING <n>` 是问时钟——`n` 是端口号，安卓侧原样回 `PONG <n>`。探针包必须小到不占链路，否则测出来的延时里有一半是自己造成的。
-
-iPad 界面侧也有一个 0.5 s 探针给卡片画延时数字，它**只探 3 秒内来过包的设备**；整表全离线时直接空转。
-
----
-
-## 3. 时序
-
-```
-App                        ds4net                      iPad(rdmfi)
- │  CONF 整套配置 ─────────▶ │  立即生效 / 落盘
- │  PING (每 2s) ──────────▶ │
- │ ◀──── STATUS + DEV 行     │
- │                          │  DS4P 帧 60Hz ───────────▶  首次见 port N
- │                          │                            造假 GCController
- │                          │                            post DidConnect
-```
-
-App 只根据 `STATUS`/`DEV` 维护卡片；`pads=0` 不等于配置丢了，绑定表还在。
-
----
-
-## 4. iOS 侧数据面
-
-iPad 的数据面由 launchd 守护进程承担，界面只做显示（App 切后台会挂起，守护进程不会）：
-
-```
-安卓 ds4net / 虚拟手柄
-        │  DS4P ... K|V      (UDP → iPad:9000)
-        ▼
-  dsipadd（LaunchDaemon，常驻）
-        ├── 原始报文 ─────────▶ 127.0.0.1:9003   rdmfi（RetroArch 进程内虚拟 MFi）
-        └── @<来源IP># + 报文 ─▶ 127.0.0.1:9009   DsiPad 界面（剥前缀后解析）
-```
-
-- **9003 只收原始报文**：rdmfi 的解析逻辑不变；镜像那一路才带 `@ip#` 前缀，供界面做延时探测。
-- **放行四类包**：`DS4P `、`NAME `、`ID `、`MOVED `。`PING`/`STATUS` 等杂包既不下发也不镜像，避免界面把杂包当手柄建卡。
-- **`FORGET ` 不经过 `dsipadd`**：界面直接发往安卓 `9101`。
-- **界面不转发**：同一包若两处都转，`rdmfi` 会重复收，按键状态可能被旧包覆盖。
-- **卡片主键**：`K:<设备id>`（实体）/ `V:virtV`（屏幕）。
-
-### 延时怎么量
-
-`dsipadd` 里另起一个 `rtt_thread`，与收包循环分离——收包线程只要阻塞一次 `recvfrom`，这期间的手柄包就全堆在 socket 缓冲里。
-
-- 每 0.5 s 对每个「3 秒内来过包」的端口各发一次 `PING <port>`，40 ms 超时，最多收两次；只认 `PONG <同号>`，防止上一轮的迟到回执被算进这一轮。
-- 每端口独立指数平滑，`新值 = 旧值 × 0.7 + 本次 × 0.3`，2 秒内收敛到真实值。
-- 平滑结果以 `RTT <port> <ms>` 发到 `127.0.0.1:9003`，rdmfi 在 RetroArch 里画成悬浮条，颜色按最差一路切换：<20 ms 绿、20–40 ms 黄、>40 ms 红。
-- 3 秒没包就把该端口清零，悬浮条上一位手柄消失。
-
-端口一览：
-
-| 端口 | 归属 | 用途 |
-|-----|------|------|
-| 9000 | dsipadd（iPad） | 收安卓数据、`NAME`、`ID`、`MOVED`；同端口由安卓侧应答 `PING`/`STATUS` |
-| 9003 | rdmfi（iPad 本机） | 虚拟 MFi 手柄输入；同时接收 `RTT` 供悬浮条显示 |
-| 9009 | DsiPad（iPad 本机） | 界面数据镜像（带 `@ip#` 前缀） |
-| 9101 | ds4net（安卓） | 控制口，App 下发配置与查日志 |
+| 9000 | dsipadd (iPad) | Receives `DS4P`, `NAME`, `ID`, `MOVED`, `FORGET`; answers `PING` |
+| 9003 | rdmfi (iPad local) | Virtual MFi input, plus `RTT` |
+| 9009 | DsiPad (iPad local) | UI mirror, `@ip#` prefixed |

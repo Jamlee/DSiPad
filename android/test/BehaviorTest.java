@@ -1,0 +1,167 @@
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.jamlee.ds4ipad.core.KeyDeduper;
+import com.jamlee.ds4ipad.core.MacroWire;
+import com.jamlee.ds4ipad.core.PadProto;
+import com.jamlee.ds4ipad.core.Stick8;
+
+import io.qameta.allure.Description;
+import io.qameta.allure.Epic;
+import io.qameta.allure.Feature;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * 行为场景：一条用例 = 给定情形 → 做了什么 → 该看到什么。
+ *
+ * 和单元测试问的不是同一件事：
+ *   单元测试问「这个函数算得对不对」（给输入，断言输出）
+ *   这里问「用户这么做，机器该有什么反应」（给情形，断言可观察的结果）
+ *
+ * 「假设 / 当」两段用 System.out 打出来，JUnit 会把 stdout 存进 <system-out>，
+ * 报告里能直接看到这条用例当时站在什么前提下。
+ */
+@DisplayName("行为场景")
+@Epic("行为场景")
+class BehaviorTest {
+
+    private static void 假设(String t) {
+        System.out.println("假设：" + t);
+    }
+
+    private static void 当(String t) {
+        System.out.println("当：" + t);
+    }
+
+    /* 期望/实际都写进断言消息，失败时报告里直接看到这两半；null 和空串都算「无」 */
+    private static void 那么(String what, String expect, String actual) {
+        assertEquals(norm(expect), norm(actual), what);
+    }
+
+    private static String norm(String s) {
+        return s == null || s.isEmpty() ? "无" : s;
+    }
+
+    /* 把数组写成 "1,1" 这种人能读的形状 */
+    private static String pairs(float[] v) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < v.length; i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(v[i] == Math.rint(v[i]) ? String.valueOf((int) v[i]) : String.valueOf(v[i]));
+        }
+        return sb.toString();
+    }
+
+    @Test
+    @DisplayName("按一下 L1+A，iPad 收到一张三帧的连招表")
+    @Feature("连招")
+    @Description("按下 L1+A，安卓把「三帧」的连招表整包发给 iPad。断言帧序、每帧时长与按键位都对。")
+    void macroPacket() {
+        int[][] frames = {{1, 0, 0x01, 70}, {0, 1, 0x00, 70}, {0, 0, 0x00, 70}};
+        假设("连招配的是：右 70ms → 下 70ms → 停 70ms，端口 0，没按 R1");
+        当("玩家按下 L1+A，安卓把整张帧表打成一条包");
+        那么("报文", "MTRIG 0 1,0,1,70;0,1,0,70;0,0,0,70", MacroWire.packet(0, frames, false));
+    }
+
+    @Test
+    @DisplayName("按住 R1 出招：左右翻，上下不翻")
+    @Feature("连招")
+    @Description("按住 R1 再按连招键。左右镜像（左变右、右变左），上下不变 —— 面向左和面向右用同一套连招。")
+    void macroMirroredByR1() {
+        int[][] frames = {{1, 0, 0x01, 70}, {0, 1, 0x00, 70}, {0, 0, 0x00, 70}};
+        假设("同一张「右 → 下」的帧表");
+        当("按住 R1 再触发，玩家期望整段招式镜像");
+        那么("报文", "MTRIG 0 -1,0,1,70;0,1,0,70;0,0,0,70", MacroWire.packet(0, frames, true));
+    }
+
+    @Test
+    @DisplayName("没配连招的键被按下：什么都不该发出去")
+    @Feature("连招")
+    @Description("按了没配连招的键。必须什么都不发：空表发过去会把 iPad 正在播的连招清掉。")
+    void emptyMacroSendsNothing() {
+        假设("这一格的连招是空的");
+        当("玩家按了它");
+        那么("报文", null, MacroWire.packet(0, new int[0][], false));
+    }
+
+    @Test
+    @DisplayName("手指搭在摇杆上没推：不能算操作")
+    @Feature("摇杆")
+    @Description("手指搭在摇杆上但没推。整条链路（映射 → 报文 → iPad 解析）下来必须是中性，不能出方向。")
+    void stickAtRestIsNeutral() {
+        float[] out = new float[2];
+        假设("DS4 用久了静止时摇杆会漂 0.2 左右");
+        当("采样到 x=0.20 y=0.10");
+        Stick8.map(0.20f, 0.10f, out);
+        那么("方向", "0,0", pairs(out));
+    }
+
+    @Test
+    @DisplayName("推满右：只出右，不掺上下")
+    @Feature("摇杆")
+    @Description("推满右。期望横轴 1、纵轴 0，不掺上下分量。")
+    void stickFullRightIsClean() {
+        float[] out = new float[2];
+        假设("摇杆推到最右，y 有轻微抖动");
+        当("采样到 x=0.95 y=0.05");
+        Stick8.map(0.95f, 0.05f, out);
+        那么("方向", "1,0", pairs(out));
+    }
+
+    @Test
+    @DisplayName("45° 斜推：两个轴一起给")
+    @Feature("摇杆")
+    @Description("45° 斜推（x≈0.7, y≈0.7）。两轴都要出满：格斗游戏里斜方向就是搓招的起手。")
+    void stickDiagonalGivesBothAxes() {
+        float[] out = new float[2];
+        假设("摇杆推到右下 45°");
+        当("采样到 x=0.8 y=0.8");
+        Stick8.map(0.8f, 0.8f, out);
+        那么("方向", "1,1", pairs(out));
+    }
+
+    @Test
+    @DisplayName("同一个键被两个窗口各投递一次：只能报一次")
+    @Feature("双路投递")
+    @Description("同一个键被两个窗口（应用 + IME）各投一次。整条链路只该报一次按下，否则确定键点不开。")
+    void duplicateDeliveryReportedOnce() {
+        KeyDeduper d = new KeyDeduper();
+        假设("安卓把按键同时发给当前窗口和 IME，同一次按下会来两遍");
+        当("0ms 第一次、20ms 第二次、100ms 第三次，都是同一个键按下");
+        boolean first = d.dup(96, 0, 0);
+        boolean second = d.dup(96, 0, 20);
+        boolean third = d.dup(96, 0, 100);
+        那么("第一次放行", "false", String.valueOf(first));
+        那么("20ms 内那次被吞掉", "true", String.valueOf(second));
+        那么("超出 40ms 窗口后重新放行", "false", String.valueOf(third));
+    }
+
+    @Test
+    @DisplayName("iPad 换了主题，安卓要认出来")
+    @Feature("主题同步")
+    @Description("iPad 换主题后广播 THEME。安卓要认出来并应用，两端皮肤与字体配色必须一致。")
+    void themeFromIpadIsRead() {
+        假设("iPad 通过 9000 端口发来一句皮肤指令");
+        当("收到 \"THEME jianma\"");
+        那么("解析出的主题", "jianma", PadProto.themeOf("THEME jianma"));
+        当("收到一条不是皮肤的包 \"PING 0\"");
+        那么("解析出的主题", null, PadProto.themeOf("PING 0"));
+    }
+
+    @Test
+    @DisplayName("iPad 探活：PING 0 必须回 PONG 0，空格不能少")
+    @Feature("探活")
+    @Description("iPad 发 PING 0 探活。安卓要回 PONG 0，中间那个空格不能少，少了 iPad 永远显示「等待设备上线」。")
+    void probeGetsPong() {
+        假设("iPad 每 0.5 秒发一次探针判断链路通不通");
+        当("收到 \"PING 0\"");
+        那么("应答", "PONG 0", PadProto.reply("PING 0"));
+        当("收到不认识的一句 \"HELLO\"");
+        那么("应答（让对面知道这口是活的）", "STATUS", PadProto.reply("HELLO"));
+        当("收到皮肤包 \"THEME ink\"");
+        那么("应答（皮肤包不需要回）", null, PadProto.reply("THEME ink"));
+    }
+}

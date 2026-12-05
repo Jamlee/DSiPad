@@ -9,6 +9,21 @@
 #import <dlfcn.h>
 #import <arpa/inet.h>
 #import <QuartzCore/QuartzCore.h>
+#import <sys/utsname.h>
+#import "proto.h"
+#import "devices.h"
+
+/* 顶栏那行身份：市场名 + 系统版本（如「iPad mini 2 · iOS 12.5.8」）。
+   标识符 iPad4,4 只有我们自己看得懂，用户认的是机型名。 */
+static NSString *RDDeviceLabel(void) {
+    struct utsname u;
+    const char *ident = (uname(&u) == 0 && u.machine[0]) ? u.machine : "";
+    const char *name = rd_device_name(ident);
+    NSString *ver = [[UIDevice currentDevice] systemVersion] ?: @"?";
+    /* iPad 从 13 起系统叫 iPadOS，版本号却还是 13/14…；界面上按这个分 */
+    BOOL ipados = strncmp(name, "iPad", 4) == 0 && [ver integerValue] >= 13;
+    return [NSString stringWithFormat:@"%s · %@ %@", name, ipados ? @"iPadOS" : @"iOS", ver];
+}
 
 static int find_pid(const char *name) {
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
@@ -53,9 +68,35 @@ static int gRelayPort = 0;
 static int gRAPid = -1;
 static NSDate *gRALast = nil;
 
-/* 界面语言：跟随系统，中文之外一律英文。T(中文, 英文) 就地给两版。 */
+/* 界面语言：auto 跟随系统，zh / en 由设置页强制。T(中文, 英文) 就地给两版。 */
+static NSString *gLangMode = @"auto";
 static BOOL gZh = YES;
+static BOOL langIsZh(NSString *mode) {
+    if ([mode isEqualToString:@"zh"]) return YES;
+    if ([mode isEqualToString:@"en"]) return NO;
+    NSString *l = [[NSLocale preferredLanguages] firstObject] ?: @"en";
+    return [l.lowercaseString hasPrefix:@"zh"];   /* zh-Hans / zh-Hant / zh 都算中文 */
+}
+/* 这台机器上 NSUserDefaults 不落盘（沙盒目录权限问题），语言档位同时写一份
+   纯文本到 Documents，读的时候两边都看，文本优先，重装 App 也不会丢 */
+static NSString *langCfgPath(void) {
+    NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    return [docs stringByAppendingPathComponent:@"dsipad.lang"];
+}
+static NSString *langLoad(void) {
+    NSString *s = [NSString stringWithContentsOfFile:langCfgPath() encoding:NSUTF8StringEncoding error:NULL];
+    s = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (s.length) return s;
+    s = [[NSUserDefaults standardUserDefaults] stringForKey:@"dsipad.lang"];
+    return s.length ? s : @"auto";
+}
+static void langSave(NSString *m) {
+    [[NSUserDefaults standardUserDefaults] setObject:m forKey:@"dsipad.lang"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    [m writeToFile:langCfgPath() atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+}
 static NSString *T(NSString *zh, NSString *en) { return gZh ? zh : en; }
+static void setLangMode(NSString *m);
 
 /* ---------------- 收包线程 → UI 的窄快照 ----------------
    60pps 的包不再逐包往主线程 dispatch，收包线程只写这块纯 C 数据，
@@ -154,7 +195,7 @@ static void snap_id(int padNo, char src, const char *id)
     s->seq++;
 }
 
-/* 只发不等：给安卓控制口（9101）发一条一次性命令，比如 FORGET */
+/* 只发不等：给安卓的 9000 口发一条一次性命令（目前只有 FORGET），不等回包 */
 static void udp_send_once(NSString *ip, int port, NSString *msg)
 {
     if (!ip.length) return;
@@ -208,6 +249,9 @@ static int allocSlot(NSMutableDictionary *devs) {
 }
 
 /* 一包数据的分发：要么是 relay 状态报文，要么是手柄报文 */
+/* 安卓换了主题会发 "THEME <key>" 过来，实现对落在文件末尾（要用到 PadVC） */
+static void applyRemoteTheme(NSString *key);
+
 static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, int port) {
     char ip[64]; inet_ntop(AF_INET, &from.sin_addr, ip, sizeof(ip));
     /* 守护进程镜像时会加 "@<真实来源IP>#" 前缀，剥掉它，后面的报文按原协议解析 */
@@ -385,6 +429,16 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         });
         return;
     }
+    /* 两端共用一套皮肤：对面换了主题就把 key 报过来 */
+    if (strncmp(buf, "THEME ", 6) == 0) {
+        char kb[40];
+        snprintf(kb, sizeof(kb), "%s", buf + 6);
+        size_t l = strlen(kb);
+        while (l > 0 && (kb[l - 1] == '\r' || kb[l - 1] == '\n' || kb[l - 1] == ' ')) kb[--l] = 0;
+        NSString *tk = kb[0] ? [NSString stringWithUTF8String:kb] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{ applyRemoteTheme(tk); });
+        return;
+    }
     if (strncmp(buf, "DS4P ", 5) != 0) return;   /* 杂包不建卡（守护进程会镜像所有流量） */
 
     int padNo = 0, btn = 0, fA = 0, fB = 0;
@@ -405,6 +459,15 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
     for (int i = 0; i < n && i < 16 && hn < (int)sizeof(hexc) - 4; i++)
         hn += snprintf(hexc + hn, sizeof(hexc) - hn, "%02X ", (unsigned char)buf[i]);
 
+    /* 屏幕手柄(V)的包有没有进到 App：头三包必记，之后每 300 包（约 10 秒）一行。
+       iPad 抓不了图，"卡片没出来"时这个计数在不在涨就是唯一证据 */
+    if (src == 'V') {
+        static long vIn = 0;
+        if (vIn < 3 || (vIn % 300) == 0)
+            logLine([NSString stringWithFormat:@"V包 #%ld padNo=%d %zuB", vIn + 1, padNo, (size_t)n]);
+        vIn++;
+    }
+
     snap_push(padNo, src, btn, fA, fB, ax, ay, ip, sport, port, (int)n, hexc);
 }
 
@@ -412,14 +475,17 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
 /* 每 0.5 秒向安卓伪造口测一次 RTT，只用来画卡片上的延时数字。
    只探「还在线的」设备：离线格子不探，安静的设备就该被真正放过。
    日志里不写每一次采样（每秒两条、全是噪音），只在链路真的断了/接回来时记一笔。 */
+static volatile int gProbeGen = 0;   /* 每建一次 +1，老线程看到号变了就自己退场 */
+
 static void startLatencyProbe(void) {
+    int gen = ++gProbeGen;
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
         int s = socket(AF_INET, SOCK_DGRAM, 0);
         if (s < 0) return;
         struct timeval tv; tv.tv_sec = 0; tv.tv_usec = 250000;
         setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         NSMutableDictionary *lostMap = [NSMutableDictionary dictionary];
-        while (1) {
+        while (gen == gProbeGen) {
             __block NSArray *ips = nil;
             __block NSUInteger liveN = 0;
             dispatch_sync(dispatch_get_main_queue(), ^{
@@ -445,7 +511,7 @@ static void startLatencyProbe(void) {
             for (NSString *ip in ips) {
                 struct sockaddr_in a; memset(&a, 0, sizeof(a));
                 a.sin_family = AF_INET;
-                a.sin_port = htons(9000);   /* 探针走数据口，安卓在同一端口回 STATUS */
+                a.sin_port = htons(PORT_DATA);   /* 探针走数据口，安卓在同一端口回 STATUS */
                 inet_pton(AF_INET, ip.UTF8String, &a.sin_addr);
                 char junk[256]; struct sockaddr_in jf; socklen_t jl = sizeof(jf);
                 while (recvfrom(s, junk, sizeof(junk) - 1, 0, (struct sockaddr *)&jf, &jl) > 0) { }
@@ -454,6 +520,16 @@ static void startLatencyProbe(void) {
                 char rb[128]; struct sockaddr_in from; socklen_t fl = sizeof(from);
                 ssize_t rn = recvfrom(s, rb, sizeof(rb) - 1, 0, (struct sockaddr *)&from, &fl);
                 double ms = (rn > 0) ? [[NSDate date] timeIntervalSinceDate:t0] * 1000.0 : -1.0;
+                /* 每 5 秒留一条探针结果：数字不出来时，先分得清是"没回包"还是"回了但没画" */
+                {
+                    static double lastProbeLog = 0;
+                    double nowS = [[NSDate date] timeIntervalSince1970];
+                    if (nowS - lastProbeLog > 5) {
+                        lastProbeLog = nowS;
+                        logLine([NSString stringWithFormat:@"probe %@ -> %@",
+                                 ip, ms < 0 ? @"timeout" : [NSString stringWithFormat:@"%.0f ms", ms]]);
+                    }
+                }
 
                 /* 连续丢 3 秒（6 拍）才算断，单拍丢了不吭声——Wi-Fi 抖一下很正常 */
                 int lost = [lostMap[ip] intValue];
@@ -486,6 +562,7 @@ static void startLatencyProbe(void) {
             }
             [NSThread sleepForTimeInterval:0.5];
         }
+        close(s);
     });
 }
 
@@ -514,6 +591,7 @@ static void listen_on(int port) {
     gLisFd = s;
     gLisPort = port;
     logLine([NSString stringWithFormat:T(@"开始监听 UDP %d", @"listening on UDP %d"), port]);
+    logLine([NSString stringWithFormat:T(@"本机机型 %@", @"device %@"), RDDeviceLabel()]);
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
         char buf[2048];
         while (1) {
@@ -540,26 +618,454 @@ static void startListener(void) {
     /* 9001 是虚拟手柄的实际目标，App 独占；relay 改到 9002 收转发 */
     /* 设备数据统一由后台守护进程 dsipadd 收（9000），它再镜像一份到 9009 给界面；
        DsiPad 自己不再占 9000，也不再转发——它被系统挂起也不影响手柄 */
-    int ports[] = {9009};
+    int ports[] = {PORT_APP};
     for (int i = 0; i < 1; i++) listen_on(ports[i]);
 }
 
-/* ---------- 动漫粉紫皮肤：所有颜色从这里取，别再写死 ---------- */
+/* ---------- 皮肤：三套主题，所有颜色从这里取，别再写死 ----------
+   默认粉紫（动漫）、古风水墨（宣纸赭红）、星河（深空蓝紫）。
+   切换入口在标题栏右侧，选择存在 NSUserDefaults 里，重启也记得。 */
 static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     return [UIColor colorWithRed:((rgb >> 16) & 255) / 255.0
                            green:((rgb >> 8) & 255) / 255.0
                             blue:(rgb & 255) / 255.0
                            alpha:a];
 }
-#define RD_BG     RDColor(0xFBEFFF, 1)
-#define RD_BG2    RDColor(0xEDE6FE, 1)
-#define RD_CARD   RDColor(0xFFFFFF, 1)
-#define RD_TEXT   RDColor(0x3B2E4F, 1)
-#define RD_SUB    RDColor(0x74658D, 1)
-#define RD_ACCENT RDColor(0xFF6FAE, 1)
-#define RD_ACCENT2 RDColor(0x9B7BFF, 1)
-#define RD_LINE   RDColor(0xE3D2F6, 1)
-#define RD_GOOD   RDColor(0x35C8A0, 1)
+
+@class RDTheme;
+static RDTheme *gTheme;
+@interface RDTheme : NSObject
+@property (nonatomic, copy) NSString *key, *label;
+@property (nonatomic, strong) NSDictionary *c;
+@property (nonatomic) BOOL dark, hideBg;
+/* 空状态用的主题符号字与字体取向：古风主题走宋体，其余走无衬线 */
+@property (nonatomic, copy) NSString *glyph;
+@property (nonatomic) BOOL serif;
+@property (nonatomic, copy) NSString *bgName;
++ (instancetype)cur;
++ (void)cycle;
++ (NSUInteger)index;
+- (UIColor *)color:(NSString *)k alpha:(CGFloat)a;
+@end
+
+@implementation RDTheme
+
++ (NSArray *)all {
+    static NSArray *arr;
+    if (arr) return arr;
+    NSMutableArray *a = [NSMutableArray array];
+
+    /* 1. 默认：粉紫 */
+    RDTheme *t1 = [RDTheme new];
+    t1.key = @"default"; t1.label = @"默认"; t1.glyph = @"柄"; t1.dark = NO; t1.hideBg = NO; t1.bgName = @"bg.jpg";
+    t1.c = @{@"bg": @0xFBEFFF, @"bg2": @0xEDE6FE, @"bg3": @0xFBF3FF,
+             @"card": @0xFFFFFF, @"card2": @0xF3EBFB, @"card3": @0xF0E6FB,
+             @"text": @0x3B2E4F, @"sub": @0x74658D, @"dim": @0xA99BBE, @"dim2": @0xC9BFD6,
+             @"ink": @0x6B5B80, @"ink2": @0x7C6C92,
+             @"accent": @0xFF8FBE, @"accent2": @0xA98CFF,
+             @"accentDeep": @0xE0559B, @"accentSoft": @0xFFCFE4,
+             @"line": @0xE3D2F6, @"line2": @0xD8C3F0, @"lineOn": @0xF3C9DE,
+             @"lineBtn": @0xFFD3E6, @"onText": @0xFFFFFF,
+             @"barBG": @0xF8F2FF, @"good": @0x35C8A0, @"warn": @0xD9A21B, @"bad": @0xD2453F,
+             @"veil1": @0xFFFFFF, @"veil2": @0xFFFFFF, @"veil3": @0xFFFFFF,
+             @"veilA": @[@0.16, @0.62, @0.90]};
+    [a addObject:t1];
+
+    /* 2. 古风水墨：宣纸底、墨字、朱砂点、松烟绿。背景插画关掉，留白才像纸 */
+    RDTheme *t2 = [RDTheme new];
+    t2.key = @"ink"; t2.label = @"水墨"; t2.glyph = @"墨"; t2.serif = YES; t2.dark = NO; t2.hideBg = NO; t2.bgName = @"bg_ink.jpg";
+    t2.c = @{@"bg": @0xF3EEE4, @"bg2": @0xE5DBCB, @"bg3": @0xF8F4EC,
+             @"card": @0xFCFAF4, @"card2": @0xEFE8DA, @"card3": @0xE8DFCE,
+             @"text": @0x211E19, @"sub": @0x5E564A, @"dim": @0x938A7B, @"dim2": @0xC2B8A5,
+             @"ink": @0x4A4237, @"ink2": @0x6A6152,
+             @"accent": @0xA63B2A, @"accent2": @0x35564B,
+             @"accentDeep": @0x7C2A1E, @"accentSoft": @0xDCC8B4,
+             @"line": @0xD8CCB8, @"line2": @0xC6B8A0, @"lineOn": @0xCBB098,
+             @"lineBtn": @0xD1BDA5, @"onText": @0xFCFAF4,
+             @"barBG": @0xEEE6D8, @"good": @0x4E7A57, @"warn": @0xB5852F, @"bad": @0x9C3A2C,
+             @"veil1": @0xF3EEE4, @"veil2": @0xF3EEE4, @"veil3": @0xF3EEE4,
+             @"veilA": @[@0.12, @0.42, @0.72]};
+    [a addObject:t2];
+
+    /* 3. 星河：深空底、星蓝与紫辉，插画压暗当星云 */
+    RDTheme *t3 = [RDTheme new];
+    t3.key = @"galaxy"; t3.label = @"星河"; t3.glyph = @"星"; t3.dark = YES; t3.hideBg = NO; t3.bgName = @"bg_galaxy.jpg";
+    t3.c = @{@"bg": @0x0B1020, @"bg2": @0x1A2244, @"bg3": @0x121A33,
+             @"card": @0x161E38, @"card2": @0x1E2745, @"card3": @0x222C4E,
+             @"text": @0xE6ECFF, @"sub": @0x93A0C8, @"dim": @0x6B789E, @"dim2": @0x404B70,
+             @"ink": @0xA8B6E0, @"ink2": @0x8E9CC6,
+             @"accent": @0x5C8DFF, @"accent2": @0xB47CFF,
+             @"accentDeep": @0x3E63C8, @"accentSoft": @0x2A3C68,
+             @"line": @0x2A3358, @"line2": @0x333E6A, @"lineOn": @0x3A4775,
+             @"lineBtn": @0x39456F, @"onText": @0xFFFFFF,
+             @"barBG": @0x111A32, @"good": @0x4FE0C0, @"warn": @0xE0B14A, @"bad": @0xE05A50,
+             @"veil1": @0x0B1020, @"veil2": @0x0B1020, @"veil3": @0x0B1020,
+             @"veilA": @[@0.35, @0.75, @0.94]};
+    [a addObject:t3];
+
+    /* 4. 大墟夜景：黑山残月、冷蓝月光，暗色 */
+    RDTheme *t4 = [RDTheme new];
+    t4.key = @"abyss"; t4.label = @"大墟"; t4.glyph = @"墟"; t4.serif = YES; t4.dark = YES; t4.hideBg = NO; t4.bgName = @"bg_abyss.jpg";
+    t4.c = @{@"bg": @0x0C1220, @"bg2": @0x161F30, @"bg3": @0x111A29,
+             @"card": @0x141C2C, @"card2": @0x1B2436, @"card3": @0x212B40,
+             @"text": @0xDCE6F5, @"sub": @0x94A3BC, @"dim": @0x6B7A94, @"dim2": @0x3E4A61,
+             @"ink": @0xA9B8D2, @"ink2": @0x8C9CB8,
+             @"accent": @0xE8823C, @"accent2": @0x4E7FC8,
+             @"accentDeep": @0xB05F26, @"accentSoft": @0x2C3448,
+             @"line": @0x29334A, @"line2": @0x33405A, @"lineOn": @0x3B4A66,
+             @"lineBtn": @0x2F3B54, @"onText": @0xFFFFFF,
+             @"barBG": @0x101828, @"good": @0x4FE0C0, @"warn": @0xE0B14A, @"bad": @0xE05A50,
+             @"veil1": @0x0C1220, @"veil2": @0x0C1220, @"veil3": @0x0C1220,
+             @"veilA": @[@0.38, @0.78, @0.94]};
+    [a addObject:t4];
+
+    /* 5. 天魔教血色：暗红天幕、血月魔纹，暗色 */
+    RDTheme *t5 = [RDTheme new];
+    t5.key = @"blood"; t5.label = @"天魔"; t5.glyph = @"魔"; t5.serif = YES; t5.dark = YES; t5.hideBg = NO; t5.bgName = @"bg_blood.jpg";
+    t5.c = @{@"bg": @0x140A0C, @"bg2": @0x231114, @"bg3": @0x1A0D10,
+             @"card": @0x201014, @"card2": @0x2A161A, @"card3": @0x322024,
+             @"text": @0xF0DCD8, @"sub": @0xC0908C, @"dim": @0x8C625F, @"dim2": @0x55393A,
+             @"ink": @0xD8AEA8, @"ink2": @0xC09490,
+             @"accent": @0xC0222B, @"accent2": @0xC79A4E,
+             @"accentDeep": @0x8A141B, @"accentSoft": @0x3A1D20,
+             @"line": @0x3B2226, @"line2": @0x48292D, @"lineOn": @0x533035,
+             @"lineBtn": @0x452629, @"onText": @0xFFF3F0,
+             @"barBG": @0x180C0E, @"good": @0x59C08E, @"warn": @0xE0B14A, @"bad": @0xE0483E,
+             @"veil1": @0x140A0C, @"veil2": @0x140A0C, @"veil3": @0x140A0C,
+             @"veilA": @[@0.40, @0.80, @0.95]};
+    [a addObject:t5];
+
+    /* 6. 剑来·青衫：雨中小巷，纸底墨绿，浅色 */
+    RDTheme *t6 = [RDTheme new];
+    t6.key = @"qingshan"; t6.label = @"青衫"; t6.glyph = @"衫"; t6.serif = YES;
+    t6.dark = NO; t6.hideBg = NO; t6.bgName = @"bg_qingshan.jpg";
+    t6.c = @{@"bg": @0xEDF0E9, @"bg2": @0xDDE4DC, @"bg3": @0xF4F6F0,
+             @"card": @0xFAFBF7, @"card2": @0xE8EDE6, @"card3": @0xDFE6DE,
+             @"text": @0x1F2A26, @"sub": @0x55605A, @"dim": @0x8A948D, @"dim2": @0xBDC6BE,
+             @"ink": @0x3E4A44, @"ink2": @0x5E6A62,
+             @"accent": @0x3A6B5E, @"accent2": @0x8C6A3E,
+             @"accentDeep": @0x27503F, @"accentSoft": @0xCFDDD4,
+             @"line": @0xD2DCD4, @"line2": @0xC0CCC3, @"lineOn": @0xC2CFC4,
+             @"lineBtn": @0xC9D6CB, @"onText": @0xFAFBF7,
+             @"barBG": @0xE7EEE6, @"good": @0x3F7A57, @"warn": @0xA17A2E, @"bad": @0x9C3A2C,
+             @"veil1": @0xEDF0E9, @"veil2": @0xEDF0E9, @"veil3": @0xEDF0E9,
+             @"veilA": @[@0.10, @0.38, @0.70]};
+    [a addObject:t6];
+
+    /* 7. 剑来·剑气：长城万剑冲霄，冷蓝夜底，暗色 */
+    RDTheme *t7 = [RDTheme new];
+    t7.key = @"jianqi"; t7.label = @"剑气"; t7.glyph = @"剑"; t7.serif = YES;
+    t7.dark = YES; t7.hideBg = NO; t7.bgName = @"bg_jianqi.jpg";
+    t7.c = @{@"bg": @0x0B1420, @"bg2": @0x152233, @"bg3": @0x101C2B,
+             @"card": @0x131F2E, @"card2": @0x1B2839, @"card3": @0x223043,
+             @"text": @0xE4EEF7, @"sub": @0x9AAFBF, @"dim": @0x6E8398, @"dim2": @0x40536A,
+             @"ink": @0xAEC4D6, @"ink2": @0x90A6B8,
+             @"accent": @0x6FB8D8, @"accent2": @0xD9B36B,
+             @"accentDeep": @0x3E7E9C, @"accentSoft": @0x1F3042,
+             @"line": @0x27374A, @"line2": @0x304256, @"lineOn": @0x3A4E63,
+             @"lineBtn": @0x2C3D50, @"onText": @0xFFFFFF,
+             @"barBG": @0x0E1826, @"good": @0x55C7A6, @"warn": @0xD9B36B, @"bad": @0xE05A50,
+             @"veil1": @0x0B1420, @"veil2": @0x0B1420, @"veil3": @0x0B1420,
+             @"veilA": @[@0.34, @0.74, @0.93]};
+    [a addObject:t7];
+
+    /* 8. 剑神：夜墙上一剑出鞘，白金剑光，暗色 */
+    RDTheme *t8 = [RDTheme new];
+    t8.key = @"swordgod"; t8.label = @"剑神"; t8.glyph = @"剑"; t8.serif = YES;
+    t8.dark = YES; t8.hideBg = NO; t8.bgName = @"bg_swordgod.jpg";
+    t8.c = @{@"bg": @0x070B14, @"bg2": @0x111A2A, @"bg3": @0x0C1320,
+             @"card": @0x101826, @"card2": @0x18222F, @"card3": @0x1F2A3A,
+             @"text": @0xF1EBDE, @"sub": @0xA9A597, @"dim": @0x7B7A72, @"dim2": @0x494A4A,
+             @"ink": @0xC9C2B2, @"ink2": @0xA8A292,
+             @"accent": @0xE3C98F, @"accent2": @0x8FB6D8,
+             @"accentDeep": @0xA88B52, @"accentSoft": @0x23283A,
+             @"line": @0x252D3C, @"line2": @0x2F394A, @"lineOn": @0x394556,
+             @"lineBtn": @0x2B3546, @"onText": @0x1A1408,
+             @"barBG": @0x0A111C, @"good": @0x5BD0A8, @"warn": @0xE3C98F, @"bad": @0xE06055,
+             @"veil1": @0x070B14, @"veil2": @0x070B14, @"veil3": @0x070B14,
+             @"veilA": @[@0.32, @0.70, @0.92]};
+    [a addObject:t8];
+
+    /* 9. 子虚：雪原白衣孤剑，冷白纸底，浅色 */
+    RDTheme *t9 = [RDTheme new];
+    t9.key = @"zixu"; t9.label = @"子虚"; t9.glyph = @"虚"; t9.serif = YES;
+    t9.dark = NO; t9.hideBg = NO; t9.bgName = @"bg_zixu.jpg";
+    t9.c = @{@"bg": @0xF2F4F6, @"bg2": @0xE2E7EC, @"bg3": @0xF8FAFB,
+             @"card": @0xFFFFFF, @"card2": @0xEDF1F5, @"card3": @0xE4EAF0,
+             @"text": @0x1A2028, @"sub": @0x4E5866, @"dim": @0x8A94A2, @"dim2": @0xC2CAD4,
+             @"ink": @0x39424E, @"ink2": @0x55606C,
+             @"accent": @0x6E8CA8, @"accent2": @0x8E6A72,
+             @"accentDeep": @0x4C6A86, @"accentSoft": @0xD4DFE8,
+             @"line": @0xD6DDE5, @"line2": @0xC4CDD7, @"lineOn": @0xC9C2CE,
+             @"lineBtn": @0xCCD5DF, @"onText": @0xFFFFFF,
+             @"barBG": @0xECF0F4, @"good": @0x3F7A6A, @"warn": @0xA17A2E, @"bad": @0x9C3A2C,
+             @"veil1": @0xF2F4F6, @"veil2": @0xF2F4F6, @"veil3": @0xF2F4F6,
+             @"veilA": @[@0.10, @0.40, @0.72]};
+    [a addObject:t9];
+
+    /* 10. 元婴：山巅出窍，青与金，暗色 */
+    RDTheme *t10 = [RDTheme new];
+    t10.key = @"yuanying"; t10.label = @"元婴"; t10.glyph = @"婴"; t10.serif = YES;
+    t10.dark = YES; t10.hideBg = NO; t10.bgName = @"bg_yuanying.jpg";
+    t10.c = @{@"bg": @0x07120F, @"bg2": @0x122019, @"bg3": @0x0D1714,
+             @"card": @0x101C18, @"card2": @0x18261F, @"card3": @0x1F2E27,
+             @"text": @0xE6F0E8, @"sub": @0x9BB0A6, @"dim": @0x6E837A, @"dim2": @0x41534B,
+             @"ink": @0xB4C8BD, @"ink2": @0x96AA9F,
+             @"accent": @0x4FD8A8, @"accent2": @0xE4C36A,
+             @"accentDeep": @0x2E9873, @"accentSoft": @0x1C2E28,
+             @"line": @0x263530, @"line2": @0x30403A, @"lineOn": @0x3A4C45,
+             @"lineBtn": @0x2C3D36, @"onText": @0x06110D,
+             @"barBG": @0x0A1512, @"good": @0x4FD8A8, @"warn": @0xE4C36A, @"bad": @0xE06055,
+             @"veil1": @0x07120F, @"veil2": @0x07120F, @"veil3": @0x07120F,
+             @"veilA": @[@0.34, @0.74, @0.93]};
+    [a addObject:t10];
+
+    /* 11. 剑妈：桥洞下的持剑者，江面倒影，暗色偏冷 */
+    RDTheme *t11 = [RDTheme new];
+    t11.key = @"jianma"; t11.label = @"剑妈"; t11.glyph = @"桥"; t11.serif = YES;
+    t11.dark = YES; t11.hideBg = NO; t11.bgName = @"bg_jianma.jpg";
+    t11.c = @{@"bg": @0x0A1218, @"bg2": @0x14202A, @"bg3": @0x0E1922,
+             @"card": @0x121D26, @"card2": @0x1A2732, @"card3": @0x20303C,
+             @"text": @0xE4EEF4, @"sub": @0x9CB0BC, @"dim": @0x6C8090, @"dim2": @0x3F505C,
+             @"ink": @0xB2C4D0, @"ink2": @0x94A8B4,
+             @"accent": @0xBFE6FF, @"accent2": @0x7FA8C4,
+             @"accentDeep": @0x6E9EBF, @"accentSoft": @0x1D2C38,
+             @"line": @0x26343F, @"line2": @0x30404C, @"lineOn": @0x3A4C59,
+             @"lineBtn": @0x2C3A46, @"onText": @0x08131A,
+             @"barBG": @0x0C161E, @"good": @0x5FD0B4, @"warn": @0xD9BE85, @"bad": @0xE06055,
+             @"veil1": @0x0A1218, @"veil2": @0x0A1218, @"veil3": @0x0A1218,
+             @"veilA": @[@0.32, @0.72, @0.93]};
+    [a addObject:t11];
+
+    /* 12. 阿良：一剑劈开山与云，暖金天光，暗色 */
+    RDTheme *t12 = [RDTheme new];
+    t12.key = @"aliang"; t12.label = @"阿良"; t12.glyph = @"良"; t12.serif = YES;
+    t12.dark = YES; t12.hideBg = NO; t12.bgName = @"bg_aliang.jpg";
+    t12.c = @{@"bg": @0x12100C, @"bg2": @0x241F18, @"bg3": @0x1A1712,
+             @"card": @0x1E1A15, @"card2": @0x28231C, @"card3": @0x302A22,
+             @"text": @0xF2EADA, @"sub": @0xB3A794, @"dim": @0x847968, @"dim2": @0x514A40,
+             @"ink": @0xCFC2AC, @"ink2": @0xB0A490,
+             @"accent": @0xE8C27A, @"accent2": @0x9FB8C4,
+             @"accentDeep": @0xB08A48, @"accentSoft": @0x2E2820,
+             @"line": @0x312A21, @"line2": @0x3C3429, @"lineOn": @0x473E31,
+             @"lineBtn": @0x383024, @"onText": @0x1A1408,
+             @"barBG": @0x14110D, @"good": @0x62C89C, @"warn": @0xE8C27A, @"bad": @0xE06055,
+             @"veil1": @0x12100C, @"veil2": @0x12100C, @"veil3": @0x12100C,
+             @"veilA": @[@0.30, @0.70, @0.92]};
+    [a addObject:t12];
+
+    /* 13. 镇魂：粗砺厚涂、血线牵引、鬼手向上，暗色高对比 */
+    RDTheme *t13 = [RDTheme new];
+    t13.key = @"zhenhun"; t13.label = @"镇魂"; t13.glyph = @"魂"; t13.serif = YES;
+    t13.dark = YES; t13.hideBg = NO; t13.bgName = @"bg_zhenhun.jpg";
+    t13.c = @{@"bg": @0x0F0A0C, @"bg2": @0x201214, @"bg3": @0x170D10,
+             @"card": @0x1B1114, @"card2": @0x261619, @"card3": @0x2E1C1F,
+             @"text": @0xF0E6E2, @"sub": @0xBB9A97, @"dim": @0x8A6B6A, @"dim2": @0x553C3C,
+             @"ink": @0xD6BDB8, @"ink2": @0xB89C98,
+             @"accent": @0xD8202A, @"accent2": @0x4A6FD8,
+             @"accentDeep": @0x9A1119, @"accentSoft": @0x3A1A1E,
+             @"line": @0x3A2226, @"line2": @0x452A2E, @"lineOn": @0x513236,
+             @"lineBtn": @0x42272B, @"onText": @0xFFF6F4,
+             @"barBG": @0x130C0E, @"good": @0x5CC0A0, @"warn": @0xD9B060, @"bad": @0xE0483E,
+             @"veil1": @0x0F0A0C, @"veil2": @0x0F0A0C, @"veil3": @0x0F0A0C,
+             @"veilA": @[@0.34, @0.74, @0.93]};
+    [a addObject:t13];
+
+    arr = a;
+    return arr;
+}
+
++ (NSUInteger)index {
+    NSInteger i = [[NSUserDefaults standardUserDefaults] integerForKey:@"dsipad.theme"];
+    if (i < 0 || i >= (NSInteger)[self all].count) i = 0;
+    return (NSUInteger)i;
+}
+
++ (instancetype)cur {
+    if (gTheme) return gTheme;
+    gTheme = [self all][[self index]];
+    return gTheme;
+}
+
++ (void)cycle {
+    NSUInteger n = [self all].count;
+    NSUInteger i = ([self index] + 1) % n;
+    [[NSUserDefaults standardUserDefaults] setInteger:i forKey:@"dsipad.theme"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    gTheme = nil;
+}
+
+- (UIColor *)color:(NSString *)k alpha:(CGFloat)a {
+    NSNumber *h = self.c[k];
+    return RDColor(h ? h.unsignedIntegerValue : 0x000000, a);
+}
+@end
+
+/* 按语义取色：RDt(@"card", 1)，换主题时全界面跟着变 */
+static UIColor *RDt(NSString *k, CGFloat a) {
+    return [[RDTheme cur] color:k alpha:a];
+}
+
+#define RD_BG     RDt(@"bg", 1)
+#define RD_BG2    RDt(@"bg2", 1)
+#define RD_BG3    RDt(@"bg3", 1)
+#define RD_CARD   RDt(@"card", 1)
+#define RD_CARD2  RDt(@"card2", 1)
+#define RD_TEXT   RDt(@"text", 1)
+#define RD_SUB    RDt(@"sub", 1)
+#define RD_ACCENT RDt(@"accent", 1)
+#define RD_ACCENT2 RDt(@"accent2", 1)
+#define RD_LINE   RDt(@"line", 1)
+#define RD_GOOD   RDt(@"good", 1)
+/* ---------- 主题选择：一行两个，一屏正好 4 个，多的一格往下滑 ---------- */
+@interface ThemePickVC : UIViewController
+@property (nonatomic, copy) void (^onPick)(NSUInteger idx);
+@end
+
+@implementation ThemePickVC
+- (BOOL)prefersStatusBarHidden { return YES; }
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.5];
+
+    /* 五列：设计稿是 13 格一页看全，三列要滚两层，选主题这种动作不该还要滑 */
+    CGFloat gap = 12, left = 22, top = 4;
+    NSInteger cols = 5;
+    NSArray *allThemes = [RDTheme all];
+    NSInteger nRows = ((NSInteger)allThemes.count + cols - 1) / cols;
+    CGFloat pw0 = MIN(960, self.view.bounds.size.width - 48);
+    CGFloat cw0 = (pw0 - left * 2 - gap * (cols - 1)) / cols, ch0 = cw0 * 0.72;
+    /* 面板高度按格子算：一页正好装下 13 格，下面不留一块空地板 */
+    CGFloat pw = pw0, ph = MIN(self.view.bounds.size.height - 48, 54 + 8 + nRows * (ch0 + gap) + 14);
+    UIView *panel = [[UIView alloc] initWithFrame:CGRectMake(0, 0, pw, ph)];
+    panel.center = CGPointMake(self.view.bounds.size.width / 2, self.view.bounds.size.height / 2);
+    panel.backgroundColor = RD_CARD;
+    panel.layer.cornerRadius = 18;
+    panel.layer.masksToBounds = YES;
+    [self.view addSubview:panel];
+
+    UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(22, 14, 240, 32)];
+    t.text = T(@"主题", @"Theme");
+    t.font = [UIFont boldSystemFontOfSize:19];
+    t.textColor = RD_TEXT;
+    [panel addSubview:t];
+
+    /* 一句话交代「点一下会发生什么」：两边共用同一份 token，换皮肤是同步动作 */
+    UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(96, 20, pw - 200, 20)];
+    sub.text = T(@"选中即同步 · THEME 也会推给安卓", @"tapping one syncs it to Android too");
+    sub.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
+    sub.textColor = RD_SUB;
+    [panel addSubview:sub];
+
+    UIButton *x = [UIButton buttonWithType:UIButtonTypeSystem];
+    x.frame = CGRectMake(pw - 56, 8, 44, 44);
+    [x setTitle:@"\u2715" forState:UIControlStateNormal];
+    x.titleLabel.font = [UIFont systemFontOfSize:17];
+    [x setTitleColor:RD_SUB forState:UIControlStateNormal];
+    [x addTarget:self action:@selector(closeMe) forControlEvents:UIControlEventTouchUpInside];
+    [panel addSubview:x];
+
+    UIScrollView *sc = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 54, pw, ph - 54)];
+    sc.showsVerticalScrollIndicator = NO;
+    sc.alwaysBounceVertical = YES;
+    [panel addSubview:sc];
+
+    NSArray *all = allThemes;
+    NSUInteger curI = [RDTheme index];
+    CGFloat cw = cw0, ch = ch0;
+    for (NSUInteger i = 0; i < all.count; i++) {
+        RDTheme *th = all[i];
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.frame = CGRectMake(left + (i % (NSUInteger)cols) * (cw + gap),
+                             top + (i / (NSUInteger)cols) * (ch + gap), cw, ch);
+        b.tag = i;
+        b.layer.cornerRadius = 12;
+        b.layer.masksToBounds = YES;
+        BOOL on = (i == curI);
+        b.layer.borderWidth = on ? 3 : 1;
+        b.layer.borderColor = (on ? RD_ACCENT : RD_LINE).CGColor;
+        [b addTarget:self action:@selector(pick:) forControlEvents:UIControlEventTouchUpInside];
+
+        UIImage *img = [UIImage imageNamed:th.bgName];
+        BOOL hasImg = (img != nil);
+        if (hasImg) {
+            UIImageView *iv = [[UIImageView alloc] initWithFrame:b.bounds];
+            iv.image = img;
+            iv.contentMode = UIViewContentModeScaleAspectFill;
+            iv.clipsToBounds = YES;
+            iv.userInteractionEnabled = NO;
+            [b addSubview:iv];
+            UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, ch - 34, cw, 34)];
+            bar.backgroundColor = [UIColor colorWithWhite:0 alpha:0.46];
+            bar.userInteractionEnabled = NO;
+            [b addSubview:bar];
+        } else {
+            UIView *bgv = [[UIView alloc] initWithFrame:b.bounds];
+            bgv.backgroundColor = [th color:@"bg2" alpha:1];
+            bgv.userInteractionEnabled = NO;
+            [b addSubview:bgv];
+        }
+
+        UILabel *nm = [[UILabel alloc] initWithFrame:CGRectMake(12, ch - 33, cw - 58, 28)];
+        nm.text = th.label;
+        nm.font = [UIFont boldSystemFontOfSize:13];
+        nm.textColor = hasImg ? [UIColor whiteColor] : RD_TEXT;
+        nm.userInteractionEnabled = NO;
+        [b addSubview:nm];
+
+        UILabel *kd = [[UILabel alloc] initWithFrame:CGRectMake(cw - 46, ch - 31, 36, 22)];
+        kd.text = th.dark ? T(@"暗", @"DRK") : T(@"浅", @"LGT");
+        kd.textAlignment = NSTextAlignmentRight;
+        kd.font = [UIFont systemFontOfSize:11];
+        kd.textColor = hasImg ? [UIColor colorWithWhite:1 alpha:0.7] : RD_SUB;
+        kd.userInteractionEnabled = NO;
+        [b addSubview:kd];
+
+        if (on) {
+            UILabel *badge = [[UILabel alloc] initWithFrame:CGRectMake(9, 9, 38, 20)];
+            badge.text = T(@"当前", @"NOW");
+            badge.textAlignment = NSTextAlignmentCenter;
+            badge.font = [UIFont boldSystemFontOfSize:10];
+            badge.textColor = RDt(@"onText", 1);
+            badge.backgroundColor = RD_ACCENT;
+            badge.layer.cornerRadius = 10;
+            badge.layer.masksToBounds = YES;
+            badge.userInteractionEnabled = NO;
+            [b addSubview:badge];
+        }
+        [sc addSubview:b];
+    }
+    NSInteger rows = nRows;
+    sc.contentSize = CGSizeMake(pw, top + rows * (ch + gap) + 8);
+}
+
+- (void)pick:(UIButton *)b {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    [d setInteger:(NSInteger)b.tag forKey:@"dsipad.theme"];
+    [d synchronize];
+    gTheme = nil;
+    /* 本机换皮，顺手告诉安卓换同一套 */
+    NSArray *all = [RDTheme all];
+    if ((NSInteger)b.tag >= 0 && (NSInteger)b.tag < (NSInteger)all.count) {
+        NSString *key = [all[(NSUInteger)b.tag] key];
+        NSMutableSet *ips = [NSMutableSet set];
+        for (NSString *k in gDevices) {
+            NSString *ip = gDevices[k][@"ip"];
+            if (ip.length) [ips addObject:ip];
+        }
+        for (NSString *ip in ips) {
+            udp_send_once(ip, PORT_DATA, [NSString stringWithFormat:@"%s%@", TOK_THEME, key]);
+        }
+    }
+    if (self.onPick) self.onPick(b.tag);
+    [self dismissViewControllerAnimated:NO completion:nil];
+}
+
+- (void)closeMe {
+    [self dismissViewControllerAnimated:NO completion:nil];
+}
+@end
+
 /* ---------- pill ---------- */
 @interface Pill : UIView
 @property (nonatomic, strong) UIView *dot;
@@ -594,7 +1100,7 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     return self;
 }
 - (void)setOn:(BOOL)on color:(UIColor *)color text:(NSString *)text {
-    _dot.backgroundColor = on ? color : RDColor(0xC9BFD6, 1);
+    _dot.backgroundColor = on ? color : RDt(@"dim2", 1);
     _label.text = text;
     _label.textColor = on ? RD_TEXT : RD_SUB;
     CGFloat fixed = 27 + 8;
@@ -610,10 +1116,14 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
 }
 @end
 
+/* 卡片只占左边一条，右边留给主题里的人物；元素都在左侧 200pt 内，窄了也不挤 */
+static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
 /* ---------- device card ---------- */
 /* 每 1 秒一根柱子，保留最近 24 秒；对数刻度，1 包/秒和 60 包/秒都能看出来 */
 @interface TrafficBars : UIView
 @property (nonatomic, strong) NSArray *vals;
+/* 离线：柱图压成一条平线，和「停在这里」的按键、摇杆对齐 —— 不靠透明度表达断连 */
+@property (nonatomic) BOOL flat;
 @end
 
 @implementation TrafficBars
@@ -621,14 +1131,24 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     _vals = v;
     [self setNeedsDisplay];
 }
+- (void)setFlat:(BOOL)f {
+    if (_flat == f) return;
+    _flat = f;
+    [self setNeedsDisplay];
+}
 - (void)drawRect:(CGRect)r {
-    [RDColor(0xF8F2FF, 1) setFill];
+    [RDt(@"barBG", 1) setFill];
     UIRectFill(r);
+    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+    if (self.flat) {
+        [RDt(@"dim2", 1) setFill];
+        UIRectFill(CGRectMake(0, h - 1, w, 1));
+        return;
+    }
     if (self.vals.count == 0) return;
     double mx = 0;
     for (NSNumber *n in self.vals) mx = MAX(mx, n.doubleValue);
     if (mx <= 0) mx = 1;
-    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
 
     /* 每格 22pt、柱宽 20pt（只剩 2pt 缝）；能放几根放几根，横屏自然更多 */
     CGFloat slotW = 22.0, barW = 20.0;
@@ -643,9 +1163,65 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
         double k = log10(v + 1) / log10(mx + 1);
         CGFloat bh = MAX(2.0, k * (h - 4));
         CGRect b = CGRectMake(x0 + j * slotW, h - bh - 1, barW, bh);
-        [RDColor(0xFF8FBE, 0.9) setFill];
+        [RDt(@"accent", 0.9) setFill];
         UIRectFill(b);
     }
+}
+@end
+
+/* ---------- empty slot ---------- */
+/* 空位不是"没有卡"：固定四格 2×2，没人占的格子画虚线 + 「未接」，
+   这样接入第二支手柄时卡片不会整面墙重排，一眼也知道还差几路 */
+@interface EmptyCard : UIView
+@property (nonatomic, strong) UILabel *name, *hint;
+@property (nonatomic, strong) CAShapeLayer *dash;
+@end
+
+@implementation EmptyCard
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor clearColor];
+    self.layer.cornerRadius = 14;
+    self.layer.borderWidth = 0;
+
+    _dash = [CAShapeLayer layer];
+    _dash.fillColor = [UIColor clearColor].CGColor;
+    _dash.lineWidth = 1;
+    _dash.lineDashPattern = @[@6, @5];
+    [self.layer addSublayer:_dash];
+
+    _name = [[UILabel alloc] initWithFrame:CGRectZero];
+    _name.text = T(@"未接", @"Empty");
+    _name.textAlignment = NSTextAlignmentCenter;
+    _name.font = [UIFont fontWithName:@"AvenirNext-DemiBold" size:17]
+            ?: [UIFont boldSystemFontOfSize:17];
+    _name.textColor = RDt(@"dim", 1);
+    _name.layer.shadowColor = RDt(@"bg", 0.9).CGColor;
+    _name.layer.shadowRadius = 3;
+    _name.layer.shadowOpacity = 1;
+    _name.layer.shadowOffset = CGSizeZero;
+    [self addSubview:_name];
+
+    _hint = [[UILabel alloc] initWithFrame:CGRectZero];
+    _hint.text = T(@"等待接入", @"waiting for a pad");
+    _hint.textAlignment = NSTextAlignmentCenter;
+    _hint.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
+    _hint.textColor = RDt(@"dim2", 1);
+    [self addSubview:_hint];
+    return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+    self.dash.frame = self.bounds;
+    self.dash.path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.5, 0.5)
+                                                   cornerRadius:14].CGPath;
+    self.dash.strokeColor = RDt(@"dim2", 0.85).CGColor;
+    /* 空位压在插画亮处时虚线几乎看不见，加一层半透明底把它从背景里托出来 */
+    self.dash.fillColor = RDt(@"card", 0.42).CGColor;
+    self.name.frame = CGRectMake(0, h / 2 - 26, w, 26);
+    self.hint.frame = CGRectMake(0, h / 2 + 2, w, 18);
 }
 @end
 
@@ -657,10 +1233,11 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
 @property (nonatomic, copy) void (^onForget)(void);
 @property (nonatomic, strong) NSMutableArray *chips;
 @property (nonatomic, strong) UILabel *extra;
-@property (nonatomic, strong) NSMutableArray *dpad;
 @property (nonatomic, strong) UIView *stickBase;
 @property (nonatomic, strong) UIView *knob;
 @property (nonatomic, strong) NSMutableArray *pills;
+@property (nonatomic, strong) UIView *guideBox;
+@property (nonatomic, strong) UILabel *guide, *guideTip;
 @property (nonatomic, strong) TrafficBars *chart;
 @property (nonatomic) CFTimeInterval lastPulse;
 @property (nonatomic, strong) NSString *ipKey;
@@ -682,7 +1259,7 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     self.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
     self.layer.borderColor = RD_LINE.CGColor;
     /* 浅底上不给投影，白卡会糊进背景里 */
-    self.layer.shadowColor = RDColor(0x9B7BFF, 1).CGColor;
+    self.layer.shadowColor = RDt(@"accent2", 1).CGColor;
     self.layer.shadowOpacity = 0.18;
     self.layer.shadowRadius = 9;
     self.layer.shadowOffset = CGSizeMake(0, 3);
@@ -690,7 +1267,7 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     _badge = [[UILabel alloc] initWithFrame:CGRectMake(14, 12, 34, 34)];
     _badge.text = @"P1";
     _badge.font = [UIFont fontWithName:@"AvenirNext-Bold" size:13] ?: [UIFont boldSystemFontOfSize:13];
-    _badge.textColor = RDColor(0xE0559B, 1);
+    _badge.textColor = RDt(@"accentDeep", 1);
     _badge.textAlignment = NSTextAlignmentLeft;
     [self addSubview:_badge];
 
@@ -708,7 +1285,7 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
 
     _meta = [[UILabel alloc] initWithFrame:CGRectMake(54, 29, frame.size.width - 180, 16)];
     _meta.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
-    _meta.textColor = RDColor(0x6B5B84, 1);
+    _meta.textColor = RDt(@"ink", 1);
     [self addSubview:_meta];
 
     /* 原来这里有个 hex 标签，离线时只有一个「—」，在线时是一串 16 进制按键码：
@@ -717,113 +1294,179 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     _forget = [UIButton buttonWithType:UIButtonTypeCustom];
     _forget.frame = CGRectMake(frame.size.width - 40, 13, 28, 28);
     [_forget setTitle:@"\u2715" forState:UIControlStateNormal];
-    [_forget setTitleColor:RDColor(0xA99BBE, 1) forState:UIControlStateNormal];
+    [_forget setTitleColor:RDt(@"dim", 1) forState:UIControlStateNormal];
     _forget.titleLabel.font = [UIFont systemFontOfSize:16];
     [_forget addTarget:self action:@selector(tapForget) forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:_forget];
 
+    /* 四键按真机位置摆菱形：✕下 ○右 △上 □左（bit0..3 = 下 右 上 左）。
+       原来是一排 20pt 小键横着码，四台手柄的卡看起来像一串标签，
+       现在摆回手柄上的方位，一眼能对上手 */
     self.chips = [NSMutableArray array];
-    NSArray *sym = @[@"△", @"○", @"✕", @"□"];
-    CGFloat x0 = 14, cw = 20, gap = 8;
+    NSArray *sym = @[@"✕", @"○", @"△", @"□"];
     for (int i = 0; i < 4; i++) {
-        /* y 从 42 抬到 52：上一行状态文字到 45，原来按钮顶边直接压上去 */
-        UILabel *v = [[UILabel alloc] initWithFrame:CGRectMake(x0 + i * (cw + gap), 52, cw, cw)];
+        UILabel *v = [[UILabel alloc] initWithFrame:CGRectZero];
         v.text = sym[i];
         v.textAlignment = NSTextAlignmentCenter;
-        v.font = [UIFont boldSystemFontOfSize:13];
+        v.font = [UIFont boldSystemFontOfSize:14];
         v.textColor = RD_SUB;
-        v.backgroundColor = RDColor(0xF3EBFB, 1);
-        v.layer.cornerRadius = 5;
+        v.backgroundColor = RDt(@"card2", 1);
+        v.layer.cornerRadius = 7;
         v.layer.masksToBounds = YES;
         [self addSubview:v];
         [self.chips addObject:v];
     }
 
-    self.chart = [[TrafficBars alloc] initWithFrame:CGRectMake(14, 124, 200, 66)];
-    self.chart.layer.cornerRadius = 5;
-    self.chart.layer.masksToBounds = YES;
-    [self addSubview:self.chart];
-
     self.pills = [NSMutableArray array];
-    NSArray *plabels = @[@"L1", @"R1", @"SEL", @"STA"];
-    CGFloat px = 132, pw = 30;
-    for (int i = 0; i < 4; i++) {
-        UILabel *v = [[UILabel alloc] initWithFrame:CGRectMake(px, 86, pw, 22)];
+    /* 只留 SEL / STA：肩键在手机上已经变成连招组合键，位不再发过来，画出来只会误导。
+       常态描边、按下填色，跟四键区分开，不然一排实心块分不清哪个是主键 */
+    NSArray *plabels = @[@"SEL", @"STA"];
+    for (int i = 0; i < 2; i++) {
+        UILabel *v = [[UILabel alloc] initWithFrame:CGRectZero];
         v.text = plabels[i];
         v.textAlignment = NSTextAlignmentCenter;
         v.font = [UIFont boldSystemFontOfSize:10];
-        v.textColor = RDColor(0xA99BBE, 1);
-        v.backgroundColor = RDColor(0xF0E6FB, 1);
+        v.textColor = RDt(@"dim", 1);
+        v.backgroundColor = [UIColor clearColor];
         v.layer.cornerRadius = 11;
+        v.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
+        v.layer.borderColor = RD_LINE.CGColor;
         v.layer.masksToBounds = YES;
         [self addSubview:v];
         [self.pills addObject:v];
-        px += pw + 6;
     }
 
-    self.stickBase = [[UIView alloc] initWithFrame:CGRectMake(0, 44, 88, 56)];
-    self.stickBase.backgroundColor = RDColor(0xF3EAFD, 1);
-    self.stickBase.layer.cornerRadius = 10;
+    /* 摇杆指示做成圆盘：真机的摇杆就是圆形限位，方框里斜向永远贴不到角，
+       看着永远"没到头"。卡上只画摇杆不画十字 —— 八向判定在映射页的回显卡里看，
+       主卡摆十字还会让人以为能点 */
+    self.stickBase = [[UIView alloc] initWithFrame:CGRectZero];
+    self.stickBase.backgroundColor = RDt(@"card2", 1);
+    self.stickBase.layer.cornerRadius = 37;
     self.stickBase.layer.borderWidth = 0.5;
     self.stickBase.layer.borderColor = RD_LINE.CGColor;
     [self addSubview:self.stickBase];
 
-    self.knob = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 18, 18)];
+    self.knob = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 28, 28)];
     self.knob.backgroundColor = RD_ACCENT;
-    self.knob.layer.cornerRadius = 9;
+    self.knob.layer.cornerRadius = 14;
     [self.stickBase addSubview:self.knob];
 
-    self.dpad = [NSMutableArray array];
-    NSArray *arrows = @[@"▲", @"▼", @"◀", @"▶"];
-    CGFloat dy = 86, dw = 22, dgap = 6;
-    for (int i = 0; i < 4; i++) {
-        UILabel *v = [[UILabel alloc] initWithFrame:CGRectMake(14 + i * (dw + dgap), dy, dw, dw)];
-        v.text = arrows[i];
-        v.textAlignment = NSTextAlignmentCenter;
-        v.font = [UIFont boldSystemFontOfSize:12];
-        v.textColor = RDColor(0xA99BBE, 1);
-        v.backgroundColor = RDColor(0xF0E6FB, 1);
-        v.layer.cornerRadius = 4;
-        v.layer.masksToBounds = YES;
-        [self addSubview:v];
-        [self.dpad addObject:v];
-    }
+    /* 中轴那块：摇杆和四键之间不能空着。放的是指南键说明（PS / XBOX 拉起 RetroArch），
+       一个软底块把它托住，三块比重才接近 */
+    self.guideBox = [[UIView alloc] initWithFrame:CGRectZero];
+    self.guideBox.backgroundColor = [UIColor colorWithWhite:1 alpha:0.04];
+    self.guideBox.layer.cornerRadius = 10;
+    self.guideBox.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
+    self.guideBox.layer.borderColor = RD_LINE.CGColor;
+    [self addSubview:self.guideBox];
+
+    self.guide = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.guide.text = @"PS";
+    self.guide.font = [UIFont fontWithName:@"Menlo-Bold" size:12] ?: [UIFont boldSystemFontOfSize:12];
+    self.guide.textColor = RD_SUB;
+    self.guide.textAlignment = NSTextAlignmentCenter;
+    self.guide.backgroundColor = RDt(@"card2", 1);
+    self.guide.layer.cornerRadius = 6;
+    self.guide.layer.borderWidth = 0.5;
+    self.guide.layer.borderColor = RD_LINE.CGColor;
+    self.guide.layer.masksToBounds = YES;
+    [self.guideBox addSubview:self.guide];
+
+    self.guideTip = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.guideTip.text = @"RetroArch";
+    self.guideTip.font = [UIFont fontWithName:@"Menlo" size:9] ?: [UIFont systemFontOfSize:9];
+    self.guideTip.textColor = RD_SUB;
+    self.guideTip.alpha = 0.85;
+    self.guideTip.textAlignment = NSTextAlignmentCenter;
+    [self.guideBox addSubview:self.guideTip];
+
+    self.chart = [[TrafficBars alloc] initWithFrame:CGRectZero];
+    self.chart.layer.cornerRadius = 5;
+    self.chart.layer.masksToBounds = YES;
+    [self addSubview:self.chart];
     return self;
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat cw = self.bounds.size.width;
-    self.stickBase.frame = CGRectMake(cw - 14 - 88, 44, 88, 56);
-    self.forget.frame = CGRectMake(cw - 40, 8, 28, 28);
-    self.chart.frame = CGRectMake(14, 124, cw - 28, 66);
+    CGFloat cw = self.bounds.size.width, ch = self.bounds.size.height;
+    self.forget.frame = CGRectMake(cw - 40, 13, 28, 28);
+
+    /* 卡面分三段：顶栏（设备名）、中间回显区、底部流量柱。
+       中间区左边摇杆、右边四键菱形、SEL/STA 居中压在底部，
+       三块比重接近，中间不留一块空地 */
+    CGFloat chartH = 56;
+    CGFloat bodyTop = 46, bodyBot = ch - 14 - chartH - 10;
+    CGFloat midY = (bodyTop + bodyBot) / 2;
+
+    CGFloat stick = 74;
+    self.stickBase.frame = CGRectMake(20, midY - stick / 2, stick, stick);
+
+    CGFloat ks = 21, kg = 4, block = ks * 3 + kg * 2;
+    CGFloat kx = cw - 20 - block, ky = midY - block / 2;
+    /* 索引跟 bit0..3 走：0 下、1 右、2 上、3 左 */
+    CGPoint pos[4] = {
+        CGPointMake(1, 2),      /* 下 */
+        CGPointMake(2, 1),      /* 右 */
+        CGPointMake(1, 0),      /* 上 */
+        CGPointMake(0, 1),      /* 左 */
+    };
+    for (int i = 0; i < 4; i++) {
+        UILabel *v = self.chips[i];
+        v.frame = CGRectMake(kx + pos[i].x * (ks + kg),
+                             ky + pos[i].y * (ks + kg), ks, ks);
+    }
+
+    /* 中轴块：宽高按摇杆直径定，正好把中间的空白填掉 */
+    CGFloat bw = 86, bh = stick;
+    self.guideBox.frame = CGRectMake((cw - bw) / 2, midY - bh / 2, bw, bh);
+    self.guide.frame = CGRectMake((bw - 46) / 2, 12, 46, 26);
+    self.guideTip.frame = CGRectMake(0, 12 + 26 + 4, bw, 12);
+
+    CGFloat pw = 34, ph = 22, pg = 8;
+    CGFloat px = (cw - (pw * 2 + pg)) / 2;
+    for (int i = 0; i < 2; i++) {
+        UILabel *v = self.pills[i];
+        v.frame = CGRectMake(px + i * (pw + pg), bodyBot - ph, pw, ph);
+    }
+
+    self.chart.frame = CGRectMake(14, ch - 14 - chartH, cw - 28, chartH);
 }
 
 - (void)tapForget { if (self.onForget) self.onForget(); }
 
+/** Xbox 系手柄报上来的是 ABXY，卡片上就别再画 ✕○△□ */
+static BOOL isXboxName(NSString *nm)
+{
+    if (!nm.length) return NO;
+    NSString *s = nm.lowercaseString;
+    return [s containsString:@"xbox"] || [s containsString:@"x-box"] || [s containsString:@"xinput"];
+}
+
 - (void)setButtons:(int)btn {
-    NSArray *sym = @[@"△", @"○", @"✕", @"□"];
+    /* 位图 bit0..3 = 下 右 上 左；Xbox 的 A/B/Y/X 正好落在同样的位置 */
+    self.guide.text = isXboxName(self.ip.text) ? @"XBOX" : @"PS";
+    NSArray *sym = isXboxName(self.ip.text)
+            ? @[@"A", @"B", @"Y", @"X"]
+            : @[@"✕", @"○", @"△", @"□"];
     for (int i = 0; i < 4; i++) {
         UILabel *v = self.chips[i];
         BOOL on = (btn & (1 << i)) != 0;
-        v.backgroundColor = on ? RDColor(0xFF8FBE, 1)
-                               : RDColor(0xF3EBFB, 1);
-        v.textColor = on ? RDColor(0xFFFFFF, 1)
+        v.backgroundColor = on ? RDt(@"accent", 1)
+                               : RDt(@"card2", 1);
+        v.textColor = on ? RDt(@"onText", 1)
                          : RD_SUB;
         v.text = sym[i];
     }
-    int st[4] = { (btn & 0x1000) != 0, (btn & 0x0800) != 0, (btn & 0x0010) != 0, (btn & 0x0020) != 0 };
-    /* SEL=bit11(0x800) STA=bit10(0x400) L1=bit4 R1=bit5 → 顺序对上 */
-    st[0] = (btn & 0x0010) != 0;
-    st[1] = (btn & 0x0020) != 0;
-    st[2] = (btn & 0x0800) != 0;
-    st[3] = (btn & 0x0400) != 0;
-    NSArray *pl = @[@"L1", @"R1", @"SEL", @"STA"];
-    for (int i = 0; i < 4; i++) {
+    int st[4];
+    /* SEL=bit11(0x800) STA=bit10(0x400)；肩键位不再显示 */
+    st[0] = (btn & 0x0800) != 0;
+    st[1] = (btn & 0x0400) != 0;
+    NSArray *pl = @[@"SEL", @"STA"];
+    for (int i = 0; i < 2; i++) {
         UILabel *v = self.pills[i];
-        v.backgroundColor = st[i] ? RDColor(0xFF8FBE, 1)
-                                  : RDColor(0xF0E6FB, 1);
-        v.textColor = st[i] ? RDColor(0xFFFFFF, 1)
-                           : RDColor(0x9C8BB2, 1);
+        v.backgroundColor = st[i] ? RDt(@"accent", 1) : [UIColor clearColor];
+        v.textColor = st[i] ? RDt(@"onText", 1) : RDt(@"dim", 1);
+        v.layer.borderColor = (st[i] ? RDt(@"accent", 1) : RD_LINE).CGColor;
         v.text = pl[i];
     }
 
@@ -832,66 +1475,49 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     [self.chart setVals:bars];
 }
 
-/* 延时 → 卡片描边/底色：≤20ms 青，20→80ms 过渡到琥珀，80→200ms 过渡到红，>200ms 全红 */
+/* 延时不再画在卡片上：它属于 iPad ⇄ 安卓 那条管道，不按手柄分。
+   以前每张卡按自己的 ms 换描边色，等于暗示「这台手柄慢」，接第二台时两圈不同色更没意义。
+   现在只留顶栏一处链路读数，卡片描边只表示在线/选中 */
 - (void)setLatency:(double)ms online:(BOOL)online {
-    UIColor *c;
-    if (ms <= 0 || !online) {
-        c = RD_LINE;
-    } else if (ms <= 30) {
-        c = RDColor(0xFF6FAE, 0.6);
-    } else if (ms <= 70) {
-        CGFloat k = (ms - 30) / 40.0;
-        c = [UIColor colorWithRed:0.35 + 0.65 * k
-                             green:0.8 - 0.08 * k
-                              blue:1 - 0.7 * k
-                             alpha:0.55];
-    } else if (ms <= 130) {
-        CGFloat k = MIN(1.0, (ms - 70) / 60.0);
-        c = [UIColor colorWithRed:1.0
-                             green:0.72 - 0.37 * k
-                              blue:0.3 - 0.0 * k
-                             alpha:0.6];
-    } else {
-        c = [UIColor colorWithRed:1 green:0.35 blue:0.3 alpha:0.65];
-    }
-    /* 底色交给 setOnline，这里只描边：之前把实心白卡洗成 10%/5% 的半透明色，
-       离线时几乎和背景融在一起 */
-    self.layer.borderWidth = online ? 1.5 : 1.0;
-    self.layer.borderColor = c.CGColor;
 }
+
 - (void)setStickX:(double)ax y:(double)ay {
     CGFloat bx = self.stickBase.bounds.size.width;
     CGFloat by = self.stickBase.bounds.size.height;
-    CGFloat k = 9;
-    CGFloat cx = bx / 2 + ax * (bx / 2 - k - 2);
-    CGFloat cy = by / 2 + ay * (by / 2 - k - 2);
-    CGPoint p = CGPointMake(cx, cy);
+    CGFloat R = MIN(bx, by) / 2 - 14 - 2;       /* 半径减掉 knob 半径，留 2px 余量 */
+    CGFloat vx = ax, vy = ay;
+    /* 圆盘限位：数据是方形归一（斜向两轴都会给满），模长超 1 就压回圆周，
+       这样斜推落在 45° 的盘边上，而不是跑出圆外 */
+    CGFloat len = sqrt(vx * vx + vy * vy);
+    if (len > 1.0 && len > 0.0001) { vx /= len; vy /= len; }
+    CGPoint p = CGPointMake(bx / 2 + vx * R, by / 2 + vy * R);
     if (CGPointEqualToPoint(self.knob.center, p)) return;
-    /* 数据本来就只有 9 个离散位置（-1/0/1 组合），直接赋值就是跳变。
-       80ms 缓动让"跳"变成"滑"，不改数据、只改观感 */
-    [UIView animateWithDuration:0.08 delay:0
-                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveLinear
-                     animations:^{ self.knob.center = p; }
-                     completion:nil];
+    /* 以前这里挂 0.08s 缓动，是因为数据只有 -1/0/1 九个离散位置，直接赋值会跳。
+       现在中继推的是连续量、摇杆一动就 125Hz，缓动反而成了拖累：
+       新值一来就打断上一段动画，knob 永远追不上手，推到底也贴不到边。
+       直接给位，让显示跟数据走。 */
+    self.knob.center = p;
 }
 - (void)setDpadX:(int)ax y:(int)ay {
-    int st[4] = { (ay < 0), (ay > 0), (ax < 0), (ax > 0) };
-    for (int i = 0; i < 4; i++) {
-        UILabel *v = self.dpad[i];
-        v.backgroundColor = st[i] ? RDColor(0xFF6FAE, 0.92)
-                                  : RDColor(0xF0E6FB, 1);
-        v.textColor = st[i] ? RDColor(0xFFFFFF, 1)
-                            : RDColor(0x9C8BB2, 1);
-    }
+    /* 卡上不再画十字：方向判定在映射页的回显卡里看。
+       方法留着是因为主循环还在调，删掉会断 —— 这里只吃参数不画东西 */
 }
+
 - (void)setOnline:(BOOL)online {
-    /* 离线不等于隐身：卡片保持不透明实心，白底压成浅紫、描边加深就够了 */
-    self.backgroundColor = online ? RD_CARD : RDColor(0xF6F0FD, 1);
-    self.layer.borderColor = (online ? RDColor(0xF3C9DE, 1) : RDColor(0xD8C3F0, 1)).CGColor;
+    /* 离线不等于隐身：卡片保持不透明实心，白底压成浅紫、描边加深就够了。
+       名字与徽标降到次级色，柱图压平；按键和摇杆停最后一帧不动（调用方不再喂新值） */
+    self.backgroundColor = online ? RD_CARD : RDt(@"card2", 1);
+    self.layer.borderColor = (online ? RDt(@"lineOn", 1) : RDt(@"line2", 1)).CGColor;
     self.pulse.backgroundColor = online ? RD_GOOD
-                                        : RDColor(0xB3A5C6, 1);
-    self.badge.textColor = online ? RDColor(0xE0559B, 1)
-                                  : RDColor(0x7C6C92, 1);
+                                        : RDt(@"dim2", 1);
+    self.badge.textColor = online ? RDt(@"accentDeep", 1)
+                                  : RDt(@"ink2", 1);
+    self.knob.backgroundColor = online ? RD_ACCENT : RDt(@"dim2", 1);
+    self.ip.textColor = online ? RD_TEXT : RDt(@"sub", 1);
+    self.meta.textColor = online ? RDt(@"ink", 1) : RDt(@"dim", 1);
+    self.guide.textColor = online ? RD_SUB : RDt(@"dim", 1);
+    self.guideTip.alpha = online ? 0.85 : 0.45;
+    self.chart.flat = !online;
     self.alpha = 1.0;
 }
 - (void)setHexText:(NSString *)hex pulse:(BOOL)pulse {
@@ -914,16 +1540,23 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
 @property (nonatomic, strong) UITableView *table;
 @property (nonatomic, strong) UISwitch *relaySwitch;
 @property (nonatomic, strong) UIView *header;
+@property (nonatomic, strong) UIView *relayCard;
+@property (nonatomic, strong) UIView *langCard;
+@property (nonatomic, strong) UISegmentedControl *langPick;
+@property (nonatomic, strong) UILabel *logHead, *logCount;
+@property (nonatomic, strong) UIImageView *footer;
+@property (nonatomic, strong) UILabel *footLeft;
 @end
 
 @implementation SettingsVC
+- (BOOL)prefersStatusBarHidden { return YES; }
 - (void)viewDidLoad {
     [super viewDidLoad];
     CGFloat w = self.view.bounds.size.width;
     self.view.backgroundColor = RD_BG;
 
     self.header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 60)];
-    self.header.backgroundColor = RDColor(0xFFFFFF, 0.97);
+    self.header.backgroundColor = RDt(@"card", 0.97);
     [self.view addSubview:self.header];
 
     UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(20, 14, 240, 32)];
@@ -936,7 +1569,7 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     close.tag = 99;
     close.frame = CGRectMake(w - 96, 14, 76, 32);
     [close setTitle:T(@"关闭", @"Close") forState:UIControlStateNormal];
-    [close setTitleColor:RDColor(0xFFFFFF, 1) forState:UIControlStateNormal];
+    [close setTitleColor:RDt(@"onText", 1) forState:UIControlStateNormal];
     close.titleLabel.font = [UIFont boldSystemFontOfSize:14];
     close.backgroundColor = RD_ACCENT;
     close.layer.cornerRadius = 14;
@@ -950,46 +1583,121 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     [clr setTitle:T(@"清空", @"Clear") forState:UIControlStateNormal];
     [clr setTitleColor:RD_TEXT forState:UIControlStateNormal];
     clr.titleLabel.font = [UIFont boldSystemFontOfSize:14];
-    clr.backgroundColor = RDColor(0xF3EBFB, 1);
+    clr.backgroundColor = RDt(@"card2", 1);
     clr.layer.cornerRadius = 14;
     [clr addTarget:self action:@selector(clearLog) forControlEvents:UIControlEventTouchUpInside];
     [self.header addSubview:clr];
 
-    self.relaySwitch = [[UISwitch alloc] initWithFrame:CGRectMake(20, 74, 60, 30)];
-    self.relaySwitch.on = gRelay;
-    [self.relaySwitch addTarget:self action:@selector(toggleRelay) forControlEvents:UIControlEventValueChanged];
-    [self.view addSubview:self.relaySwitch];
-    UILabel *rl = [[UILabel alloc] initWithFrame:CGRectMake(96, 78, w - 120, 24)];
+    /* relay 开关单独做成一张卡：它是一条管道开关，不是日志的一部分，
+       混在事件流顶上会让人以为"日志里滚过的那行开关"才是本体 */
+    self.relayCard = [[UIView alloc] initWithFrame:CGRectMake(16, 72, w - 32, 80)];
+    self.relayCard.backgroundColor = RD_CARD;
+    self.relayCard.layer.cornerRadius = 14;
+    self.relayCard.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
+    self.relayCard.layer.borderColor = RD_LINE.CGColor;
+    [self.view addSubview:self.relayCard];
+
+    UILabel *rl = [[UILabel alloc] initWithFrame:CGRectMake(16, 14, w - 140, 22)];
     rl.text = T(@"转发到 RetroArch 内的 relay", @"Forward to relay inside RetroArch");
-    rl.font = [UIFont systemFontOfSize:14];
-    rl.textColor = RDColor(0x6B5B80, 1);
-    [self.view addSubview:rl];
+    rl.font = [UIFont fontWithName:@"AvenirNext-DemiBold" size:15] ?: [UIFont boldSystemFontOfSize:15];
+    rl.textColor = RD_TEXT;
+    [self.relayCard addSubview:rl];
 
-    UILabel *lt = [[UILabel alloc] initWithFrame:CGRectMake(20, 112, w - 40, 18)];
-    lt.text = T(@"事件日志（最新在上）", @"Event log (newest first)");
-    lt.font = [UIFont systemFontOfSize:12];
-    lt.textColor = RDColor(0xA99BBE, 1);
-    [self.view addSubview:lt];
+    UILabel *rd = [[UILabel alloc] initWithFrame:CGRectMake(16, 38, w - 140, 18)];
+    rd.text = T(@"关闭后只显示、不注入，手柄按键不传给 RetroArch",
+                @"off: display only, buttons are not forwarded");
+    rd.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
+    rd.textColor = RDt(@"dim", 1);
+    [self.relayCard addSubview:rd];
 
-    self.table = [[UITableView alloc] initWithFrame:CGRectMake(0, 136, w, self.view.bounds.size.height - 136)
+    self.relaySwitch = [[UISwitch alloc] initWithFrame:CGRectMake(w - 32 - 66, 24, 60, 30)];
+    self.relaySwitch.on = gRelay;
+    self.relaySwitch.onTintColor = RD_ACCENT;
+    [self.relaySwitch addTarget:self action:@selector(toggleRelay) forControlEvents:UIControlEventValueChanged];
+    [self.relayCard addSubview:self.relaySwitch];
+
+    /* 语言：和手机同一套三档，切换后整屏文案立刻换，不用重启 */
+    self.langCard = [[UIView alloc] initWithFrame:CGRectMake(16, 160, w - 32, 96)];
+    self.langCard.backgroundColor = RD_CARD;
+    self.langCard.layer.cornerRadius = 14;
+    self.langCard.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
+    self.langCard.layer.borderColor = RD_LINE.CGColor;
+    [self.view addSubview:self.langCard];
+
+    UILabel *ll = [[UILabel alloc] initWithFrame:CGRectMake(16, 12, 300, 20)];
+    ll.text = T(@"界面语言", @"Language");
+    ll.font = [UIFont fontWithName:@"AvenirNext-DemiBold" size:15] ?: [UIFont boldSystemFontOfSize:15];
+    ll.textColor = RD_TEXT;
+    [self.langCard addSubview:ll];
+
+    UILabel *lh = [[UILabel alloc] initWithFrame:CGRectMake(16, 34, 300, 16)];
+    lh.text = T(@"与手机上同一套档位", @"same three modes as the phone");
+    lh.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
+    lh.textColor = RDt(@"dim", 1);
+    [self.langCard addSubview:lh];
+
+    self.langPick = [[UISegmentedControl alloc] initWithItems:@[T(@"跟随系统", @"Auto"), @"中文", @"English"]];
+    self.langPick.selectedSegmentIndex = [gLangMode isEqualToString:@"zh"] ? 1
+                                      : ([gLangMode isEqualToString:@"en"] ? 2 : 0);
+    self.langPick.tintColor = RD_ACCENT;
+    [self.langPick addTarget:self action:@selector(pickLang) forControlEvents:UIControlEventValueChanged];
+    [self.langCard addSubview:self.langPick];
+
+    self.logHead = [[UILabel alloc] initWithFrame:CGRectMake(20, 270, w - 40, 18)];
+    self.logCount = [[UILabel alloc] initWithFrame:CGRectMake(20, 270, w - 40, 18)];
+    self.logCount.textAlignment = NSTextAlignmentRight;
+    self.logCount.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
+    self.logCount.textColor = RDt(@"dim", 1);
+    self.logHead.text = T(@"今日事件流（最新在上）", @"Today (newest first)");
+    self.logHead.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
+    self.logHead.textColor = RDt(@"dim", 1);
+    [self.view addSubview:self.logHead];
+    [self.view addSubview:self.logCount];
+
+    self.table = [[UITableView alloc] initWithFrame:CGRectMake(0, 294, w, self.view.bounds.size.height - 294 - 34)
                                                style:UITableViewStylePlain];
     self.table.dataSource = self;
     self.table.backgroundColor = [UIColor clearColor];
-    self.table.separatorStyle = UITableViewCellSeparatorStyleNone;
+    /* 行与行之间一条极淡的分隔线：时间戳等宽对齐后，靠线才看得出哪行是哪行 */
+    self.table.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
+    self.table.separatorColor = RDt(@"line2", 0.55);
+    self.table.separatorInset = UIEdgeInsetsMake(0, 20, 0, 20);
     self.table.rowHeight = 26;
     [self.view addSubview:self.table];
+
+    /* 底部固定一行：日志写到哪儿 + 条数，滚到哪都看得见 */
+    self.footer = [[UIImageView alloc] initWithFrame:CGRectMake(0, self.view.bounds.size.height - 34, w, 34)];
+    self.footer.backgroundColor = RDt(@"card", 0.96);
+    [self.view addSubview:self.footer];
+    self.footLeft = [[UILabel alloc] initWithFrame:CGRectMake(20, 0, w - 140, 34)];
+    self.footLeft.text = T(@"日志同步写到 dsipad.log", @"also written to dsipad.log");
+    self.footLeft.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
+    self.footLeft.textColor = RDt(@"dim", 1);
+    [self.footer addSubview:self.footLeft];
 
     UISwipeGestureRecognizer *sw = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(done)];
     sw.direction = UISwipeGestureRecognizerDirectionDown;
     [self.view addGestureRecognizer:sw];
 
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reload) name:@"DsiPadUpdate" object:nil];
+    [self reload];
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGFloat w = self.view.bounds.size.width, h = self.view.bounds.size.height;
     self.header.frame = CGRectMake(0, 0, w, 60);
-    self.table.frame = CGRectMake(0, 136, w, h - 136);
+    self.relayCard.frame = CGRectMake(16, 72, w - 32, 80);
+    self.langCard.frame = CGRectMake(16, 160, w - 32, 96);
+    self.langPick.frame = CGRectMake(16, 54, w - 64, 32);
+    for (UIView *v in self.relayCard.subviews) {
+        if ([v isKindOfClass:[UISwitch class]]) v.frame = CGRectMake(w - 32 - 66, 24, 60, 30);
+        else v.frame = CGRectMake(16, v.frame.origin.y, w - 140, v.frame.size.height);
+    }
+    self.logHead.frame = CGRectMake(20, 270, w - 40, 18);
+    self.logCount.frame = CGRectMake(20, 270, w - 40, 18);
+    self.table.frame = CGRectMake(0, 294, w, h - 294 - 34);
+    self.footer.frame = CGRectMake(0, h - 34, w, 34);
+    self.footLeft.frame = CGRectMake(20, 0, w - 140, 34);
     for (UIView *v in self.header.subviews) {
         if (v.tag == 99) v.frame = CGRectMake(w - 96, 14, 76, 32);
         if (v.tag == 98) v.frame = CGRectMake(w - 172, 14, 66, 32);
@@ -997,6 +1705,23 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
 }
 
 - (void)toggleRelay { gRelay = self.relaySwitch.isOn; logLine(gRelay ? T(@"转发已开启 → relay", @"Forwarding on → relay") : T(@"转发已关闭", @"Forwarding off")); }
+
+/* 换语言要重建根控制器（文案全是 viewDidLoad 里现拼的），重建完把设置页再弹回来 */
+- (void)pickLang {
+    NSArray *modes = @[@"auto", @"zh", @"en"];
+    NSInteger i = self.langPick.selectedSegmentIndex;
+    if (i < 0 || i >= (NSInteger)modes.count) return;
+    NSString *m = modes[(NSUInteger)i];
+    if ([m isEqualToString:gLangMode]) return;
+    setLangMode(m);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIWindow *win = [UIApplication sharedApplication].keyWindow;
+        UIViewController *root = win.rootViewController;
+        if ([root respondsToSelector:NSSelectorFromString(@"openSettings")]) {
+            [(id)root performSelector:NSSelectorFromString(@"openSettings")];
+        }
+    });
+}
 
 /* 清空日志：内存表 + 磁盘文件一起清，免得下次打开又是一屏旧的 */
 - (void)clearLog {
@@ -1014,7 +1739,11 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     if (p) [p dismissViewControllerAnimated:YES completion:nil];
     else [self dismissViewControllerAnimated:YES completion:nil];
 }
-- (void)reload { [self.table reloadData]; }
+- (void)reload {
+    self.logCount.text = gZh ? [NSString stringWithFormat:@"%lu 条", (unsigned long)gLog.count]
+                            : [NSString stringWithFormat:@"%lu lines", (unsigned long)gLog.count];
+    [self.table reloadData];
+}
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return (NSInteger)gLog.count; }
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [tv dequeueReusableCellWithIdentifier:@"l"];
@@ -1022,7 +1751,7 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
         c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"l"];
         c.backgroundColor = [UIColor clearColor];
         c.textLabel.font = [UIFont fontWithName:@"Menlo" size:10] ?: [UIFont systemFontOfSize:10];
-        c.textLabel.textColor = RDColor(0x6B5B80, 1);
+        c.textLabel.textColor = RDt(@"ink", 1);
         c.selectionStyle = UITableViewCellSelectionStyleNone;
     }
     NSString *line = gLog[ip.row];
@@ -1055,23 +1784,36 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
 @property (nonatomic, strong) CAGradientLayer *bg;
 @property (nonatomic, strong) UIImageView *bgImg;
 @property (nonatomic, strong) CAGradientLayer *bgVeil;
-@property (nonatomic, strong) Pill *pJB, *pRA, *pDev;
+/* 顶栏只留设计稿那一枚链路胶囊：越狱、台数、RA 状态、延时这些拆分读数都收掉了 */
+@property (nonatomic, strong) Pill *pLink;
+@property (nonatomic, copy) NSString *cardSig;
 @property (nonatomic, strong) UIView *emptyWrap;
 @property (nonatomic, strong) UILabel *emptyLabel;
+@property (nonatomic, strong) UIView *emptyRule;
 @property (nonatomic, strong) NSMutableArray *radars;
 @property (nonatomic, strong) UIScrollView *listWrap;
 @property (nonatomic, strong) NSMutableDictionary *cards;
+/* 固定四格里没人占的格子：虚线「未接」，一直摆着 */
+@property (nonatomic, strong) NSMutableArray *empties;
 @property (nonatomic, strong) NSTimer *timer;
-@property (nonatomic, strong) UIButton *launch;
+/* 底部那条不是按钮：PS / Xbox 键自己就是开关，这里只写清楚这个键干什么 */
+@property (nonatomic, strong) UILabel *raHint;
+@property (nonatomic, strong) UILabel *fleet;   /* 在线 / 离线 / 空位 汇总 */
 @property (nonatomic, strong) UILabel *titleLabel, *subLabel, *emptyHint;
+/* 全局只留一个延时数字：链路就这一条，每个卡片各写一遍既挤又互相打架 */
+@property (nonatomic, copy) NSString *latTxt;   /* 延时胶囊上次的文字，变了才重排 */
 @property (nonatomic, strong) UIButton *gear;
+@property (nonatomic, strong) UIButton *themeBtn;
 @property (nonatomic, strong) UIImageView *core;
-@property (nonatomic, strong) CAGradientLayer *launchGrad;
+
 @property (nonatomic) CFTimeInterval lastRender;
 @property (nonatomic, strong) NSTimer *snapTimer;
+/* 自检截图：/tmp/dsipad_shot 存在时每 3 秒吐一张 Documents/ui.png */
+@property (nonatomic, strong) NSTimer *shotTimer;
 @end
 
 @implementation PadVC
+- (BOOL)prefersStatusBarHidden { return YES; }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -1094,23 +1836,25 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     self.view.backgroundColor = RD_BG;
 
     self.bg = [CAGradientLayer layer];
-    self.bg.colors = @[(id)RD_BG.CGColor, (id)RDColor(0xFBF3FF, 1).CGColor, (id)RD_BG2.CGColor];
+    self.bg.colors = @[(id)RD_BG.CGColor, (id)RDt(@"bg3", 1).CGColor, (id)RD_BG2.CGColor];
     self.bg.startPoint = CGPointMake(0, 0); self.bg.endPoint = CGPointMake(1, 1);
     [self.view.layer addSublayer:self.bg];
 
-    /* 背景插画：和安卓那张同一份，上面压一层白纱，卡片和文字才清楚 */
-    UIImage *bgImg = [UIImage imageNamed:@"bg.jpg"];
-    if (bgImg) {
+    /* 背景插画：和安卓那张同一份，上面压一层纱，卡片和文字才清楚。
+       水墨主题直接不铺插画（宣纸留白才像纸），星河主题把插画压暗当星云 */
+    UIImage *bgImg = [UIImage imageNamed:[RDTheme cur].bgName ?: @"bg.jpg"];
+    if (bgImg && ![RDTheme cur].hideBg) {
         self.bgImg = [[UIImageView alloc] initWithFrame:self.view.bounds];
         self.bgImg.image = bgImg;
         self.bgImg.contentMode = UIViewContentModeScaleAspectFill;
         self.bgImg.clipsToBounds = YES;
         [self.view addSubview:self.bgImg];
 
+        NSArray *va = [RDTheme cur].c[@"veilA"];
         self.bgVeil = [CAGradientLayer layer];
-        self.bgVeil.colors = @[(id)RDColor(0xFFFFFF, 0.16).CGColor,
-                               (id)RDColor(0xFFFFFF, 0.62).CGColor,
-                               (id)RDColor(0xFFFFFF, 0.90).CGColor];
+        self.bgVeil.colors = @[(id)RDt(@"veil1", [va[0] doubleValue]).CGColor,
+                               (id)RDt(@"veil2", [va[1] doubleValue]).CGColor,
+                               (id)RDt(@"veil3", [va[2] doubleValue]).CGColor];
         self.bgVeil.startPoint = CGPointMake(0, 0); self.bgVeil.endPoint = CGPointMake(0, 1);
         [self.view.layer addSublayer:self.bgVeil];
     }
@@ -1124,30 +1868,35 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     [self.view addSubview:self.titleLabel];
 
     self.subLabel = [[UILabel alloc] initWithFrame:CGRectMake(24, 62, 300, 16)];
-    self.subLabel.text = @"iPad4,4 · iOS 12.5.8";
+    self.subLabel.text = RDDeviceLabel();
     self.subLabel.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
     self.subLabel.textColor = RD_SUB;
     [self.view addSubview:self.subLabel];
 
+    /* 延时不再单挂在标题右边，改成和「N 台」同一排的胶囊 */
+
     self.gear = [UIButton buttonWithType:UIButtonTypeSystem];
     self.gear.frame = CGRectMake(w - 62, 24, 44, 44);
-    [self.gear setTitle:T(@"设置", @"Set") forState:UIControlStateNormal];
-    self.gear.titleLabel.font = [UIFont boldSystemFontOfSize:12];
-    [self.gear setTitleColor:RDColor(0x6B5B80, 1) forState:UIControlStateNormal];
+    [self.gear setTitle:@"⚙" forState:UIControlStateNormal];
+    self.gear.titleLabel.font = [UIFont systemFontOfSize:20];
+    [self.gear setTitleColor:RDt(@"ink", 1) forState:UIControlStateNormal];
     [self.gear addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.gear];
 
-    self.pJB = [[Pill alloc] initWithIcon:@"🛡" title:T(@"越狱", @"JB")];
-    self.pJB.frame = CGRectMake(24, 104, 110, 34);
-    [self.view addSubview:self.pJB];
+    /* 主题：点一下换下一套，选中的记在 NSUserDefaults，重启还是这套 */
+    self.themeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.themeBtn.frame = CGRectMake(w - 116, 24, 52, 44);
+    [self.themeBtn setTitle:[RDTheme cur].label forState:UIControlStateNormal];
+    self.themeBtn.titleLabel.font = [UIFont boldSystemFontOfSize:12];
+    [self.themeBtn setTitleColor:RDt(@"accent", 1) forState:UIControlStateNormal];
+    [self.themeBtn addTarget:self action:@selector(tapTheme) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.themeBtn];
 
-    self.pRA = [[Pill alloc] initWithIcon:@"🕹" title:@"RA"];
-    self.pRA.frame = CGRectMake(142, 104, 110, 34);
-    [self.view addSubview:self.pRA];
-
-    self.pDev = [[Pill alloc] initWithIcon:@"📶" title:T(@"设备", @"Pads")];
-    self.pDev.frame = CGRectMake(260, 104, 110, 34);
-    [self.view addSubview:self.pDev];
+    /* 顶栏按设计稿：链路 · 主题名 · 齿轮，三样贴着右边排 */
+    self.pLink = [[Pill alloc] initWithIcon:@"·" title:T(@"链路", @"Link")];
+    self.pLink.frame = CGRectMake(w - 226, 24, 110, 34);
+    [self.view addSubview:self.pLink];
+    [self.pLink setOn:NO color:RD_SUB text:T(@"链路 —", @"— ")];
 
     CGFloat top = 158;
     self.emptyWrap = [[UIView alloc] initWithFrame:CGRectMake(0, top, w, 300)];
@@ -1159,68 +1908,99 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
         c.center = CGPointMake(w / 2, 130);
         c.layer.cornerRadius = 75;
         c.layer.borderWidth = 1;
-        c.layer.borderColor = RDColor(0xFF8FBE, 0.45).CGColor;
+        c.layer.borderColor = RDt(@"accent", 0.45).CGColor;
         c.userInteractionEnabled = NO;
         [self.emptyWrap addSubview:c];
         [self.radars addObject:c];
     }
-    UIImageView *core = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 54, 54)];
+    /* 空状态是整套皮肤的门面：不放 emoji，放一枚「主题字印章」，古风主题走宋体 */
+    RDTheme *th = [RDTheme cur];
+    UIFont *glyphFont = th.serif
+            ? ([UIFont fontWithName:@"STSongti-SC-Bold" size:34] ?: [UIFont boldSystemFontOfSize:34])
+            : ([UIFont fontWithName:@"AvenirNext-DemiBold" size:30] ?: [UIFont boldSystemFontOfSize:30]);
+    UIFont *titleFont = th.serif
+            ? ([UIFont fontWithName:@"STSongti-SC-Regular" size:21] ?: [UIFont systemFontOfSize:21])
+            : ([UIFont fontWithName:@"AvenirNext-Medium" size:17] ?: [UIFont systemFontOfSize:17]);
+
+    UIImageView *core = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 76, 76)];
     self.core = core;
     core.center = CGPointMake(w / 2, 130);
     core.image = nil;
-    core.backgroundColor = RDColor(0xFFCFE4, 0.5);
-    core.layer.cornerRadius = 27;
+    core.backgroundColor = RDt(@"accentSoft", th.dark ? 0.28 : 0.4);
+    core.layer.cornerRadius = 38;
     core.layer.borderWidth = 1;
-    core.layer.borderColor = [UIColor colorWithRed:0.5 green:0.85 blue:1 alpha:0.8].CGColor;
+    core.layer.borderColor = RDt(@"accent", 0.45).CGColor;
     [self.emptyWrap addSubview:core];
-    UILabel *ic = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 54, 54)];
-    ic.text = @"🎮"; ic.textAlignment = NSTextAlignmentCenter; ic.font = [UIFont systemFontOfSize:24];
+    /* 内缩一圈更淡的边，像印章的边款 */
+    UIView *ring = [[UIView alloc] initWithFrame:CGRectMake(5, 5, 66, 66)];
+    ring.layer.cornerRadius = 33;
+    ring.layer.borderWidth = 1;
+    ring.layer.borderColor = RDt(@"accent", 0.16).CGColor;
+    ring.userInteractionEnabled = NO;
+    [core addSubview:ring];
+
+    UILabel *ic = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 76, 76)];
+    ic.text = th.glyph.length ? th.glyph : @"柄";
+    ic.textAlignment = NSTextAlignmentCenter;
+    ic.font = glyphFont;
+    ic.textColor = RDt(@"accent", 1);
     [core addSubview:ic];
 
-    self.emptyLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 218, w, 22)];
-    self.emptyLabel.text = T(@"等待设备上线", @"Waiting for a pad");
+    NSString *et = T(@"等待设备上线", @"Waiting for a pad");
+    NSMutableAttributedString *ea = [[NSMutableAttributedString alloc] initWithString:et];
+    [ea addAttribute:NSKernAttributeName value:@(th.serif ? 5.0 : 1.8)
+               range:NSMakeRange(0, ea.length)];
+    [ea addAttribute:NSFontAttributeName value:titleFont range:NSMakeRange(0, ea.length)];
+    self.emptyLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 218, w, 26)];
+    self.emptyLabel.attributedText = ea;
     self.emptyLabel.textAlignment = NSTextAlignmentCenter;
-    self.emptyLabel.font = [UIFont fontWithName:@"AvenirNext-Medium" size:16] ?: [UIFont systemFontOfSize:16];
-    self.emptyLabel.textColor = RD_SUB;
+    self.emptyLabel.textColor = RDt(@"text", 0.9);
     [self.emptyWrap addSubview:self.emptyLabel];
+
+    /* 标题下面一条短横，把「等待」和说明分开 */
+    self.emptyRule = [[UIView alloc] initWithFrame:CGRectMake(0, 246, 46, 1)];
+    self.emptyRule.backgroundColor = RDt(@"accent", 0.5);
+    [self.emptyWrap addSubview:self.emptyRule];
 
     self.emptyHint = [[UILabel alloc] initWithFrame:CGRectMake(0, 242, w, 18)];
     self.emptyHint.text = T(@"安卓端发来第一个报文后自动出现",
                             @"appears after the first packet from Android");
     self.emptyHint.textAlignment = NSTextAlignmentCenter;
     self.emptyHint.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
-    self.emptyHint.textColor = RDColor(0xA99BBE, 1);
+    self.emptyHint.textColor = RDt(@"dim", 1);
     [self.emptyWrap addSubview:self.emptyHint];
 
     /* 卡片区必须是可滚的：P1–P4 全在线时 4 张卡 4×208 = 832pt，竖屏放不下 */
     UIScrollView *sv = [[UIScrollView alloc] initWithFrame:CGRectMake(0, top, w, self.view.bounds.size.height - top)];
     sv.backgroundColor = [UIColor clearColor];
     sv.showsVerticalScrollIndicator = YES;
-    sv.indicatorStyle = UIScrollViewIndicatorStyleBlack;
+    sv.indicatorStyle = [RDTheme cur].dark ? UIScrollViewIndicatorStyleWhite
+                                          : UIScrollViewIndicatorStyleBlack;
     sv.alwaysBounceVertical = YES;
     sv.contentInset = UIEdgeInsetsMake(0, 0, 30, 0);
     sv.scrollIndicatorInsets = UIEdgeInsetsMake(0, 0, 30, 0);
     [self.view addSubview:sv];
     self.listWrap = sv;
 
-    self.launch = [UIButton buttonWithType:UIButtonTypeCustom];
-    self.launch.frame = CGRectMake(24, self.view.bounds.size.height - 96, w - 48, 56);
-    [self.launch setTitle:T(@"打开 RetroArch", @"Open RetroArch") forState:UIControlStateNormal];
-    self.launch.titleLabel.font = [UIFont fontWithName:@"AvenirNext-DemiBold" size:17] ?: [UIFont boldSystemFontOfSize:17];
-    [self.launch setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    self.launch.layer.cornerRadius = 28;
-    self.launch.layer.borderWidth = 1;
-    self.launch.layer.borderColor = RDColor(0xFFD3E6, 1).CGColor;
-    CAGradientLayer *gl = [CAGradientLayer layer];
-    gl.frame = self.launch.bounds;
-    gl.cornerRadius = 28;
-    gl.colors = @[(id)RDColor(0xFF8FBE, 0.95).CGColor,
-                  (id)RDColor(0xA98CFF, 0.95).CGColor];
-    gl.startPoint = CGPointMake(0, 0); gl.endPoint = CGPointMake(1, 1);
-    [self.launch.layer insertSublayer:gl atIndex:0];
-    self.launchGrad = gl;
-    [self.launch addTarget:self action:@selector(tapLaunch) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:self.launch];
+    /* 打开 RetroArch 不再放按钮：手柄上的 PS / Xbox 键就是那个开关，
+       摆一个大按钮反而让人以为非点不可。这里只留一行说明，RA 没跑时也不必先点一下 */
+    self.raHint = [[UILabel alloc] initWithFrame:CGRectMake(24, self.view.bounds.size.height - 76, w - 48, 56)];
+    self.raHint.text = T(@"PS / XBOX 键打开 RetroArch；再按一次回到这里",
+                         @"PS / XBOX button opens RetroArch; press again to come back");
+    self.raHint.textAlignment = NSTextAlignmentCenter;
+    self.raHint.numberOfLines = 2;
+    self.raHint.font = [UIFont fontWithName:@"Menlo" size:12] ?: [UIFont systemFontOfSize:12];
+    self.raHint.layer.cornerRadius = 28;
+    self.raHint.layer.borderWidth = 1;
+    self.raHint.layer.masksToBounds = YES;
+    [self.view addSubview:self.raHint];
+
+    /* 卡墙底部的汇总：在线 / 离线 / 空位，数字一眼对得上四格 */
+    self.fleet = [[UILabel alloc] initWithFrame:CGRectMake(24, self.view.bounds.size.height - 104, w - 48, 18)];
+    self.fleet.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
+    self.fleet.textColor = RDt(@"dim", 1);
+    self.fleet.textAlignment = NSTextAlignmentRight;
+    [self.view addSubview:self.fleet];
 
     [self startRadar];
     [self layoutUI];
@@ -1230,6 +2010,32 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     self.snapTimer = [NSTimer scheduledTimerWithTimeInterval:0.12 target:self selector:@selector(pumpSnapshots) userInfo:nil repeats:YES];
     [self refreshPills];
     self.timer = [NSTimer scheduledTimerWithTimeInterval:1.5 target:self selector:@selector(refreshPills) userInfo:nil repeats:YES];
+    /* 自检用：设备上 touch /tmp/dsipad_shot，App 每 3 秒把当前画面写成 Documents/ui.png。
+       越狱 iPad 没有截图工具，改版式时只能靠它自己吐一张图给人核对 */
+    self.shotTimer = [NSTimer scheduledTimerWithTimeInterval:3.0 target:self selector:@selector(maybeShoot) userInfo:nil repeats:YES];
+    /* 自检：想拍设置页/主题页，就在沙盒里放对应标志文件，启动后自动弹出来让自检截图拍 */
+    {
+        NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+        if ([[NSFileManager defaultManager] fileExistsAtPath:[docs stringByAppendingPathComponent:@"shot.settings"]])
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self openSettings]; });
+        if ([[NSFileManager defaultManager] fileExistsAtPath:[docs stringByAppendingPathComponent:@"shot.theme"]])
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self tapTheme]; });
+    }
+}
+
+- (void)maybeShoot {
+    NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    /* 标志文件必须放在 App 自己的沙盒里：/tmp 在沙盒外，App 看不见 */
+    NSString *flag = [docs stringByAppendingPathComponent:@"shot.on"];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:flag]) return;
+    /* 弹层也要能拍：设置页、主题页都是 presented，拍的是当前最上面那层 */
+    UIView *v = self.presentedViewController.view ?: self.view;
+    UIGraphicsBeginImageContextWithOptions(v.bounds.size, NO, 1);
+    [v.layer renderInContext:UIGraphicsGetCurrentContext()];
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    NSData *d = UIImagePNGRepresentation(img);
+    [d writeToFile:[docs stringByAppendingPathComponent:@"ui.png"] atomically:YES];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -1245,11 +2051,17 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     self.titleLabel.frame = CGRectMake(24, 20, 240, 40);
     self.subLabel.frame = CGRectMake(24, 58, 300, 16);
     self.gear.frame = CGRectMake(w - 62, 22, 44, 44);
+    self.themeBtn.frame = CGRectMake(w - 116, 22, 52, 44);
 
-    self.pJB.frame = CGRectMake(24, 82, 110, 34);
-    self.pRA.frame = CGRectMake(142, 82, 110, 34);
-    self.pDev.frame = CGRectMake(260, 82, 110, 34);
-    [self layoutPills];
+    {
+        /* 链路胶囊右边紧挨主题胶囊、左边留出标题的长度：标题再长也不许压上去 */
+        CGRect lf = self.pLink.frame;
+        lf.origin.y = 24;
+        CGFloat right = (w - 116) - 8 - 8;
+        lf.size.width = MAX(66, MIN(110, right - 24));
+        lf.origin.x = right - lf.size.width;
+        self.pLink.frame = lf;
+    }
 
     CGFloat top = 132;
     CGFloat bottomBar = 92;
@@ -1257,23 +2069,26 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     CGPoint center = CGPointMake(w / 2, MIN(140, (h - top - bottomBar) / 2 - 30));
     for (UIView *v in self.radars) v.center = center;
     self.core.center = center;
-    self.emptyLabel.frame = CGRectMake(0, center.y + 76, w, 22);
-    self.emptyHint.frame = CGRectMake(0, center.y + 100, w, 18);
+    /* 最外那圈雷达半径 75：文字必须从圈的底边之外开始，之前硬写 +60 会压在圈上 */
+    CGFloat ty = center.y + 75 + 12;
+    self.emptyLabel.frame = CGRectMake(0, ty, w, 26);
+    self.emptyRule.center = CGPointMake(w / 2, ty + 40);
+    self.emptyHint.frame = CGRectMake(0, ty + 50, w, 18);
+    self.fleet.frame = CGRectMake(24, h - 104, w - 48, 18);
+    self.raHint.frame = CGRectMake(24, h - 76, w - 48, 56);
+    [self refreshLatencyPill];   /* 没设备时也要把「延时 —」摆出来，不能是空胶囊 */
 
     self.listWrap.frame = CGRectMake(0, top, w, h - top - bottomBar);
-    self.launch.frame = CGRectMake(24, h - 76, w - 48, 56);
-    self.launchGrad.frame = self.launch.bounds;
-    self.launchGrad.cornerRadius = 28;
+    self.raHint.frame = CGRectMake(24, h - 76, w - 48, 56);
 
     /* 卡片宽度随屏幕变 */
     for (NSString *k in self.cards) {
         DevCard *c = self.cards[k];
-        CGRect f = c.frame; f.size.width = w - 48; c.frame = f;
+        CGRect f = c.frame; f.size.width = RDCardW(w); c.frame = f;
     }
     self.lastRender = 0;
     [self render];
 }
-- (void)tapLaunch { openApp(@"com.libretro.dist.RetroArch"); logLine(T(@"请求打开 RetroArch", @"asked to open RetroArch")); }
 
 - (void)forgetDevice:(NSString *)key {
     /* 点一下就是删掉这条记录，不再弹「确认/取消」：这个动作本来就是可逆的，
@@ -1303,7 +2118,7 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     if (ip.length && [key hasPrefix:@"K:"]) {
         NSString *id = [key substringFromIndex:2];
         dispatch_async(dispatch_get_global_queue(0, 0), ^{
-            udp_send_once(ip, 9101, [NSString stringWithFormat:@"FORGET %@", id]);
+            udp_send_once(ip, PORT_DATA, [NSString stringWithFormat:@"FORGET %@", id]);
         });
         logLine([NSString stringWithFormat:T(@"已忘记 %@（安卓端记录与映射一并清除）",
                                             @"forgot %@ (Android binding and mapping cleared)"), key]);
@@ -1472,6 +2287,22 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     }
 }
 
+/* 换主题：弹网格选。颜色散在各个 view 里，选完重建成一个新 VC 最干净 */
+- (void)tapTheme {
+    ThemePickVC *p = [[ThemePickVC alloc] init];
+    p.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    __weak typeof(self) ws = self;
+    p.onPick = ^(NSUInteger idx) {
+        [ws.snapTimer invalidate]; ws.snapTimer = nil;
+        [ws.timer invalidate]; ws.timer = nil;
+        [[NSNotificationCenter defaultCenter] removeObserver:ws];
+        UIWindow *win = ws.view.window;
+        PadVC *vc = [[PadVC alloc] init];
+        win.rootViewController = vc;
+    };
+    [self presentViewController:p animated:NO completion:nil];
+}
+
 - (void)openSettings {
     SettingsVC *s = [[SettingsVC alloc] init];
     s.modalPresentationStyle = UIModalPresentationFullScreen;
@@ -1479,23 +2310,18 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
 }
 
 - (void)refreshPills {
-    int jb = isJailbroken();
-    BOOL raAlive = gRALast && -[gRALast timeIntervalSinceNow] < 4.0;
-    int pid = raAlive ? gRAPid : find_pid("RetroArch");
-
-
-    UIColor *green = RD_GOOD;
-    UIColor *blue  = [UIColor colorWithRed:0.35 green:0.72 blue:1 alpha:1];
-    UIColor *amber = RDColor(0xFF8FBE, 1);
-
-    [self.pJB setOn:(jb > 0) color:green text:(jb > 0 ? T(@"已越狱", @"Jailbroken") : T(@"未越狱", @"Stock"))];
-    NSString *raText = pid > 0 ? [NSString stringWithFormat:@"RA %d", pid] : T(@"RA 未运行", @"RA idle");
-    [self.pRA setOn:(pid > 0) color:blue text:raText];
-    [self.pDev setOn:(gDevices.count > 0) color:amber
-                 text:(gZh ? [NSString stringWithFormat:@"%lu 台", (unsigned long)gDevices.count]
-                           : [NSString stringWithFormat:@"%lu", (unsigned long)gDevices.count])];
-    [self layoutPills];
     [self render];
+    /* 卡片集合变了就记一行：这台 iPad 抓不了图，出「卡片没出来 / 闪一下就没了」时，
+       日志里有没有这一行就是唯一的证据 */
+    {
+        NSMutableArray *keys = [NSMutableArray array];
+        for (NSString *k in gDevices) [keys addObject:k];
+        NSString *sig = [keys componentsJoinedByString:@","];
+        if (![sig isEqualToString:self.cardSig ?: @""]) {
+            self.cardSig = sig;
+            logLine([NSString stringWithFormat:T(@"卡片集合 -> %@", @"card set -> %@"), sig.length ? sig : T(@"(空)", @"(none)")]);
+        }
+    }
 
     static int persistTick = 0;
     if (++persistTick % 5 == 0) {
@@ -1521,11 +2347,7 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     }
 }
 - (void)layoutPills {
-    CGFloat x = 24;
-    for (Pill *p in @[self.pJB, self.pRA, self.pDev]) {
-        CGRect f = p.frame; f.origin.x = x; p.frame = f;
-        x += f.size.width + 8;
-    }
+    /* 顶栏只剩一枚胶囊，位置由 layoutUI 贴着右边缘算，这里什么都不用排 */
 }
 
 - (void)render {
@@ -1543,23 +2365,20 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     CFTimeInterval now = CACurrentMediaTime();
     if (now - self.lastRender < 0.05) return;
     self.lastRender = now;
+    /* 底部那行说明是常驻控件，不跟着卡片重建，换主题时得自己重新取色 */
+    [self.themeBtn setTitle:[RDTheme cur].label forState:UIControlStateNormal];
+    self.raHint.textColor = RD_SUB;
+    self.raHint.layer.borderColor = RD_LINE.CGColor;
+    self.raHint.layer.backgroundColor = RD_CARD2.CGColor;
+    [self refreshLatencyPill];   /* 放在 return 之前，空状态也要更新 */
 
-    /* 没有推送就直接消失：2 秒内一个包都没到，设备从列表里摘掉、卡片淡出。
-       名字留在 gGone 里，同一支手柄回来时还是原名，不会先闪一张"离线卡" */
-    NSMutableArray *stale = nil;
+    /* 掉线不再摘卡：2 秒没包只把这张卡降级成「离线」——位置不动、按键与摇杆停在最后一帧、
+       柱图压平。以前是直接摘掉，四台手柄时整面墙跟着重排，看起来像"手柄自己跳走了"，
+       而且虚拟手柄只要手机端被系统杀一次，iPad 上就整张卡消失，用户根本分不清是断连还是没接 */
     for (NSString *k in gDevices) {
-        if (-[gDevices[k][@"last"] timeIntervalSinceNow] > 2.0) {
-            if (!stale) stale = [NSMutableArray array];
-            [stale addObject:k];
-        }
-    }
-    for (NSString *k in stale) {
-        NSDictionary *i = gDevices[k];
-        if (!gGone) gGone = [NSMutableDictionary dictionary];
-        gGone[k] = @{@"name": i[@"name"] ?: @"",
-                     @"padNo": i[@"padNo"] ?: @0,
-                     @"srcTag": i[@"srcTag"] ?: @""};
-        [gDevices removeObjectForKey:k];
+        NSMutableDictionary *i = gDevices[k];
+        BOOL off = (-[i[@"last"] timeIntervalSinceNow] > 2.0);
+        if ([i[@"off"] boolValue] != off) i[@"off"] = @(off);
     }
 
     /* 卡片先清：设备已经没了就淡出、移走。放在空列表 return 之前，
@@ -1584,17 +2403,56 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     self.listWrap.hidden = NO;
 
     CGFloat w = self.view.bounds.size.width;
-    NSArray *ips = [gDevices.allKeys sortedArrayUsingComparator:^(id a, id b) {
-        /* 按安卓实际分配的端口号排，别再按"实体=1/屏幕=2"的假槽位 */
-        int sa = [gDevices[a][@"padNo"] intValue], sb = [gDevices[b][@"padNo"] intValue];
-        if (sa != sb) return sa < sb ? NSOrderedAscending : NSOrderedDescending;
-        return [(NSString *)a compare:(NSString *)b];
-    }];
-    CGFloat y = 6;
-    for (NSString *ip in ips) {
+    /* 固定四格 2×2：按安卓分配的端口号 P1..P4 入位，没人占的格子摆虚线「未接」。
+       手柄增减时位置不动，只有那一格在"卡 ↔ 未接"之间换，看起来才是插拔而不是重排 */
+    const NSInteger SLOTS = 4;
+    NSMutableDictionary *slotKey = [NSMutableDictionary dictionary];
+    NSMutableArray *extraKeys = [NSMutableArray array];
+    for (NSString *k in gDevices) {
+        int p = [gDevices[k][@"padNo"] intValue];
+        NSNumber *pn = @(p);
+        if (p >= 0 && p < SLOTS && !slotKey[pn]) slotKey[pn] = k;
+        else [extraKeys addObject:k];
+    }
+    [extraKeys sortUsingComparator:^(id a, id b) { return [(NSString *)a compare:(NSString *)b]; }];
+
+    if (!self.empties) self.empties = [NSMutableArray array];
+    CGFloat cwid = RDCardW(w);
+    double best = -1;   /* 全场只报一个延时：取活着的手柄里最小的那个 */
+    NSInteger idx = 0;
+    NSMutableArray *ips = [NSMutableArray array];   /* 这一轮画了卡的设备，用来收尾杀僵尸 */
+    for (NSInteger slot = 0; slot <= SLOTS; slot++) {
+        NSString *ip;
+        BOOL isSlot = (slot < SLOTS);
+        if (isSlot) ip = slotKey[@(slot)];
+        else {
+            /* 超过四路的：接在后面继续排，不做第二套规则 */
+            for (NSString *k in extraKeys) { ip = k; break; }
+            if (!ip) break;
+            [extraKeys removeObjectAtIndex:0];
+        }
+        CGRect fr = CGRectMake(24 + (idx % 2) * (cwid + 16), 6 + (idx / 2) * 316, cwid, 300);
+        idx++;
+
+        if (!ip) {
+            /* 未接位：固定四格里的虚线卡，用缓存的实例，不重建 */
+            EmptyCard *e = nil;
+            NSUInteger slotIdx = (NSUInteger)slot;
+            if (slotIdx < self.empties.count) e = self.empties[slotIdx];
+            if (!e) {
+                e = [[EmptyCard alloc] initWithFrame:fr];
+                [self.listWrap addSubview:e];
+                [self.empties addObject:e];
+            }
+            e.frame = fr;
+            e.hidden = NO;
+            continue;
+        }
+        [ips addObject:ip];
+
         DevCard *c = self.cards[ip];
         if (!c) {
-            c = [[DevCard alloc] initWithFrame:CGRectMake(24, y, w - 48, 200) ip:ip];
+            c = [[DevCard alloc] initWithFrame:fr ip:ip];
             c.ipKey = ip;
             c.alpha = 0;
             [self.listWrap addSubview:c];
@@ -1603,8 +2461,9 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
             [UIView animateWithDuration:0.3 animations:^{ c.alpha = 1; c.transform = (CGAffineTransform){1, 0, 0, 1, 0, 0}; }];
         }
         NSMutableDictionary *info = gDevices[ip];
-        c.frame = CGRectMake(24, y, w - 48, 200);
+        c.frame = fr;
         double age = -[info[@"last"] timeIntervalSinceNow];
+        BOOL online = (age <= 2.0);
         /* 徽标用安卓真实分配的端口号（报文里的 pad 号），不是按来源猜的槽位。
            安卓那边实体挂在 P3，这里就必须显示 P3 */
         int padNo = [info[@"padNo"] intValue];
@@ -1623,31 +2482,98 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
             c.ip.text = [NSString stringWithFormat:@"P%d", badgeNo];   /* 从没见过名字的兜底 */
         }
         double rtt = [info[@"rtt"] doubleValue];
-        int lostN = [info[@"lostN"] intValue];
-        NSString *latStr = (rtt > 0) ? (gZh ? [NSString stringWithFormat:@"延时 %.1f ms", rtt]
-                                            : [NSString stringWithFormat:@"%.1f ms", rtt])
-                                     : (lostN > 6 ? T(@"延时 无应答", @"no reply") : T(@"延时 —", @"—"));
-        /* 列表里只有活着的手柄，没有"离线"这种状态 */
+        if (online && rtt > 0 && (best < 0 || rtt < best)) best = rtt;
+        /* 副标题先写状态，再写搬来的计数：离线时数字冻在最后一帧，别让人以为还在动 */
+        NSString *stateTxt = online ? T(@"在线", @"online") : T(@"离线", @"offline");
         c.meta.text = gZh
-            ? [NSString stringWithFormat:@"%@在线 · %ld 次变化 · %@",
+            ? [NSString stringWithFormat:@"%@%@ · %ld 次变化",
                tag.length ? [tag stringByAppendingString:@" · "] : @"",
-               (long)([info[@"n"] longValue] - [info[@"nb"] longValue]), latStr]
-            : [NSString stringWithFormat:@"%@online · %ld changes · %@",
+               stateTxt,
+               (long)([info[@"n"] longValue] - [info[@"nb"] longValue])]
+            : [NSString stringWithFormat:@"%@%@ · %ld chg",
                tag.length ? [tag stringByAppendingString:@" · "] : @"",
-               (long)([info[@"n"] longValue] - [info[@"nb"] longValue]), latStr];
+               stateTxt,
+               (long)([info[@"n"] longValue] - [info[@"nb"] longValue])];
         [c setHexText:info[@"hex"] pulse:(age < 0.4)];
-        [c setOnline:YES];
-        [c setButtons:[info[@"btn"] intValue]];
-        [c setDpadX:[info[@"fA"] intValue] y:[info[@"fB"] intValue]];
-        [c setStickX:[info[@"lx"] doubleValue] y:[info[@"ly"] doubleValue]];
-        [c setTraffic:(info[@"bars"] ?: @[])];
-        [c setLatency:rtt online:YES];
+        [c setOnline:online];
+        /* 离线就把按键/摇杆留在最后一帧：不喂新值，卡面自然静止 */
+        if (online) {
+            [c setButtons:[info[@"btn"] intValue]];
+            [c setDpadX:[info[@"fA"] intValue] y:[info[@"fB"] intValue]];
+            [c setStickX:[info[@"lx"] doubleValue] y:[info[@"ly"] doubleValue]];
+            [c setTraffic:(info[@"bars"] ?: @[])];
+        }
+        [c setLatency:rtt online:online];
         NSString *kkey = ip;
         c.onForget = ^{ [self forgetDevice:kkey]; };
-        y += 208;
     }
+    /* 剩余未接位：没被用到的虚线卡收起来（隐藏不销毁，下一轮可能又用上） */
+    for (NSUInteger i = 0; i < self.empties.count; i++) {
+        EmptyCard *e = self.empties[i];
+        if (i >= (NSUInteger)SLOTS) continue;
+        /* 上面 slot 循环里已经给占用位上的卡设过 hidden=NO 并排好 frame；
+           这里只把多出来的第 5、6 格（超出四路时不会有）藏掉 */
+        if (i >= MIN((NSUInteger)SLOTS, (NSUInteger)idx)) e.hidden = YES;
+    }
+
     /* 卡片总高即内容高；手柄增减时 contentSize 跟着变，否则多出来的卡片滚不到 */
-    self.listWrap.contentSize = CGSizeMake(w, y + 8);
+    NSInteger rowsN = (idx + 1) / 2;
+    self.listWrap.contentSize = CGSizeMake(w, 6 + rowsN * 316 + 8);
+
+    {
+        NSInteger onN = 0, offN = 0;
+        for (NSString *k in gDevices) {
+            if ([gDevices[k][@"off"] boolValue]) offN++; else onN++;
+        }
+        NSInteger emptyN = MAX(0, SLOTS - (onN + offN));
+        self.fleet.text = gZh
+            ? [NSString stringWithFormat:@"%ld 台在线 · %ld 台离线 · %ld 空位", (long)onN, (long)offN, (long)emptyN]
+            : [NSString stringWithFormat:@"%ld online · %ld offline · %ld empty", (long)onN, (long)offN, (long)emptyN];
+        self.fleet.textColor = RDt(@"dim", 1);
+    }
+    NSString *latTxt2 = best > 0
+            ? (gZh ? [NSString stringWithFormat:@"链路 %.0f ms", best]
+                   : [NSString stringWithFormat:@"link %.0f ms", best])
+            : (gZh ? @"链路 —" : @"link —");
+    if (![latTxt2 isEqualToString:self.latTxt ?: @""]) {
+        self.latTxt = latTxt2;
+        [self.pLink setOn:(best > 0)
+                    color:(best <= 30 ? RDt(@"good", 1)
+                           : best <= 70 ? RDt(@"warn", 1)
+                                        : RDt(@"bad", 1))
+                     text:latTxt2];
+        [self layoutPills];   /* 数字位数变化会把宽度撐开，后面几个要跟着挪 */
+    }
+}
+
+/* 延时胶囊单独刷新：原来写在 renderInner 末尾，而"没有设备"会在前面直接 return，
+   于是空状态、刚启动、设备刚掉线这三种情况胶囊一直是空壳 */
+- (void)refreshLatencyPill {
+    double best = -1;
+    for (NSString *k in gDevices) {
+        double rtt = [gDevices[k][@"rtt"] doubleValue];
+        if (rtt > 0 && (best < 0 || rtt < best)) best = rtt;
+    }
+    /* 文案跟设计稿一致：链路 18 ms。没有任何设备时是「链路 —」，不是一句空壳 */
+    NSString *latTxt = best > 0
+            ? (gZh ? [NSString stringWithFormat:@"链路 %.0f ms", best]
+                   : [NSString stringWithFormat:@"link %.0f ms", best])
+            : (gZh ? @"链路 —" : @"link —");
+    if ([latTxt isEqualToString:self.latTxt ?: @""]) return;
+    self.latTxt = latTxt;
+    /* 延时每 0.12s 跳一次，逐次记日志会把事件流冲成一片"链路 155 ms"：
+       10 秒最多记一行，调试时看趋势足够 */
+    {
+        static CFTimeInterval lastLog = 0;
+        CFTimeInterval t = CACurrentMediaTime();
+        if (t - lastLog > 10.0) { lastLog = t; logLine([NSString stringWithFormat:T(@"链路胶囊 -> %@ (dev=%lu)", @"link pill -> %@ (dev=%lu)"), latTxt, (unsigned long)gDevices.count]); }
+    }
+    [self.pLink setOn:(best > 0)
+                color:(best <= 30 ? RDt(@"good", 1)
+                       : best <= 70 ? RDt(@"warn", 1)
+                                    : RDt(@"bad", 1))
+                 text:latTxt];
+    [self layoutPills];
 }
 
 @end
@@ -1671,16 +2597,67 @@ static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     logLine(T(@"回到前台", @"back to foreground"));
     /* 被系统挂起过之后，原来的 UDP 绑定就收不到包了（表现：插着手柄但界面一直没有卡）。
        回前台把这条监听整条重建，日志里会看到一条新的「开始监听」 */
-    listen_on(gLisPort > 0 ? gLisPort : 9009);
+    listen_on(gLisPort > 0 ? gLisPort : PORT_APP);
+    /* 探针那条 UDP socket 在挂起后同样收不到回包，延时就会一直卡在「—」。
+       回前台重开一条，老线程靠 generation 自行退出 */
+    startLatencyProbe();
 }
 @end
 
+/* 安卓端换了主题：落到 NSUserDefaults、清缓存、整页重建。
+   这里刻意不再回发 THEME，否则两端会互相触发来回换 */
+static void applyRemoteTheme(NSString *key) {
+    if (![key length]) return;
+    NSArray *all = [RDTheme all];
+    NSUInteger idx = NSNotFound;
+    for (NSUInteger i = 0; i < all.count; i++) {
+        if ([[all[i] key] isEqualToString:key]) { idx = i; break; }
+    }
+    if (idx == NSNotFound) return;
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    if ([d integerForKey:@"dsipad.theme"] == (NSInteger)idx) return;
+    [d setInteger:(NSInteger)idx forKey:@"dsipad.theme"];
+    [d synchronize];
+    gTheme = nil;
+    Class pc = NSClassFromString(@"PadVC");
+    UIWindow *win = [UIApplication sharedApplication].keyWindow;
+    if (!pc || !win) return;
+    win.rootViewController = [[pc alloc] init];
+    logLine([NSString stringWithFormat:T(@"主题跟随安卓 · %@", @"theme synced from Android · %@"), key]);
+}
+
+/* 换语言等于换整套文案，重建根控制器最省事；设备状态存在全局，重建不丢 */
+static void setLangMode(NSString *m) {
+    gLangMode = (m.length ? m : @"auto");
+    langSave(gLangMode);
+    gZh = langIsZh(gLangMode);
+    Class pc = NSClassFromString(@"PadVC");
+    UIWindow *win = [UIApplication sharedApplication].keyWindow;
+    if (!pc || !win) return;
+    win.rootViewController = [[pc alloc] init];
+}
+
 int main(int argc, char *argv[]) {
     @autoreleasepool {
-        NSString *lang = [[NSLocale preferredLanguages] firstObject];
-        gZh = [lang.lowercaseString hasPrefix:@"zh"];   /* zh-Hans / zh-Hant / zh 都算中文 */
+        gLangMode = langLoad();
+        gZh = langIsZh(gLangMode);
         return UIApplicationMain(argc, argv, nil, NSStringFromClass([AppDelegate class]));
     }
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 

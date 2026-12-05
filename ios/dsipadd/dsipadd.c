@@ -1,4 +1,5 @@
 /* dsipadd —— 独立后台守护进程：9000 收安卓数据，转给 rdmfi(9003)，同时镜像给 DsiPad(9009) */
+#include "proto.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
@@ -13,33 +14,14 @@
 #include <arpa/inet.h>
 #include <pthread.h>
 #include <sys/utsname.h>
+#include <dlfcn.h>
+#include <objc/runtime.h>
+#include <objc/message.h>
+#include <CoreFoundation/CoreFoundation.h>
 
-/* 设备标识符 → 市场名。认不出来的原样返回标识符，宁可丑也别编。 */
-static const char *ipad_market_name(const char *ident)
-{
-    static const struct { const char *id; const char *nm; } tab[] = {
-        {"iPad1,1", "iPad"},        {"iPad2,1", "iPad 2"},      {"iPad2,2", "iPad 2"},
-        {"iPad2,3", "iPad 2"},      {"iPad2,4", "iPad 2"},
-        {"iPad2,5", "iPad mini"},   {"iPad2,6", "iPad mini"},   {"iPad2,7", "iPad mini"},
-        {"iPad3,1", "iPad 3"},      {"iPad3,2", "iPad 3"},      {"iPad3,3", "iPad 3"},
-        {"iPad3,4", "iPad 4"},      {"iPad3,5", "iPad 4"},      {"iPad3,6", "iPad 4"},
-        {"iPad4,1", "iPad Air"},    {"iPad4,2", "iPad Air"},    {"iPad4,3", "iPad Air"},
-        {"iPad4,4", "iPad mini 2"}, {"iPad4,5", "iPad mini 2"}, {"iPad4,6", "iPad mini 2"},
-        {"iPad4,7", "iPad mini 3"}, {"iPad4,8", "iPad mini 3"}, {"iPad4,9", "iPad mini 3"},
-        {"iPad5,1", "iPad mini 4"}, {"iPad5,2", "iPad mini 4"},
-        {"iPad5,3", "iPad Air 2"},  {"iPad5,4", "iPad Air 2"},
-        {"iPad6,3", "iPad Pro 9.7"},{"iPad6,4", "iPad Pro 9.7"},
-        {"iPad6,7", "iPad Pro 12.9"},{"iPad6,8", "iPad Pro 12.9"},
-        {"iPad6,11","iPad 5"},      {"iPad6,12","iPad 5"},
-        {"iPad7,1", "iPad Pro 12.9 (2)"}, {"iPad7,2", "iPad Pro 12.9 (2)"},
-        {"iPad7,3", "iPad Pro 10.5"},{"iPad7,4", "iPad Pro 10.5"},
-        {"iPad7,5", "iPad 6"},      {"iPad7,6", "iPad 6"},
-        {NULL, NULL}
-    };
-    for (int i = 0; tab[i].id; i++)
-        if (strcmp(tab[i].id, ident) == 0) return tab[i].nm;
-    return ident;
-}
+/* 设备标识符 → 市场名：表在 devices.json，由 test/gen_devices.py 生成 devices.h，
+   App 里那行身份用的是同一张表，两端不会各写一份各念错一个。 */
+#include "devices.h"
 
 /* 系统版本：/System/Library/CoreServices/SystemVersion.plist 里的 ProductVersion */
 static void os_version(char *out, size_t cap)
@@ -69,10 +51,12 @@ static void device_name(char *out, size_t cap)
 {
     const char *model = "iPad";
     struct utsname u;
-    if (uname(&u) == 0 && u.machine[0]) model = ipad_market_name(u.machine);
+    if (uname(&u) == 0 && u.machine[0]) model = rd_device_name(u.machine);
     char ver[32];
     os_version(ver, sizeof ver);
-    if (ver[0]) snprintf(out, cap, "%s · iOS %s", model, ver);
+    /* iPad 从 13 起系统叫 iPadOS；安卓端把这句原样当绑定身份显示，所以这里也要说对 */
+    int ipados = !strncmp(model, "iPad", 4) && atoi(ver) >= 13;
+    if (ver[0]) snprintf(out, cap, "%s · %s %s", model, ipados ? "iPadOS" : "iOS", ver);
     else        snprintf(out, cap, "%s", model);
 }
 
@@ -114,6 +98,57 @@ static void L(const char *fmt, ...) {
     if ((++gLogLines % 2000) == 0) rotate_if_needed();
 }
 
+/* RetroArch 和界面 App 的 bundle id：PS / Xbox 键在两者之间来回切，只认这两个常量 */
+static const char *RA_BUNDLE = "com.libretro.dist.RetroArch";
+static const char *UI_BUNDLE = "com.example.dsipad";
+
+/* RetroArch 此刻是不是在前台。
+   原先去问 SpringBoardServices 的 SBFrontmostApplicationDisplayIdentifier，从 root 守护进程里
+   调它会把进程打崩（EXC_BAD_ACCESS，0x10000003），崩一次这次 OPEN 就丢了，
+   表现正好是「按了 Xbox 键没反应」。改成自己记：我们开过谁，谁就在前台。 */
+static int ra_front = 0;
+
+/* 把 iPad 上某个 App 拉到前台。守护进程是 root，LSApplicationWorkspace 在它手里能直接用，
+   手机端只发一句 "OPEN retroarch"，真 bundle id 在这里翻译（和 DsiPad 界面的按钮同一个）。
+   不用 open(1)：那玩意儿在越狱环境里装没装全看运气。
+   "OPEN retroarch" 现在是一个开关：RetroArch 已经在前台就退回 DsiPad，否则把 RA 拉起来。
+   语义放在这里而不是手机端，是因为只有 iPad 知道此刻前台是谁。 */
+static void open_app(const char *what, size_t len)
+{
+    char name[96];
+    size_t k = 0;
+    while (k < len && k < sizeof name - 1 && what[k] != ' ' && what[k] != '\r' && what[k] != '\n') {
+        name[k] = what[k];
+        k++;
+    }
+    name[k] = 0;
+    if (!name[0]) { L("OPEN：没写要开哪个"); return; }
+    const char *bundle = strcmp(name, "retroarch") == 0 ? RA_BUNDLE : name;
+    if (!strchr(bundle, '.')) { L("OPEN %s：不是 App 名也不是 bundle id", name); return; }
+    if (!strcmp(bundle, RA_BUNDLE) && ra_front) {
+        L("OPEN retroarch：RA 在前台 → 退回界面");
+        bundle = UI_BUNDLE;
+    }
+    if (!dlopen("/System/Library/PrivateFrameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_LAZY)
+        && !dlopen("/System/Library/Frameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_LAZY)) {
+        L("OPEN %s：MobileCoreServices 打不开", bundle);
+        return;
+    }
+    Class cls = (Class)objc_getClass("LSApplicationWorkspace");
+    if (!cls) { L("OPEN %s：没有 LSApplicationWorkspace", bundle); return; }
+    id ws = ((id (*)(id, SEL))objc_msgSend)((id)cls, sel_registerName("defaultWorkspace"));
+    if (!ws) { L("OPEN %s：拿不到 workspace", bundle); return; }
+    CFStringRef cs = CFStringCreateWithCString(NULL, bundle, kCFStringEncodingUTF8);
+    BOOL ok = NO;
+    if (cs) {
+        ok = ((BOOL (*)(id, SEL, id))objc_msgSend)(ws, sel_registerName("openApplicationWithBundleID:"), (id)cs);
+        CFRelease(cs);
+    }
+    L("OPEN %s -> %s", bundle, ok ? "ok" : "fail");
+    /* 只有真开成了才改状态：失败还是原样，下一次按下去仍然是「从界面开 RA」 */
+    if (ok) ra_front = !strcmp(bundle, RA_BUNDLE);
+}
+
 /* 按端口分别量链路 RTT，量完把 "RTT <port> <ms>" 推给 rdmfi(9003)，
    由它在 RetroArch 里画悬浮条。不放在收包循环里：一次 recvfrom 阻塞
    会把这期间的手柄包全堆在缓冲里。 */
@@ -128,7 +163,7 @@ static void *rtt_thread(void *arg)
     struct sockaddr_in out3;
     memset(&out3, 0, sizeof out3);
     out3.sin_family = AF_INET;
-    out3.sin_port = htons(9003);
+    out3.sin_port = htons(PORT_RDMFI);
     out3.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
     while (1) {
@@ -138,12 +173,24 @@ static void *rtt_thread(void *arg)
             struct sockaddr_in tgt;
             memset(&tgt, 0, sizeof tgt);
             tgt.sin_family = AF_INET;
-            tgt.sin_port = htons(9000);
+            tgt.sin_port = htons(PORT_DATA);
             inet_pton(AF_INET, ip, &tgt.sin_addr);
 
             long long now = now_ms();
+            /* 跑两遍：第一遍纯粹是把手机的 WiFi 从省电状态踢醒（那一发固定贵 10ms 上下），
+               第二遍才是真正测量。否则每一轮的第一个端口永远替大家背唤醒开销，
+               量出来 P1 17ms、P2 7ms，还以为两支手柄链路不一样 */
+            for (int pass = 0; pass < 2; pass++)
             for (int p = 0; p < 4; p++) {
-                if (now - gPadSeen[p] > 3000) { gRtt[p] = 0; continue; }
+                if (now - gPadSeen[p] > 3000) {
+                    if (pass == 1 && gRtt[p] != 0) {
+                        gRtt[p] = 0;
+                        char b[64];
+                        int bl = snprintf(b, sizeof b, "RTT %d 0", p);
+                        sendto(s, b, bl, 0, (struct sockaddr *)&out3, sizeof out3);
+                    }
+                    continue;
+                }
 
                 char j[64]; struct sockaddr_in jf; socklen_t jl = sizeof jf;
                 while (recvfrom(s, j, sizeof j, 0, (struct sockaddr *)&jf, &jl) > 0) { }
@@ -163,7 +210,7 @@ static void *rtt_thread(void *arg)
                     int back = -1;
                     if (sscanf(rb, "PONG %d", &back) == 1 && back == p) hit = 1;
                 }
-                if (hit) {
+                if (hit && pass == 1) {
                     clock_gettime(CLOCK_MONOTONIC, &t1);
                     double ms = (t1.tv_sec - t0.tv_sec) * 1000.0
                               + (t1.tv_nsec - t0.tv_nsec) / 1000000.0;
@@ -190,17 +237,17 @@ int main(void) {
     int rcv = 1 << 20;                      /* 30Hz×多手柄，给足缓冲防丢包 */
     setsockopt(s, SOL_SOCKET, SO_RCVBUF, &rcv, sizeof rcv);
     struct sockaddr_in a; memset(&a, 0, sizeof a);
-    a.sin_family = AF_INET; a.sin_port = htons(9000); a.sin_addr.s_addr = htonl(INADDR_ANY);
+    a.sin_family = AF_INET; a.sin_port = htons(PORT_DATA); a.sin_addr.s_addr = htonl(INADDR_ANY);
     if (bind(s, (struct sockaddr *)&a, sizeof a) != 0) { L("bind 0.0.0.0:9000 失败 errno=%d", errno); return 2; }
-    /* 对外这一路才是真正的入口：安卓按 192.168.31.x:9000 发过来，
+    /* 对外这一路才是真正的入口：安卓按 <ipad>:9000 发过来，
        9003/9009 都是本机回环，别把两者混在一起写，排查时会看错方向 */
     L("dsipadd 启动 pid=%d : 监听 0.0.0.0:9000 ← 安卓，转发 127.0.0.1:9003(rdmfi) + 127.0.0.1:9009(DsiPad)",
       getpid());
 
     int f = socket(AF_INET, SOCK_DGRAM, 0);
     struct sockaddr_in ra, ui; memset(&ra, 0, sizeof ra); memset(&ui, 0, sizeof ui);
-    ra.sin_family = AF_INET; ra.sin_port = htons(9003); ra.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    ui.sin_family = AF_INET; ui.sin_port = htons(9009); ui.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ra.sin_family = AF_INET; ra.sin_port = htons(PORT_RDMFI); ra.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ui.sin_family = AF_INET; ui.sin_port = htons(PORT_APP); ui.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
     char buf[2048];
     long cnt = 0;
@@ -219,12 +266,17 @@ int main(void) {
             sendto(s, r, rl, 0, (struct sockaddr *)&from, fl);
             continue;
         }
+        if (n > (int)strlen(TOK_OPEN) && !memcmp(buf, TOK_OPEN, strlen(TOK_OPEN))) {
+            open_app(buf + strlen(TOK_OPEN), (size_t)n - strlen(TOK_OPEN));
+            continue;   /* 控制包，不往 rdmfi 和界面里送 */
+        }
         int isDs4 = (n > 5 && memcmp(buf, "DS4P ", 5) == 0);
         int isName = (n > 5 && memcmp(buf, "NAME ", 5) == 0);   /* 手柄真名，低频 */
         int isMoved = (n > 6 && memcmp(buf, "MOVED ", 6) == 0); /* 换端口通知，低频 */
         int isId = (n > 3 && memcmp(buf, "ID ", 3) == 0);       /* 设备唯一 id，紧跟 NAME */
         int isForget = (n > 7 && memcmp(buf, "FORGET ", 7) == 0);/* 安卓端删了这条记录 */
-        if (!isDs4 && !isName && !isMoved && !isId && !isForget)
+        int isTrig = (n > 6 && memcmp(buf, "MTRIG ", 6) == 0);   /* 连招整包：帧表一次送到，rdmfi 本机重放 */
+        if (!isDs4 && !isName && !isMoved && !isId && !isForget && !isTrig)
             continue;   /* 杂包（PING/STATUS）不转发也不镜像 */
         char sip[64];
         snprintf(sip, sizeof sip, "%s", inet_ntoa(from.sin_addr));
@@ -232,6 +284,7 @@ int main(void) {
         int pp = 0;
         if (isDs4 && sscanf(buf, "DS4P %d", &pp) == 1 && pp >= 0 && pp < 4)
             gPadSeen[pp] = now_ms();
+        if (isTrig) L("连招包 %dB → rdmfi 重放", (int)n);
         sendto(f, buf, n, 0, (struct sockaddr *)&ra, sizeof ra);
         /* 镜像给界面时带上真实来源 IP，界面拿它算延时（否则到界面只剩 127.0.0.1） */
         char mb[2100];

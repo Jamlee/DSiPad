@@ -1,41 +1,64 @@
-# dsipadd（iPad 端数据面守护进程）
+# dsipadd
 
-由 launchd 常驻拉起，绑定 `9000` 收安卓报文：一路原样送 `127.0.0.1:9003`（rdmfi），一路加 `@<来源IP>#` 前缀镜像到 `127.0.0.1:9009`（DsiPad 界面）。
+The iPad data-plane daemon. `launchd` keeps it resident. It binds `9000`, receives packets from the
+phone and fans them out two ways: raw to `127.0.0.1:9003` (`rdmfi`), and with an `@<source ip>#`
+prefix to `127.0.0.1:9009` (the DsiPad UI).
 
-只处理四类报文，其余（`PING`、`STATUS` 等）既不转发也不镜像：
+Four packet kinds pass through. Anything else, `PING` and `STATUS` included, is neither forwarded
+nor mirrored.
 
-| 报文 | 频率 | 处理 |
+| Packet | Rate | Handling |
 |---|---|---|
-| `DS4P ` | 30–60 Hz | 记录该端口 `gPadSeen`，两路转发 |
-| `NAME ` | 2 s | 透传手柄真名，界面替换卡片上的 IP 行 |
-| `ID ` | 2 s（与 `NAME` 同轮） | 透传设备 id，界面用它当卡片主键 |
-| `MOVED ` | 事件 | 透传换槽位通知（带新 id），界面当场删旧卡 |
+| `DS4P ` | 30–60 Hz | Marks the port as seen, forwards both ways |
+| `NAME ` | 2 s | Forwards the real controller name; the UI replaces the IP line |
+| `ID ` | 2 s, same round as `NAME` | Forwards the device id, the UI card key |
+| `MOVED ` | on change | Forwards the slot change; the UI deletes the old card |
+| `OPEN ` | on demand | `OPEN retroarch` brings RetroArch to the front via LSApplicationWorkspace; consumed, never forwarded |
 
-`FORGET ` 不过这里：界面点「忘记」时由 DsiPad 直接发往安卓 `9101`，`dsipadd` 不参与。
+`FORGET ` also arrives on `9000`. When "Forget" is tapped, the UI sends it straight to Android;
+`dsipadd` is not involved.
 
-## 延时探针
+## Latency probe
 
-独立线程 `rtt_thread`，每 0.5 s 对每个「3 秒内来过包」的端口发一次 `PING <port>` 到安卓 `9000`，40 ms 超时、只认 `PONG <同号>`；每端口独立指数平滑（α=0.3），结果以 `RTT <port> <ms>` 发到 `9003`，由 `rdmfi` 画成悬浮条。线程与收包循环分离，探测期间的阻塞不会堆住手柄包。
+`rtt_thread` runs beside the receive loop. Every 0.5 s it sends one `PING <port>` to Android `9000`
+for each port active in the last 3 s, with a 40 ms timeout, accepting only `PONG <same number>`. Each
+port is smoothed exponentially (α=0.3) and published as `RTT <port> <ms>` to `9003`, where `rdmfi`
+draws the overlay. Because the thread is separate, a blocked probe never backs up controller packets.
 
-## 编译
+## Build
 
 ```sh
-clang -O2 -o dsipadd dsipadd.c
+cp ../proto.h ../devices.h .          # generated headers, both are needed
+clang -O2 -o dsipadd dsipadd.c -framework CoreFoundation
 ```
 
-## 安装为 LaunchDaemon
+`devices.h` holds the identifier → market name table (`iPad4,4` → `iPad mini 2`) generated from
+`devices.json` by `test/gen_devices.py`. The App's title line reads the same table, so the two
+never disagree.
+
+## Install as a LaunchDaemon
 
 ```sh
 cp dsipadd /chimera/demo/dsipadd
-ldid -S -S/chimera/demo/ent3.plist /chimera/demo/dsipadd     # 必须在最终路径上签名
+ldid -S -S/chimera/demo/ent3.plist /chimera/demo/dsipadd     # sign at the final path
 cp com.jamlee.dsipadd.plist /Library/LaunchDaemons/
 launchctl unload /Library/LaunchDaemons/com.jamlee.dsipadd.plist 2>/dev/null
 launchctl load -w /Library/LaunchDaemons/com.jamlee.dsipadd.plist
-launchctl list | grep dsipadd      # 应为 <pid> 0 com.jamlee.dsipadd
+launchctl list | grep dsipadd      # expect <pid> 0 com.jamlee.dsipadd
 ```
 
-排错：
+## Troubleshooting
 
-- `launchctl list` 显示 `-  -9` 且没有进程 → 二进制签名没落在最终文件上，重新 `ldid` 后重载。
-- 日志 `bind 9000 失败 errno=48` → 端口被 DsiPad 旧实例占着，先 `killall -9 DsiPad`。
-- 运行日志 `/chimera/demo/dsipadd.log`，每 200 包记一行 `转发 #N →9003+9009`。
+- `launchctl list` shows `-  -9` and no process: the signature is not on the final file. Run `ldid`
+  again and reload.
+- Log says `bind 9000 failed errno=48`: an old DsiPad instance still holds the port. Run
+  `killall -9 DsiPad`.
+- Runtime log: `/chimera/demo/dsipadd.log`, one line every 200 packets.
+- `error: use of undeclared identifier 'TOK_OPEN'`: the copy of `proto.h` beside `dsipadd.c` is
+  older than the repo. Re-run the `cp` in Build; a stale staging directory silently compiles the
+  old protocol.
+- The `OPEN retroarch` toggle never fires and `dsipadd.log` shows a fresh `启动` line right after
+  each press: the daemon died on that packet. Do not call
+  `SBFrontmostApplicationDisplayIdentifier` from this root daemon — it faults with
+  `EXC_BAD_ACCESS` (0x10000003) on iOS 12 and takes the process down, so the packet is lost.
+  The toggle keeps its own `ra_front` flag instead, updated only after an open succeeds.

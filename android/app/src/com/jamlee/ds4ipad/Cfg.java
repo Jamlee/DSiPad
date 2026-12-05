@@ -1,5 +1,7 @@
 package com.jamlee.ds4ipad;
 
+import com.jamlee.ds4ipad.core.Proto;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 
@@ -24,12 +26,14 @@ public class Cfg {
     private static final String IDENTITY = "0,1,2,3,4,5,6,7,8,9,10,11";
 
     private final SharedPreferences sp;
+    private final Context ctx;
 
     public Cfg(Context c) {
+        ctx = c;
         sp = c.getSharedPreferences(SP, Context.MODE_PRIVATE);
     }
 
-    public String ip() { return sp.getString("ip", "192.168.31.123"); }
+    public String ip() { return sp.getString("ip", ""); }
     public void setIp(String v) { sp.edit().putString("ip", v).apply(); }
 
     /** 绑定的那台 iPad 的身份（型号 · 系统版本）。空串 = 还没绑定，界面显示扫描入口 */
@@ -39,7 +43,7 @@ public class Cfg {
     /** 地址是否已绑定：扫描/手填界面就是没绑，这时不该往任何 iPad 推数据 */
     public boolean isBound() { String n = ipadName(); return n != null && n.length() > 0; }
 
-    public int port() { return sp.getInt("port", 9000); }
+    public int port() { return sp.getInt("port", Proto.PORT_DATA); }
     public void setPort(int v) { sp.edit().putInt("port", v).apply(); }
 
     /** 界面语言：auto 跟随系统，zh / en 强制 */
@@ -192,6 +196,29 @@ public class Cfg {
         return isOffId(idOrName, idOrName);
     }
 
+    /**
+     * iPad 上点了「忘记」：把这台设备的端口归属、按键映射、显示名、关闭记录一起清掉。
+     * 不清映射就等于没忘 —— 下次接上还是老一套。
+     */
+    public void forget(String idOrName) {
+        if (idOrName == null || idOrName.length() == 0) return;
+        int p = portOf(idOrName);
+        String id = p > 0 ? physId(p) : idOrName;
+        SharedPreferences.Editor e = sp.edit();
+        if (p > 0) {
+            e.putString("own" + (p - 1), "");
+            e.remove("map" + p);
+            e.remove("mute" + p);
+        }
+        e.remove("nm_" + idOrName);
+        if (id != null && !id.equals(idOrName)) e.remove("nm_" + id);
+        Set<String> off = offIds();
+        boolean dirty = off.remove(idOrName);
+        if (id != null) dirty |= off.remove(id);
+        if (dirty) e.putStringSet("offids", off);
+        e.apply();
+    }
+
     /** 老签名：按名字关闭，id 也用名字（老数据路径） */
     public void setOff(String name, boolean off) { setOffId(name, name, off); }
 
@@ -222,47 +249,6 @@ public class Cfg {
 
     public String map(int p) { return sp.getString("map" + p, IDENTITY); }
     public void setMap(int p, String v) { sp.edit().putString("map" + p, v).apply(); }
-
-    /* ---------------- 下发原生端 ---------------- */
-
-    public String nativeConf() { return nativeConf(false); }
-
-    /**
-     * @param withPorts 是否连「这台设备该在哪一位」一起下发。
-     *   只有用户亲手在界面上移动手柄时才传 true；改映射、静音、开关、刷新后的
-     *   自动回写一律传 false，端口字段填 0 表示「别动」。
-     *   否则 App 本地那份可能过期的端口会把手柄从刚设好的位置拽回去，
-     *   表现就是「P1 设成 P3，过一会儿自己又变回 P1」。
-     */
-    public String nativeConf(boolean withPorts) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("IP=").append(ip()).append(";PORT=").append(port())
-          .append(";TIMEOUT=").append(timeout())
-          .append(";RUN=").append(running() ? 1 : 0)
-          /* 只认「地址绑没绑」：界面还停在扫描/手填时 BOUND=0，原生端就不往 iPad 推 */
-          .append(";BOUND=").append(isBound() ? 1 : 0);
-        Set<String> seen = new HashSet<>();
-        for (int i = 0; i < MAXP; i++) {
-            String id = physId(i);
-            if (id != null && !seen.add(id)) id = null;
-            String nm = id == null ? null : nameOf(id);
-            int pt = (id == null || !withPorts) ? 0 : i + 1;
-            sb.append(";DEV").append(i).append("ID=").append(id == null ? "" : id)
-              .append(";DEV").append(i).append("NAME=").append(nm == null ? "" : nm)
-              .append(";DEV").append(i).append("PORT=").append(pt);
-            sb.append(";MUTE").append(i).append('=').append(muted(i) ? 1 : 0);
-        }
-        int on = 0;
-        for (String id : offIds()) {
-            if (on >= 8) break;
-            sb.append(";OFF").append(on).append("ID=").append(id);
-            sb.append(";OFF").append(on).append('=').append(nameOf(id));
-            on++;
-        }
-        for (int i = 0; i < MAXP; i++)
-            sb.append(";MAP").append(i + 1).append('=').append(map(i));
-        return sb.toString();
-    }
 
     /** 用于判断界面是否需要重建 */
     public String signature() {

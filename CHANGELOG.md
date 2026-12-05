@@ -1,137 +1,46 @@
 # Changelog
 
-只记录可观察的行为变化。版本号对应 App 的 `versionName`，原生端与 iPad 端不单独编号，按需跟随。
+All notable changes to DSiPad are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 2026-12-03 · 2.7
+Versions start at 0.1.0, the first public release. That section lists everything up to it; later
+sections list only what changed since the one before.
 
-**一个安装包（有条件）**
+## [0.2.0] - 2026-12-05
 
-- APK 的 `assets/` 里直接带上 `ds4net`，App 启动时解到私有目录。有 root 的手机上 App 用 `su -c` 以 root 拉起，免去 `adb push`。
-- 免 root 的手机做不到：`/dev/input/event*` 是 `root:input 660`，普通应用 uid 不在 `input` 组（实测 App uid 10283 的组里没有 1004，`shell` 有），只能继续由一次 `adb shell` 启动。App 检测不到 root 时**不会**拉起转发器，避免抢走 9101 把外部那个挤掉。
-- 状态查询发现原生端没回话时补一次拉起尝试（8 秒节流），开机后打开 App 即可恢复。
-- `build.ps1` 把 `out/ds4net` 塞进 APK 的 `assets/ds4net`，并开始对 `javac` / `aapt add` 的退出码做检查（之前编译失败也会打 OK）。
+### Added
 
-**文档**
+- 13 themes, synced both ways; switching one changes fonts and colours. The panel is a thumbnail grid instead of a button row.
+- Combos ship as one package: L1 plus four face buttons, mirrored left/right while R1 is held. Fixed keys delivered twice by the dual path.
+- Plain text buttons in the UI, no borders or fills. Black screen mode, and a long-press progress bar for screen-off.
+- Added the PING/PONG reply, so the latency overlay in RetroArch has a number.
 
-- 英文 README 的视频换成 YouTube（`hHJ2rTVEriU`），B 站作为镜像保留。
-- 安装手册中英两版只留 deb 一条路，删掉脚本安装与逐步手动安装。
-- `docs/protocol.md` 只写当前协议；旧版对照与废弃路径移到根目录 `AGENT.md`。
+### Changed
 
-## 2026-12-03
+- Read pads without root: the accessibility service is enough, no `adb shell` daemon, plus a keepalive channel.
+- Sticks are arcade 8-way with no easing. Dead zone raised to 0.35, so release and drift produce no direction.
+- Scan survives the lock screen and keeps the slot; OPPO phantom pads filtered out; the reply now carries iPad model and OS version.
+- `protocol.json` is the single source for ports and wire tokens; theme images are generated from one source per theme.
+- Tests and gate: every script rewritten in Python, JUnit 5 plus behaviour scenarios on the Java side, one Allure report; three gate levels, pre-commit / pre-push / pre-release; GitHub Actions runs pre-commit and publishes the report.
+- Device suites: an APK is reinstalled only when its sha256 differs from the installed one, and when ColorOS refuses `adb install` the script installs through the phone's own file manager, so no lock-screen password is involved. `gradlew deviceTest` is the single command for the loop. The PING case is budgeted against the link's measured ICMP floor instead of a fixed 200 ms.
+- The device UI suite is bound to one phone model, OPPO R17 Pro `PBDM00` on ColorOS 13: the installer drives that ROM's screens, so any other model exits 2 with the reason instead of tapping blind. `docs/build.md` gives the by-hand route for another phone.
 
-这天做的事都围绕一句话：**别让 iPad 上出现「这台机其实没在用」的手柄**。
+### Fixed
 
-**设备身份与记录（两端统一）**
+- UI cases: a capture taken on the first frame made two different pages look identical. Screenshots now wait for the page to settle, and the P1/P2 threshold matches the measured difference of the profile number alone.
+- File-manager install: the confirm button on the ROM's install page is drawn and has no accessibility label, so no text tap reached it and the install waited for a human. It is now tapped by position, and the package on the phone decides when the install is done.
 
-- 新包 `ID <port> <K|V> <id>`：DS4 用 `EVIOCGUNIQ` 读蓝牙 MAC；Xbox 360 内核不给 uniq，退回设备名；同名两支按发现顺序补 `#2`。
-- `dev_bind()` 统一写绑定表，顺手清掉三类旧记录：同 id、同一支的老名字记录、占着同一端口的记录；`config_apply` 末尾再收敛一次（在线优先，一支一条）。
-- `MOVED` 改成带 id（原来带名字，改个名就失配）。
-- iPad 卡片主键改为 `K:<id>`（实体）/ `V:virtV`（屏幕）；老键会在新键建卡后迁移删除。换端口不再被当成新手柄。
-- `FORGET <id>`（控制口）落地：界面点「忘记」→ 安卓删记录、清该位归属与映射 → iPad 删卡。不可逆，下次再连是新的。
+## [0.1.0] - 2026-12-03 · first public release
 
-**推送闸门：BOUND**
+### Added
 
-- 判据从「点过扫描没有」改成「**iPad 地址绑定没有**」：界面还停在扫描 / 手填时，数据帧、`NAME`、`ID`、`MOVED` 一个都不发；绑定后才推；点「重设」立即停并落盘。
-- `SCAN` 不再置放行位（早期把扫描当开关，结果是「只是搜一下」也开始打帧），只叫醒扫描线程。
-- 守护进程或 App 重启后，`onResume` 补一次 `pushConf(false)`，按落盘值恢复，不会默认开推。
-
-**端口不再自己跑**
-
-- 删掉「只剩一支在线就一律钉回 P1」，改成只在设备还没有端口（`port < 1`）时给默认 P1。用户把唯一一支设成 P3，它就留在 P3。
-- `DEVnPORT` 只有 `> 0` 才被采纳，且**只有用户亲手在端口对话框里挪位**才下发端口；改映射、静音、开关、恢复、界面自动回写一律不带。表里端口与实际不一致时以实际为准并回写，不再搬设备。
-- 修掉 App 与原生端互相拆台的 OFF 抖动：本地 `offids` 说关了、原生端说在线时会反复下发 OFF 把人踢下去；现在同一 id 连续在线超 6 秒才清脏记录。
-
-**App**
-
-- 去掉「启动 / 停止」，`RUN` 恒 1，只留下拉刷新。
-- 「关闭推送」改名「P空」：端口对话框第 5 项、卡片状态、提示语都不再出现「不推送」三个字。
-- 端口对话框里第 5 项写成 `P空　手柄名`，与 `P1　名字` 同一排法；已置空的位在列表里显示「空闲」，手柄名只挂在 P空 那一行。
-- 卡片左下角那个标签在静音时直接写 `P空`（黄字），右侧状态只回答「在线 / 离线 / 屏幕」。
-- 顶栏状态点跟着绑定状态走：未绑定黄、已绑定且原生端在跑绿、已绑定但进程不在灰；点重设当场转黄。
-- 手填地址加了「← 返回扫描」，不想填能退回去。
-
-**iPad**
-
-- `dsipadd` 放行 `ID ` 与 `FORGET `（此前 `ID` 被当杂包丢掉，卡片键永远 `pad%dK`，一换位就长新卡）。
-- `pad_thread` 改用局部 `pfd`，修掉点「忘记」时 `FD_SET(-1)` 触发 bionic `FORTIFY: FD_ISSET` abort 的崩溃。
-- 界面侧延时探针只探 3 秒内来过包的设备；整表全离线时空转，不再对离线格子每 0.5 秒打 `PING`。
-
-**打包与文档（首次公开发布）**
-
-- 新增 `.deb` 发行包：`packaging/` 里放 control、postinst、prerm，`build_deb.py` 打成 `dsipad_<ver>_iphoneos-arm.deb`，越狱设备上 `dpkg -i` 一行装完，装后自动签名、拉起守护进程、刷新图标。已在真机（iOS 12.5.8 / Chimera）实测通过。
-- 应用图标统一：安卓五个密度 `mipmap-ic_launcher`、iPad `Icon.png/@2x/@3x`，`tools/make_icons.py` 从同一张源图生成，manifest 首次带上 `android:icon`。
-- `build.ps1` 改为只清中间产物，不再删掉 `out/ds4net`；并显式 `-S app/res`，否则图标打不进包。
-- README 中英双语重写，安装手册拆成中英两份（`docs/INSTALL.md`、`docs/INSTALL.zh-CN.md`），iPad 端给出 deb / 脚本两条路径。
-- 删除 `ios/legacy/`（`recv9009` 退役留档），历史仍可在 git 里查到。
-
-## 2026-12-02
-
-一天里把链路从头到尾捋了一遍：iPad 侧从「App 自己收包」改成「守护进程收包」，两端补齐了手柄识别、命名、卡片生死和延时显示。App 的 `versionName` 仍是 2.6（下面这些改动没跟着升号）。
-
-**安卓端 ds4net**
-
-- 支持 Xbox：补 `BTN_DPAD_*` 与 `ABS_GAS`/`BRAKE`（360 的扳机不走 Z/RZ），名字白名单放宽到 `Xbox`/`X-Box`/`XINPUT`/`Microsoft`；面键不用改映射，evdev 码与 DS4 天然对齐。
-- 配置表里没有的手柄不再「等待分配端口」，而是就地占最小空端口立刻发包（旧行为是一个包都不发）。
-- 端口级静音 `MUTE<i>`：手柄照抓、安卓本地照用，只是这一位不推给 iPad；卡片显示黄色「不推送」。
-- `NAME <port> <K|V> <名字>`：真名低频透传（实体 2 s、虚拟 5 s），卡片上原来那行空 IP 换成名字。
-- `MOVED <旧> <新> <K|V> <名字>`：换槽位当场通知，替代界面侧的 3 秒离线推断。
-- `PING <n>` → `PONG <n>`：给 iPad 量逐端口往返延时用，回包只有一行。
-
-**iPad 端**
-
-- 新增 launchd 守护进程 `dsipadd` 独占 `9000`，一包两路：原始送 `9003`（rdmfi），加 `@<来源IP>#` 前缀镜像到 `9009`（DsiPad）。App 切后台被挂起不再影响转发。
-- DsiPad 不再绑 `9000`、不再转发，只监听 `9009` 显示；`9001` 废弃（rdmfi 自己 `bind` 返回 `EPERM`）。
-- 镜像只放行 `DS4P` / `NAME` / `MOVED`，杂包不再建卡（幽灵 `P3` 由此消失）。
-- 延时显示：`dsipadd` 每 0.5 s 对活跃端口发探针，40 ms 超时、每端口 α=0.3 平滑，`RTT <port> <ms>` 推给 rdmfi，在 RetroArch 里画可拖动的悬浮条（P1 9.8ms / P2 11.2ms，<20 绿 / 20–40 黄 / >40 红）。
-- 卡片列表改 `UIScrollView`，手柄多了能滚；卡片第一行 `△ ○ ✕ □` 下移 10pt，不再压住状态文字。
-- 卡片生死：同槽断超 3 秒又收包视为重新上线，清空柱图/延时/计数；同槽换了名字视为换了手柄；`MOVED` 到达即刻删旧卡。
-
-**App**
-
-- 端口对话框加「关闭推送」，与「关闭手柄」区分开：前者只停止推给 iPad。
-- `iPad 地址` 增加「扫描局域网里的 iPad」：按本机 IPv4 推 /24，向 254 个地址的 9000 发 `WHOAMI`，应答 `HERE <设备名>` 的列出来，点一下填入并下发，不用手敲 IP。
-- 屏幕手柄卡片按钮改二态（打开 / 关闭），关闭即释放端口，不再进实体手柄的关闭名单。
-- 配置去重：同名手柄只认第一个 `DEVn`，下发时过滤、`onCreate` 时自愈历史数据（此前重复槽会让改 `DEV2` 端口毫无反应）。
-- 屏幕手柄全机只留一路：`onCreate` 清历史多路，只保留端口号最小的那条；按钮文案与配色随开关切换。
-- 地址卡改成扫描优先：地址栏默认收起，主按钮是「扫描局域网里的 iPad」，下面一行「手动填写地址」点开才露出 IP/端口输入。
-- 中英双语：新增 `L.java`（`L.s("中文","English")` 就地给两版，默认中文以外的系统语言走英文），设置里加语言三档「跟随系统 / 中文 / English」，切换后 `recreate()` 整界面重建；主界面、端口对话框、设置、日志、下拉刷新、常驻通知、屏幕手柄页文案全部替换。
-
-**iPad 端文案**
-
-- `main5.m` 加 `T(中文, English)`，`main` 里按 `NSLocale` 首选语言判断是否 `zh` 前缀，非中文统一英文。覆盖首页副标题、状态胶囊、空态、卡片状态行（在线 / 离线 / 变化次数 / 延时）、来源标签（实体 / 屏幕）、忘记确认框、设置页与日志页标题。
-- 离线卡片保留手柄名字：`dsipad.devices.v2` 持久化补上 `name` / `srcTag` / `padNo`（此前只存 key/ip/slot/n/btn/ts），DsiPad 重启后恢复的离线卡不再是一个没有名字的空卡；卡片名字一旦拿到就常驻，`NAME` 不再重发时也不会被空串擦掉，实在没名字时兜底显示 `P<n>`。
-- 扫描应答改成报身份：`HERE` 不再回 hostname，改回「型号 · 系统版本」（`iPad mini 2 · iOS 12.5.8`），型号由 `uname()` 的标识符查表转市场名，版本读 `SystemVersion.plist`。安卓列表与扫描提示都不再显示 IP。
-
-**文档**
-
-- `docs/protocol.md` 补齐四类包、`K|V` 来源标记、`NAME`/`MOVED` 结构、`MUTE`/`OFF` 键、端口分配规则、延时测量方式与端口一览。
-- `ios/dsipadd/README.md` 更新放行报文表与探针说明。
-
-## v2.6
-
-- 顶部按钮改为「启动 / 停止」开关：停止即 `EVIOCGRAB 0` 把手柄交还系统，同时停止发包；再点恢复。
-- 虚拟手柄重排：左侧大十字、右侧 ○△□✕、L1 / R1 贴两上角、SELECT/START 居中靠下、退出按钮移到顶栏正中。
-- 修掉面键失效：十字键命中编码改为 100–103，与面键 0–3 分离。
-- 去掉压在 L1 下的小字标签；补 `LAYOUT_FULLSCREEN / LAYOUT_HIDE_NAVIGATION`，顶部灰条消失。
-
-## v2.5
-
-- 原生端改为热插拔：每 2 s 扫 `/dev/input`，出现即独占，消失即释放。
-- 配置模型由 `SRC=d,d,d,d` 换成「名字 → 端口」绑定表（`DEVnNAME` / `DEVnPORT`），实现同名缓存回位。
-- 新增 `LOG` 控制命令与内存环形日志；`STATUS` 增加 `DEV` 明细行。
-- 修 `build_log` 起止下标算错导致日志全空。
-- 修 `exec` 自重启继承 9101 fd 造成「绑定失败」自尽。
-- 首页不再显示「原生端未运行」，状态改为标题旁圆点；日志移入设置。
-
-## v2.0–2.4
-
-- 虚拟手柄页替代旧的点坐标方案：全几何绘制、多点触控、60 Hz 直发、全屏横屏。
-- 手柄源改为卡片列表，每卡可自选 Px，端口互斥。
-- 下拉刷新（自绘，不引入 appcompat）。
-- 前台服务保活：`PARTIAL_WAKE_LOCK` + `WifiLock(HIGH_PERF)`，锁屏 30 s 内 seq 持续增长。
-
-## v1.x 与之前
-
-- 单手柄链路打通：DS4 → evdev → UDP → 假 MFi → RetroArch → FBNeo，四键、十字、Start/Select 全部有反应。
-- 摇杆死区问题用 `EVIOCGABS` 读真实量程解决；上下反向在收包侧取负修正。
-- 早期实验（已废弃）：iOS 12 蓝牙直连、App 内 `IOHIDEventSystemClientDispatchEvent`、SpringBoard 触摸派发、伪造 `UITouch`、`NSProxy` 假手柄。
+- **Path**: pad (DS4 / Xbox) → evdev → UDP → fake MFi → RetroArch, which sees a native MFi controller.
+- **Ports**: bind by name or Bluetooth MAC to P1–P4, same name returns to its slot; unbound pads take the lowest free slot.
+- **Hot-plug**: scans `/dev/input` every 2 s, grabs on plug, releases on unplug, tells the iPad about a slot change immediately.
+- **Buttons**: 12-bit bitmap (✕○△□ / L1 L2 R1 R2 / L3 R3 / START SELECT).
+- **Virtual pad**: self-drawn, multi-touch, 60 Hz, full-screen landscape; D-pad, face buttons, L1/R1, SELECT/START.
+- **iPad side**: `dsipadd` owns 9000 and fans out two ways (raw to rdmfi, mirror to the UI); a suspended app does not stop the stream.
+- **UI**: card list, latency overlay (under 10 ms green, up to 16 ms yellow, above 16 ms red), LAN scan for the iPad.
+- **Two languages**: follows the system language, or set by hand.
+- **Deployment**: the APK shipped `ds4net` and started it when root was available; without root one `adb shell` was needed. Jailbroken iPad: one `dpkg -i`.

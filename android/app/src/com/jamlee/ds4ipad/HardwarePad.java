@@ -1,0 +1,192 @@
+package com.jamlee.ds4ipad;
+
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+
+/**
+ * 实体手柄事件 → 协议状态。只做解析，不管发送（发送在 PadBus）。
+ *
+ * 事件有两个来源：
+ *   1. Activity 窗口（App 在前台），零延迟；
+ *   2. 无障碍服务（App 在后台），需要用户在系统设置里打开一次。
+ * 两条路都往同一个 Slot 里写，值相同，谁收到都一样。
+ */
+public class HardwarePad {
+
+    public interface OnMacro {
+        /** 端口、连招槽位（0..3 = ✕○△□）、是否按住 R1 触发（镜像） */
+        void macro(int port, int slot, boolean flip);
+    }
+
+    public static final int MAX = 4;
+
+    public static class Slot {
+        public boolean occupied;       /* 槽位是否被某支手柄占着：deviceId 可能是 -1，不能拿它判空 */
+        public int deviceId;
+        public String name = "";
+        public int bits, hatX, hatY;
+        public float lx, ly, rx, ry, l2, r2;
+        /* 触摸板：归一化到 0..1 的触点，单独一个设备报上来，写回同一槽 */
+        public float tx, ty;
+        public boolean touching;
+        public long lastMs;
+        public String key = "";        /* 上次发出去的状态串，用来判"有没有变" */
+        public long lastSendMs;
+    }
+
+    private static long lastStickLog = 0;
+
+    /* 这台设备有没有 HAT 轴：按 deviceId 记一次，查 InputDevice 比每帧问更贵 */
+    private static final java.util.HashMap<Integer, Boolean> hatDev = new java.util.HashMap<>();
+
+    public static Slot create() { return new Slot(); }
+
+    /** 返回 true 表示这个键归手柄，不再往上层（虚拟手柄按钮）传 */
+    public static boolean onKey(Slot s, KeyEvent e, int port, OnMacro cb) {
+        int code = e.getKeyCode();
+        int bit = bitOf(code);
+        int hx = 0, hy = 0;
+        switch (code) {
+            case KeyEvent.KEYCODE_DPAD_UP:    hy = -1; break;
+            case KeyEvent.KEYCODE_DPAD_DOWN:  hy = 1;  break;
+            case KeyEvent.KEYCODE_DPAD_LEFT:  hx = -1; break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: hx = 1;  break;
+            default: break;
+        }
+        if (bit < 0 && hx == 0 && hy == 0) return false;
+
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        if (down && e.getRepeatCount() > 0) return true;      /* 长按重复只认第一次 */
+
+        /* L1 当组合键：按住 L1 再按面键 = 打那一格连招，面键本身不发给游戏 */
+        if (bit >= 0 && bit <= 3 && down && (s.bits & (1 << 4)) != 0) {
+            if (cb != null) cb.macro(port, bit, (s.bits & (1 << 5)) != 0);
+            return true;
+        }
+
+        if (bit >= 0) {
+            if (down) s.bits |= (1 << bit);
+            else s.bits &= ~(1 << bit);
+        }
+        if (hx != 0 || hy != 0) {
+            if (down) {
+                if (hx != 0) s.hatX = hx;
+                if (hy != 0) s.hatY = hy;
+            } else {
+                if (hx != 0 && s.hatX == hx) s.hatX = 0;
+                if (hy != 0 && s.hatY == hy) s.hatY = 0;
+            }
+        }
+        s.lastMs = System.currentTimeMillis();
+        android.util.Log.i("DSiPad", "slot " + System.identityHashCode(s) + " dev=" + s.deviceId
+                + " code=" + code + " bits=0x" + Integer.toHexString(s.bits));
+        return true;
+    }
+
+    /** 摇杆与扳机；同一批里的轴一次读全 */
+    public static boolean onMotion(Slot s, MotionEvent e) {
+        int src = e.getSource();
+        if ((src & InputDevice.SOURCE_JOYSTICK) == 0
+                && (src & InputDevice.SOURCE_GAMEPAD) == 0) return false;
+
+        float[] dir = new float[2];
+        float rawLX = axis(e, MotionEvent.AXIS_X), rawLY = axis(e, MotionEvent.AXIS_Y);
+        stick8(rawLX, rawLY, dir);
+        s.lx = dir[0];
+        s.ly = dir[1];
+        stick8(axis(e, MotionEvent.AXIS_Z), axis(e, MotionEvent.AXIS_RZ), dir);
+        s.rx = dir[0];
+        s.ry = dir[1];
+
+        /* 静止时摇杆芯会漂，漂过头就会被判成"一直往左"。这里每秒留一条原始读数，
+           手上不碰摇杆还能看到 -0.3 之类的值，就知道是硬件漂还是映射错 */
+        if (Math.abs(rawLX) > 0.08f || Math.abs(rawLY) > 0.08f) {
+            long t = android.os.SystemClock.elapsedRealtime();
+            if (t - lastStickLog > 1000) {
+                lastStickLog = t;
+                android.util.Log.i("DSiPad", "L raw x=" + rawLX + " y=" + rawLY
+                        + " -> " + s.lx + "," + s.ly);
+            }
+        }
+
+        /* 十字键也可能走 HAT 轴（有些手柄不报 KEYCODE_DPAD_*）。
+           这一路必须连 0 一起写：早先只写非零值，松手时轴回 0 但没人清，
+           十字就一直亮着、游戏里也一直按着。
+           没有 HAT 轴的手柄（只发 DPAD 键码）不碰这两个值，免得把按键写的状态冲掉 */
+        if (hasHat(e.getDeviceId())) {
+            float hx = axis(e, MotionEvent.AXIS_HAT_X);
+            float hy = axis(e, MotionEvent.AXIS_HAT_Y);
+            s.hatX = hx > 0.5f ? 1 : (hx < -0.5f ? -1 : 0);
+            s.hatY = hy > 0.5f ? 1 : (hy < -0.5f ? -1 : 0);
+        }
+
+        float lt = axis(e, MotionEvent.AXIS_LTRIGGER);
+        if (lt <= 0) lt = axis(e, MotionEvent.AXIS_BRAKE);
+        float rt = axis(e, MotionEvent.AXIS_RTRIGGER);
+        if (rt <= 0) rt = axis(e, MotionEvent.AXIS_GAS);
+        s.l2 = clamp01(lt);
+        s.r2 = clamp01(rt);
+
+        s.lastMs = System.currentTimeMillis();
+        return true;
+    }
+
+    /** DS4 的触摸板会作为一个独立输入设备出现（Wireless Controller Touchpad），
+        它不是手柄，不能被分配端口，否则 iPad 上会多出一路假的 P */
+    public static boolean isTouchpad(int deviceId) {
+        try {
+            InputDevice d = InputDevice.getDevice(deviceId);
+            if (d == null) return false;
+            if ((d.getSources() & InputDevice.SOURCE_TOUCHPAD) != 0) return true;
+            String n = d.getName();
+            return n != null && n.toLowerCase().contains("touchpad");
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    public static String nameOf(int deviceId) {
+        try {
+            InputDevice d = InputDevice.getDevice(deviceId);
+            return d == null ? "" : d.getName();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    /* ---------------- 内部 ---------------- */
+
+    private static boolean hasHat(int deviceId) {
+        Boolean c = hatDev.get(deviceId);
+        if (c != null) return c;
+        boolean ok = false;
+        try {
+            InputDevice d = InputDevice.getDevice(deviceId);
+            if (d != null) {
+                ok = d.getMotionRange(MotionEvent.AXIS_HAT_X) != null
+                        && d.getMotionRange(MotionEvent.AXIS_HAT_Y) != null;
+            }
+        } catch (Throwable ignored) { }
+        hatDev.put(deviceId, ok);
+        return ok;
+    }
+
+    private static float axis(MotionEvent e, int code) {
+        try { return e.getAxisValue(code); } catch (Exception ignored) { return 0f; }
+    }
+
+    private static float clamp01(float v) {
+        return com.jamlee.ds4ipad.core.Stick8.clamp01(v);
+    }
+
+    private static int bitOf(int code) {
+        return com.jamlee.ds4ipad.core.KeyBits.bitOf(code);
+    }
+
+    /** 和 PadView / 中继同一套：8 向按夹角分，斜向两轴都给满。实现见 core/Stick8 */
+    private static void stick8(float x, float y, float[] out) {
+        com.jamlee.ds4ipad.core.Stick8.map(x, y, out);
+    }
+}
+

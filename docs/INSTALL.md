@@ -1,62 +1,57 @@
-# Installation Guide (English)
+# Install
 
 One command on the iPad, two on the phone.
 
-## 0. Prerequisites
+## Before you start
 
-- iPad: iOS 12.x, **already jailbroken**, root SSH works
-- RetroArch installed (verified: **App Store build 1.22.2 / build 497**)
+- iPad: iOS 12.x, jailbroken, root over SSH
+- RetroArch installed (tested: 1.22.2, build 497)
 - Phone: Android 8.0+, USB debugging on
 - Both on the same Wi-Fi
 
-## 1. iPad: install the deb
-
-Copy `dsipad_2.7.0_iphoneos-arm.deb` to the iPad and run:
+## iPad
 
 ```sh
-dpkg -i dsipad_2.7.0_iphoneos-arm.deb
+dpkg -i dsipad_0.2.0_iphoneos-arm.deb
 ```
 
-It installs the daemon, the RetroArch tweak and the card UI in one go, then re-signs and starts everything. Opening the same file in Sileo or Filza works too.
+This installs the daemon, the tweak and the UI app, then signs and starts them. Sileo and Filza
+work too — open the same file.
 
 ```sh
-launchctl list | grep dsipadd        # a pid means it is running
-dpkg -r com.jamlee.dsipad            # uninstall
+launchctl list | grep dsipadd    # a pid means it is running
+dpkg -r com.jamlee.dsipad        # uninstall
 ```
 
-## 2. Phone: install the app and start the relay once
+## Phone
 
 ```sh
 adb install -r DSiPad.apk
-adb push ds4net /data/local/tmp/ && adb shell chmod 755 /data/local/tmp/ds4net
-adb shell "cd /data/local/tmp && (setsid nohup ./ds4net > ds4net.log 2>&1 </dev/null &)"
 ```
 
-On a rooted phone the last two lines are unnecessary: the APK carries `ds4net` and starts it as root when the app opens.
+Open Settings → Accessibility → Downloaded services → DSiPad and turn it on. Pads are read through
+the accessibility service, so there is no root and no side daemon. Updating the app clears the
+switch — turn it on again after every install.
 
-Why a non-rooted phone can't skip that step: pads are read through `/dev/input/event*`, which is `root:input 660`, and a normal app uid isn't in the `input` group.
+## Pair
 
-Re-run the start command after a reboot.
+1. Open DSiPad, scan the LAN.
+2. Pick your iPad. The dot turns green.
+3. Connect a pad (DS4 over Bluetooth, Xbox 360 over OTG). Its card appears.
+4. Open RetroArch and load a game.
 
-## 3. Pair
+Nothing is sent before you bind an iPad, so no phantom pads appear there. Tap *reset* to disconnect.
 
-1. Open DSiPad → **scan the LAN for your iPad**
-2. Pick the iPad; the dot turns green
-3. Connect a pad (DS4 over Bluetooth, Xbox 360 through an OTG cable) — its card appears
-4. Open RetroArch on the iPad and load a game
+The `P1` chip picks the slot. `P空` ("slot unused", the literal UI text) keeps that slot off the iPad while the phone still uses the pad.
 
-**Nothing is sent to the iPad before a binding exists**, so no phantom pads show up there. Tap *reset* to disconnect.
-
-The `P1` chip on a card changes its slot; `P空` keeps that slot off the iPad while the phone still uses the pad.
-
-## 4. When something breaks
+## Problems
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| iPad never appears in the scan | daemon not running / different subnet | `launchctl list \| grep dsipadd` |
-| Card flaps online and offline | pad stolen by another process / flaky Wi-Fi | check `/data/local/tmp/ds4net.log` |
-| Card shows, game ignores it | tweak not loaded | set `input_joypad_driver = "mfi"` in `retroarch.cfg` |
-| Stick only registers at the end | old pad, non-±32768 range | read the range with `PROBE` (`EVIOCGABS`) |
-| Dies when the phone locks | vendor power saving | whitelist DSiPad from battery optimization |
+| iPad not in the scan | daemon down, or another subnet | `launchctl list \| grep dsipadd` |
+| Card flaps online/offline | pad grabbed by another app, or Wi-Fi | close other apps, check Wi-Fi |
+| Card shows, game ignores it | tweak not loaded | `input_joypad_driver = "mfi"` in `retroarch.cfg` |
+| Stick only reacts at the end | old pad, not ±32768 | read the range with `PROBE` |
+| Screen goes dark | vendor power saving | the app uses pseudo screen-off only |
 
-More in [`troubleshooting.md`](troubleshooting.md).
+Build and environment problems: [build.md](build.md).
