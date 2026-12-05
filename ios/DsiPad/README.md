@@ -1,19 +1,27 @@
-# DsiPad（iPad 端界面）
+# DsiPad
 
-iOS 12.5.8 / iPad4,4 / Chimera 环境下自研工具链的前端：拉起 RetroArch、展示设备卡片与流量/延时、打开设置页。
+The iPad UI app: launches RetroArch, shows the device cards with traffic and latency, opens settings.
+Built for iOS 12.5.8 on an iPad4,4 under Chimera.
 
-## 编译（在设备上，clang 14 + iPhoneOS.sdk）
+## Build
+
+On the device, with `clang` 14 and the iPhoneOS SDK:
 
 ```sh
 clang -fobjc-arc -isysroot /usr/share/SDKs/iPhoneOS.sdk \
       -target arm64-apple-ios12.0 \
       -framework UIKit -framework Foundation -framework QuartzCore \
+      -framework CoreGraphics \
       DsiPad.m -o DsiPad
 ```
 
-> 不要链接 `AVFoundation`：本机 SDK 是 iOS 16 的，会转发依赖 `AVFAudio.framework`，而 iOS 12 没有该库，进程会在 dyld 阶段 `SIGABRT`。
+Do not link `AVFoundation`. The SDK here is from iOS 16 and pulls in `AVFAudio.framework`, which
+iOS 12 does not have, so the process gets `SIGABRT` in dyld.
 
-## 安装
+`CoreGraphics` must be listed explicitly: `CGRectZero` and `CGAffineTransformMakeScale` are used
+directly, and without the framework the link fails with `Undefined symbols for architecture arm64`.
+
+## Install
 
 ```sh
 cp DsiPad /Applications/DsiPad.app/DsiPad
@@ -21,8 +29,15 @@ ldid -S -S/chimera/demo/ent3.plist /Applications/DsiPad.app/DsiPad
 killall -9 DsiPad
 ```
 
-`ent3.plist` 需含 `platform-application` 权限；重装后用 SpringBoard 图标手动拉起（`SBSLaunchApplicationWithIdentifier` 返回 9，不可用）。
+`ent3.plist` needs the `platform-application` entitlement. Launch it from the SpringBoard icon:
+`SBSLaunchApplicationWithIdentifier` returns 9 and does not work here.
 
-## 数据来源
+## Data
 
-只监听 `9009`（守护进程镜像），自身不占 `9000`、也不再转发给 `rdmfi`。详见 `docs/protocol.md` 第 4 节。
+It only listens on `9009`, the daemon's mirror. It does not bind `9000` and does not forward to
+`rdmfi`. See [docs/protocol.md](../../docs/protocol.md), section "iPad side".
+
+The App writes `Documents/dsipad.log`, and logs one `卡片集合 -> …` line every time the set of
+cards changes (`… -> (空)` when the last card goes away). The device has no screenshot facility, so
+that line is the only evidence whether a pad reached the card list — `test/test_device.py` asserts
+it for the on-screen pad.

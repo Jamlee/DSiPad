@@ -8,10 +8,6 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
-import java.net.InetAddress;
-
 /** 运行日志：全屏页面，等宽字，右上角可以再拉一次。 */
 public class LogActivity extends Activity {
 
@@ -20,10 +16,12 @@ public class LogActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Ui.load(this);
+        Ui.hidePointer(this);
         L.init(new Cfg(this).lang());
         getWindow().setStatusBarColor(Ui.BG);
         getWindow().setNavigationBarColor(Ui.BG);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        Ui.immersive(this);
         setContentView(build());
         load();
     }
@@ -53,7 +51,6 @@ public class LogActivity extends Activity {
 
         ScrollView sc = new ScrollView(this);
         sc.setBackground(Ui.roundStroke(Ui.CARD, Ui.LINE, 20, this, 1));
-        sc.setElevation(Ui.dp(this, 2));
         int p = Ui.dp(this, 14);
         sc.setPadding(p, p, p, p);
         sc.addView(tv);
@@ -70,25 +67,42 @@ public class LogActivity extends Activity {
         new Thread(new Runnable() {
             public void run() {
                 String txt = null;
-                try (DatagramSocket s = new DatagramSocket()) {
-                    s.setSoTimeout(1200);
-                    byte[] q = "LOG".getBytes();
-                    s.send(new DatagramPacket(q, q.length,
-                            InetAddress.getByName("127.0.0.1"), 9101));
-                    byte[] buf = new byte[4096];
-                    DatagramPacket r = new DatagramPacket(buf, buf.length);
-                    s.receive(r);
-                    txt = new String(buf, 0, r.getLength());
-                } catch (Exception ignored) { }
+                try {
+                    /* 读本进程自己的 logcat：不需要 root，也不用再问原生端（那个进程已撤）。
+                       有些 ROM 上 logcat 会一直挂着不退出（缓冲区被别人占住时尤其明显），
+                       所以这里自己掐表：读够时间就 destroy，绝不留一个还活着的子进程。 */
+                    Process p = Runtime.getRuntime().exec(
+                            new String[]{"logcat", "-d", "-t", "200", "-v", "time"});
+                    final Process kill = p;
+                    new Thread(new Runnable() {
+                        public void run() {
+                            try { Thread.sleep(3000); } catch (InterruptedException ignored) { }
+                            try { kill.destroy(); } catch (Throwable ignored) { }
+                        }
+                    }).start();
+                    java.io.BufferedReader r = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(p.getInputStream()));
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = r.readLine()) != null) {
+                        sb.append(line).append('\n');
+                    }
+                    r.close();
+                    try { p.waitFor(); } catch (InterruptedException ignored) { }
+                    txt = sb.toString();
+                } catch (Throwable ignored) { }
                 final String got = txt;
                 runOnUiThread(new Runnable() {
                     public void run() {
-                        if (got == null) tv.setText(L.s("读不到原生端日志（进程没在跑）",
-                                "No log from the native side (ds4net not running)"));
-                        else tv.setText(got.startsWith("LOG\n") ? got.substring(4) : got);
+                        if (got == null || got.length() == 0) {
+                            tv.setText(L.s("读不到系统日志", "No log available"));
+                        } else {
+                            tv.setText(got);
+                        }
                     }
                 });
             }
         }).start();
     }
 }
+

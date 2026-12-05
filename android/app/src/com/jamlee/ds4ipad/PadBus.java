@@ -1,0 +1,639 @@
+package com.jamlee.ds4ipad;
+
+import com.jamlee.ds4ipad.core.Proto;
+
+import android.content.Context;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+
+/**
+ * 实体手柄的发送总线：进程级单例，由 BridgeService（前台服务）托管，
+ * 所以 App 退到后台、屏幕锁了也照发。
+ *
+ * 事件从两处进来：Activity 窗口（前台）和无障碍服务（后台），都写进同一个 Slot。
+ * 端口就是槽号 0..3，和虚拟手柄、中继三套完全同一份协议。
+ */
+public class PadBus {
+
+    private static final PadBus I = new PadBus();
+    public static PadBus get() { return I; }
+
+    private final HardwarePad.Slot[] slots = new HardwarePad.Slot[HardwarePad.MAX];
+    private Context ctx;
+    private volatile DatagramSocket sock;
+    private volatile InetAddress dst;
+    private volatile int udpPort = Proto.PORT_DATA;
+    /** 当前 socket 朝着谁发：设置里换了 iPad 地址就靠这两个字段发现 */
+    private volatile String dstIp;
+    private volatile boolean running;
+    private Thread thread;
+    private long[] lastName = new long[HardwarePad.MAX];
+    /* PS / Xbox 键现在是开关（iPad 上开 RA 或退回界面），同一次按下被两条路各送一遍
+       就等于开了又立刻关。窗口放到 400ms：正常连按两次不会这么快，重复投递一定在里面。 */
+    private final com.jamlee.ds4ipad.core.KeyDeduper modeDedup =
+            new com.jamlee.ds4ipad.core.KeyDeduper();
+    private final java.util.concurrent.atomic.AtomicLong seq =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    private PadBus() {
+        for (int i = 0; i < slots.length; i++) slots[i] = HardwarePad.create();
+    }
+
+    public HardwarePad.Slot slot(int i) { return slots[i]; }
+
+    /** BridgeService 起来时叫一次，幂等 */
+    public synchronized void start(Context c) {
+        ctx = c.getApplicationContext();
+        Cfg cfg = new Cfg(ctx);
+        udpPort = cfg.port();
+        if (running) return;
+        running = true;
+        thread = new Thread(new Runnable() {
+            public void run() { loop(); }
+        }, "pad-bus");
+        thread.start();
+        startPingResponder();
+    }
+
+    /* iPad 每 0.5 秒往数据口打一发 "PING" 测延迟，就等一句回包。
+       以前这活儿是 ds4net 干的，现在转发器不常驻了，得由 App 自己应，
+       否则 iPad 上永远显示「延时 —」。 */
+    private volatile boolean pingOn;
+    private void startPingResponder() {
+        if (pingOn) return;
+        pingOn = true;
+        new Thread(new Runnable() {
+            public void run() {
+                DatagramSocket s = null;
+                int boundPort = -1;
+                while (pingOn) {
+                    try {
+                        /* 端口改动后要重新绑：iPad 探针发到新口，老 socket 收不到就成了「延时 —」 */
+                        if (s != null && boundPort != udpPort) { try { s.close(); } catch (Throwable ignored) { } s = null; }
+                        if (s == null) { s = new DatagramSocket(udpPort); boundPort = udpPort; }
+                        byte[] b = new byte[64];
+                        DatagramPacket p = new DatagramPacket(b, b.length);
+                        s.receive(p);
+                        String txt = new String(b, 0, p.getLength(), "UTF-8");
+                        String theme = com.jamlee.ds4ipad.core.PadProto.themeOf(txt);
+                        if (theme != null) {
+                            /* iPad 换了皮肤：本机跟着换，不回包（回了会被它当成探针应答） */
+                            MainActivity.onRemoteTheme(theme);
+                            continue;
+                        }
+                        if (txt.startsWith("FORGET ")) {
+                            /* iPad 删了这台设备：本机把端口绑定与按键映射一起忘掉，不回包 */
+                            MainActivity.onRemoteForgot(txt.substring(7).trim());
+                            continue;
+                        }
+                        String rep = com.jamlee.ds4ipad.core.PadProto.reply(txt);
+                        byte[] r = rep.getBytes("UTF-8");
+                        s.send(new DatagramPacket(r, r.length, p.getAddress(), p.getPort()));
+                    } catch (Throwable t) {
+                        try { if (s != null) s.close(); } catch (Throwable ignored) { }
+                        s = null;
+                        try { Thread.sleep(2000); } catch (InterruptedException ignored) { }
+                    }
+                }
+                try { if (s != null) s.close(); } catch (Throwable ignored) { }
+            }
+        }, "pad-ping").start();
+    }
+
+    public synchronized void stop() {
+        running = false;
+        thread = null;
+    }
+
+    /* ---------------- 事件入口 ---------------- */
+
+    public boolean onKey(KeyEvent e) {
+        /* PS / Xbox 键（BUTTON_MODE，110）当开关：iPad 上把 RetroArch 拉起来，
+           再按一次从 RA 退回界面 —— 开还是回由 iPad 判断（只有它知道前台是谁）。
+           有些 ROM 会把它改映射成 HOME(3) 或 ASSIST(219)，一并接住。
+           这个键不进位图：iPad 侧的手柄协议里没有它 */
+        int kc = e.getKeyCode();
+        if (kc == KeyEvent.KEYCODE_BUTTON_MODE || kc == KeyEvent.KEYCODE_HOME
+                || kc == KeyEvent.KEYCODE_ASSIST) {
+            modeDedup.setWindow(400);
+            if (e.getAction() == KeyEvent.ACTION_DOWN
+                    && modeDedup.dup(kc, e.getAction(),
+                            android.os.SystemClock.elapsedRealtime())) return true;
+            if (e.getAction() == KeyEvent.ACTION_DOWN) {
+                android.util.Log.i("DSiPad", "mode key code=" + kc + " dev=" + e.getDeviceId());
+                MainActivity.toggleRetroArch();
+            }
+            return true;
+        }
+        if (HardwarePad.isTouchpad(e.getDeviceId())) return false;
+        if (!isPadDevice(e.getDeviceId())) return false;
+        /* 同一次按键会从两条路各来一遍：无障碍服务 onKeyEvent + 窗口 dispatchKeyEvent。
+           两份都往下发，RetroArch 收到的就是 down/up/down/up 的抖动双击，
+           菜单里"确定"点不开（选中瞬间又被取消），连招也会打两遍。
+           判定逻辑抽在 core/KeyDeduper，可在 PC 上跑用例 */
+        long nowMs = android.os.SystemClock.elapsedRealtime();
+        /* 只去重「按下」：抬手事件即使重复也无害（清一个已经清掉的位），
+           而被当成重复吞掉就会让手柄图上的键一直亮着，游戏里也一直按着 */
+        if (e.getAction() == KeyEvent.ACTION_DOWN
+                && dedup.dup(e.getKeyCode(), e.getAction(), nowMs)) return true;
+
+        HardwarePad.Slot s = slotFor(e.getDeviceId());
+        if (s == null) return false;
+        android.util.Log.i("DSiPad", "hw key dev=" + e.getDeviceId()
+                + " code=" + e.getKeyCode() + " act=" + e.getAction());
+        boolean used = HardwarePad.onKey(s, e, portOf(s), new HardwarePad.OnMacro() {
+            public void macro(int port, int slot, boolean flip) { trigger(port, slot, flip); }
+        });
+        return used;
+    }
+
+    public boolean onMotion(MotionEvent e) {
+        /* 只认真正带两个摇杆的手柄设备。
+           OPPO 把触摸屏也标成 SOURCE_GAMEPAD，屏幕上的触摸事件会走进来，
+           它的 AXIS_X/AXIS_Y 是像素坐标，一经 stick8 就被拉成 ±1，
+           表现就是"没碰摇杆，RetroArch 里一直自己往左" */
+        int tool = e.getPointerCount() > 0 ? e.getToolType(0) : android.view.MotionEvent.TOOL_TYPE_UNKNOWN;
+        if (tool == android.view.MotionEvent.TOOL_TYPE_FINGER
+                || tool == android.view.MotionEvent.TOOL_TYPE_STYLUS
+                || tool == android.view.MotionEvent.TOOL_TYPE_MOUSE) return false;
+        if (HardwarePad.isTouchpad(e.getDeviceId())) return false;
+        if (!isPadDevice(e.getDeviceId())) return false;
+        HardwarePad.Slot s = slotFor(e.getDeviceId());
+        if (s == null) return false;
+        return HardwarePad.onMotion(s, e);
+    }
+
+    /** 触摸板按下/拖动：DS4 的触摸板是独立设备，坐标归一化后写进对应手柄的槽 */
+    public boolean onTouch(MotionEvent e) {
+        if (!HardwarePad.isTouchpad(e.getDeviceId())) return false;
+        HardwarePad.Slot s = slotForTouchpad(e.getDeviceId());
+        if (s == null) return false;
+        int a = e.getActionMasked();
+        if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+            s.touching = false;
+            return true;
+        }
+        float[] xr = range(e.getDeviceId(), MotionEvent.AXIS_X);
+        float[] yr = range(e.getDeviceId(), MotionEvent.AXIS_Y);
+        s.tx = frac(e.getX(0), xr);
+        s.ty = frac(e.getY(0), yr);
+        s.touching = true;
+        return true;
+    }
+
+    private static float frac(float v, float[] r) {
+        float span = r[1] - r[0];
+        if (span <= 0f) return 0.5f;
+        float f = (v - r[0]) / span;
+        return f < 0f ? 0f : (f > 1f ? 1f : f);
+    }
+
+    private static float[] range(int id, int axis) {
+        try {
+            android.view.InputDevice d = android.view.InputDevice.getDevice(id);
+            if (d != null) {
+                android.view.InputDevice.MotionRange mr = d.getMotionRange(axis);
+                if (mr != null) return new float[]{mr.getMin(), mr.getMax()};
+            }
+        } catch (Throwable ignored) { }
+        return new float[]{0f, 1f};
+    }
+
+    /** 触摸板没有自己的手柄身份，按名字前缀认领最近的那一槽 */
+    private HardwarePad.Slot slotForTouchpad(int deviceId) {
+        String tp = HardwarePad.nameOf(deviceId);
+        for (HardwarePad.Slot s : slots) {
+            if (!s.occupied || s.name == null || s.name.length() == 0) continue;
+            if (tp.startsWith(s.name) || tp.contains(s.name)) return s;
+        }
+        for (HardwarePad.Slot s : slots) if (s.occupied) return s;
+        return null;
+    }
+
+    /* deviceId 是不是手柄：有 X/Y 还要有右摇杆轴，触摸屏缺后一条 */
+    private final java.util.HashMap<Integer, Boolean> padDev = new java.util.HashMap<Integer, Boolean>();
+    private final com.jamlee.ds4ipad.core.KeyDeduper dedup = new com.jamlee.ds4ipad.core.KeyDeduper();
+
+    private boolean isPadDevice(int id) {
+        Boolean cached = padDev.get(id);
+        if (cached != null) return cached;
+        boolean ok = false;
+        try {
+            android.view.InputDevice d = android.view.InputDevice.getDevice(id);
+            if (d != null) {
+                int src = d.getSources();
+                if ((src & (android.view.InputDevice.SOURCE_GAMEPAD
+                        | android.view.InputDevice.SOURCE_JOYSTICK)) != 0) {
+                    boolean hasLX = false, hasLY = false, hasR = false;
+                    for (android.view.InputDevice.MotionRange mr : d.getMotionRanges()) {
+                        int ax = mr.getAxis();
+                        if (ax == android.view.MotionEvent.AXIS_X) hasLX = true;
+                        else if (ax == android.view.MotionEvent.AXIS_Y) hasLY = true;
+                        else if (ax == android.view.MotionEvent.AXIS_RZ
+                                || ax == android.view.MotionEvent.AXIS_RX
+                                || ax == android.view.MotionEvent.AXIS_Z) hasR = true;
+                    }
+                    ok = hasLX && hasLY && hasR;
+                }
+            }
+        } catch (Throwable ignored) { }
+        padDev.put(id, ok);
+        android.util.Log.i("DSiPad", "padDev id=" + id
+                + " name=" + (android.view.InputDevice.getDevice(id) != null
+                        ? android.view.InputDevice.getDevice(id).getName() : "?")
+                + " ok=" + ok);
+        return ok;
+    }
+
+    /** 手柄拔了：把槽还回去 */
+    public void release(int deviceId) {
+        for (HardwarePad.Slot s : slots) {
+            if (s.occupied && s.deviceId == deviceId) {
+                s.occupied = false;
+                s.name = "";
+                s.bits = 0; s.hatX = 0; s.hatY = 0;
+                s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0; s.l2 = 0; s.r2 = 0;
+                s.key = "";
+            }
+        }
+    }
+
+    public int used() {
+        int n = 0;
+        for (HardwarePad.Slot s : slots) if (s.occupied) n++;
+        return n;
+    }
+
+    /* ---------------- 连招 ---------------- */
+
+    /** 整张帧表打成一个包交给 iPad，由它按本机时钟重放 */
+    public void trigger(int port, int slot, boolean flip) {
+        if (ctx == null) return;
+        DatagramSocket s = sock;
+        InetAddress d = dst;
+        if (s == null || d == null) return;
+        String seqStr = MacroStore.seq(ctx, port, slot);
+        java.util.List<MacroStore.Step> steps = MacroStore.parse(seqStr);
+        if (steps.isEmpty()) return;
+        int[][] frames = new int[steps.size()][4];
+        for (int i = 0; i < steps.size(); i++) {
+            MacroStore.Step st = steps.get(i);
+            frames[i][0] = st.hatX;
+            frames[i][1] = st.hatY;
+            frames[i][2] = st.bits;
+            frames[i][3] = st.ms + st.gap;
+        }
+        String pkt = com.jamlee.ds4ipad.core.MacroWire.packet(port, frames, flip);
+        if (pkt == null) return;
+        try {
+            byte[] out = pkt.getBytes("UTF-8");
+            s.send(new DatagramPacket(out, out.length, d, udpPort));
+            s.send(new DatagramPacket(out, out.length, d, udpPort));
+        } catch (Exception ignored) { }
+    }
+
+    /* ---------------- 发送 ---------------- */
+
+    /** 手工重扫扫完之后的通知，回调落在总线线程，要用的人自己转回界面线程 */
+    public interface ScanDone {
+        void afterScan();
+    }
+
+    /**
+     * 让扫描线程马上照一遍设备，不等下一秒。
+     *
+     * 只置一个标志，真正的扫描仍在总线线程里跑：slots 是那边的数据结构，
+     * 从界面线程直接摸它就会和 send() 打架。
+     *
+     * @return 总线在跑才会真扫；返回 false 表示这一下不会有人回调 {@link #setScanDone}，
+     *         下拉提示条得调用方自己收，否则会永远停在同一句「重新扫描手柄…」
+     */
+    public boolean rescan() {
+        if (!running) return false;
+        scanNow = true;
+        return true;
+    }
+
+    /** 只在手工重扫之后回调，每秒一次的例行扫描不叫人 */
+    public void setScanDone(ScanDone cb) {
+        scanDone = cb;
+    }
+
+    /**
+     * 撤掉回调，但只撤自己那一个。
+     *
+     * 直接置 null 会踩到这样一个顺序：上一页正在销毁、下一页已经挂好回调，
+     * 晚一步的销毁把新回调抹掉，之后的下拉就再也等不到「扫完」，提示条永远停在
+     * 「重新扫描手柄…」——看着就是下拉失效，而且只在页面来回切的时候出现。
+     */
+    public void clearScanDone(ScanDone cb) {
+        if (scanDone == cb) scanDone = null;
+    }
+
+    private volatile boolean scanNow;
+    private volatile ScanDone scanDone;
+
+    private void loop() {
+        long lastTick = 0;
+        long lastScan = 0;
+        while (running) {
+            long t0 = System.currentTimeMillis();
+            if (sock == null && ctx != null) open();
+            /* 每秒照一遍系统里插着的设备：插上就占槽，拔掉就还槽。
+               这样即使一直没人按键，iPad 上也一直挂着这张卡，不会「锁屏一会儿就没了」。
+               下拉刷新会把 scanNow 置上，那一轮立刻重扫，不用等这 1 秒。 */
+            boolean asked = scanNow;
+            if (asked || t0 - lastScan > 1000) {
+                scanNow = false;
+                lastScan = t0;
+                syncDevices();
+                reaim();
+                /* 扫完才叫人：下拉刷新就是靠这一下把提示条收起来的，
+                   早一步收就等于松手后什么反应都没有 */
+                ScanDone cb = scanDone;
+                if (asked && cb != null) cb.afterScan();
+            }
+            if (sock != null) {
+                for (int i = 0; i < slots.length; i++) send(i);
+            }
+            if (t0 - lastTick > 5000) {
+                lastTick = t0;
+                android.util.Log.i("DSiPad", "padbus tick used=" + used()
+                        + " sock=" + (sock != null)
+                        + " acc=" + (PadAccessibilityService.lastEventMs() == 0 ? -1
+                            : (System.currentTimeMillis() - PadAccessibilityService.lastEventMs()) / 1000)
+                        + "s key0=[" + slots[0].key + "]");
+            }
+            long spent = System.currentTimeMillis() - t0;
+            long wait = 16 - spent;
+            if (wait > 0) {
+                try { Thread.sleep(wait); } catch (InterruptedException ignored) { }
+            }
+        }
+        close();
+    }
+
+    private int dbgScan = 0;
+
+    /**
+     * 设置里换了 iPad 地址（重扫绑到另一台、或者 iPad 换了 IP 再扫一次）就换 socket。
+     * 以前只在启动时 open 一次，旧 socket 会一直朝老地址发：iPad 上明明在线，界面却一张卡都不长。
+     */
+    private void reaim() {
+        if (ctx == null) return;
+        Cfg c = new Cfg(ctx);
+        String ip = c.ip();
+        int port = c.port();
+        if (sock == null) return;
+        if (ip.equals(dstIp) && port == udpPort) return;
+        android.util.Log.i("DSiPad", "padbus reaim " + dstIp + ":" + udpPort + " -> " + ip + ":" + port);
+        close();
+    }
+
+    /** 把系统当前的实体手柄同步到槽位表：不靠按键事件，光插着也算在线 */
+    private void syncDevices() {
+        if (ctx == null) return;
+        try {
+            android.hardware.input.InputManager im = (android.hardware.input.InputManager)
+                    ctx.getSystemService(Context.INPUT_SERVICE);
+            if (im == null) return;
+            int[] ids = im.getInputDeviceIds();
+            java.util.HashSet<Integer> alive = new java.util.HashSet<Integer>();
+            Cfg cfg = new Cfg(ctx);
+            for (int id : ids) {
+                android.view.InputDevice d = im.getInputDevice(id);
+                if (d == null) {
+                    if (id == 84) android.util.Log.i("DSiPad", "scan null dev=84");
+                    continue;
+                }
+                int src = d.getSources();
+                if ((src & (android.view.InputDevice.SOURCE_GAMEPAD
+                        | android.view.InputDevice.SOURCE_JOYSTICK)) == 0) {
+                    if (id == 84) android.util.Log.i("DSiPad", "scan drop src id=84 src=0x" + Integer.toHexString(src));
+                    continue;
+                }
+                if (HardwarePad.isTouchpad(id)) continue;
+                String nm = d.getName();
+                if (nm == null || nm.length() == 0) continue;
+                if (nm.startsWith("Virtual")) continue;   /* 自己的虚拟摇杆不接 */
+                /* OPPO 把耳机按键、触摸屏、电源键也标成 GAMEPAD 源，靠「有没有左右两个摇杆」筛掉 */
+                /* OPPO 把耳机按键、触摸屏、电源键也标成 GAMEPAD 源；
+                   真手柄的特征是「两个摇杆」：X/Y 加上 Z/RZ（Linux 下 DS4 右摇杆走 Z/RZ） */
+                boolean hasLX = false, hasLY = false, hasRZ = false;
+                for (android.view.InputDevice.MotionRange mr : d.getMotionRanges()) {
+                    int ax = mr.getAxis();
+                    if (ax == android.view.MotionEvent.AXIS_X) hasLX = true;
+                    else if (ax == android.view.MotionEvent.AXIS_Y) hasLY = true;
+                    else if (ax == android.view.MotionEvent.AXIS_RZ) hasRZ = true;
+                    else if (ax == android.view.MotionEvent.AXIS_RX) hasRZ = true;
+                }
+                if (!hasLX || !hasLY || !hasRZ) continue;
+                if (cfg.isOffId(nm + "#" + id, nm)) continue;   /* 卡片上点过「关闭」的，别再冒出来 */
+                alive.add(id);
+            }
+            for (Integer id : alive) slotFor(id);
+            java.util.ArrayList<Integer> gone = new java.util.ArrayList<Integer>();
+            for (HardwarePad.Slot s : slots) {
+                if (s.occupied && !alive.contains(s.deviceId)) gone.add(s.deviceId);
+            }
+            for (Integer id : gone) release(id);
+        } catch (Throwable t) { android.util.Log.i("DSiPad", "scan err " + t); }
+    }
+
+    private void open() {
+        try {
+            Cfg c = new Cfg(ctx);
+            dst = InetAddress.getByName(c.ip());
+            udpPort = c.port();
+            dstIp = c.ip();
+            sock = new DatagramSocket();
+            android.util.Log.i("DSiPad", "padbus " + c.ip() + ":" + udpPort
+                    + " local=" + sock.getLocalPort());
+        } catch (Exception e) {
+            sock = null;
+            android.util.Log.w("DSiPad", "padbus open failed: " + e);
+        }
+    }
+
+    private void close() {
+        DatagramSocket s = sock;
+        sock = null;
+        if (s != null) try { s.close(); } catch (Exception ignored) { }
+    }
+
+    /** 主题同步：把皮肤 key 发给 iPad，它照着换同一套。
+        走 9009 —— iPad 界面自己的监听口，绕过只镜像手柄帧的守护进程。
+        必须离开主线程：主线程发 UDP 会被 NetworkOnMainThreadException 拦下 */
+    public void sendTheme(final String key) {
+        if (key == null) return;
+        new Thread(new Runnable() {
+            public void run() {
+                DatagramSocket sk = sock;
+                InetAddress d = dst;
+                if (sk == null || d == null) {
+                    android.util.Log.w("DSiPad", "theme skip: socket not ready");
+                    return;
+                }
+                try {
+                    byte[] b = (Proto.TOK_THEME + key).getBytes("UTF-8");
+                    sk.send(new DatagramPacket(b, b.length, d, Proto.PORT_APP));
+                    android.util.Log.i("DSiPad", "theme -> ipad " + key);
+                } catch (Exception e) {
+                    android.util.Log.w("DSiPad", "theme send failed: " + e);
+                }
+            }
+        }, "pad-theme").start();
+    }
+
+    /** 让 iPad 打开一个 App（"retroarch" 或 bundle id）。走 9000：守护进程才起得来前台。
+        返回 false = 还没连上 iPad */
+    public boolean openApp(final String what) {
+        if (what == null) return false;
+        final DatagramSocket sk = sock;
+        final InetAddress d = dst;
+        if (sk == null || d == null) return false;
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    byte[] b = (Proto.TOK_OPEN + what).getBytes("UTF-8");
+                    sk.send(new DatagramPacket(b, b.length, d, Proto.PORT_DATA));
+                    android.util.Log.i("DSiPad", "open -> ipad " + what);
+                } catch (Exception e) {
+                    android.util.Log.w("DSiPad", "open send failed: " + e);
+                }
+            }
+        }, "pad-open").start();
+        return true;
+    }
+
+    private void send(int port) {
+        HardwarePad.Slot s = slots[port];
+        if (!s.occupied || ctx == null) return;
+        DatagramSocket sk = sock;
+        InetAddress d = dst;
+        if (sk == null || d == null) return;
+        /* 屏幕虚拟手柄占着这个端口时让出来，免得两份包互相顶 */
+        if (VirtualPadActivity.open.containsKey(port)) return;
+
+        long now = System.currentTimeMillis();
+        StringBuilder sb = new StringBuilder(96);
+        /* 肩键位（4..7）是手机上的组合键，永远不带给游戏 */
+        sb.append(Integer.toHexString(s.bits & ~0xF0)).append(' ');
+        append3(sb, s.lx).append(' ');
+        append3(sb, s.ly).append(' ');
+        append3(sb, s.rx).append(' ');
+        append3(sb, s.ry).append(' ');
+        append3(sb, s.l2).append(' ');
+        append3(sb, s.r2).append(' ');
+        sb.append(s.hatX).append(' ').append(s.hatY);
+        String state = sb.toString();
+
+        boolean changed = !state.equals(s.key);
+        boolean beat = now - s.lastSendMs >= 200;
+        if (!changed && !beat) return;
+
+        StringBuilder msg = new StringBuilder(120);
+        msg.append("DS4P ").append(port).append(' ').append(seq.getAndIncrement())
+           .append(' ').append(state).append(" K");
+        try {
+            byte[] out = msg.toString().getBytes("UTF-8");
+            sk.send(new DatagramPacket(out, out.length, dst, udpPort));
+        } catch (Exception ignored) { }
+
+        /* 名字与稳定 id 每 5 秒补一次：iPad 重启后也能自己长出来，卡片也不会换口就重建 */
+        if (now - lastName[port] > 5000) {
+            String nm = s.name == null || s.name.length() == 0 ? "Pad" : s.name;
+            String id = nm + "#" + s.deviceId;
+            try {
+                byte[] b1 = ("NAME " + port + " K " + nm).getBytes("UTF-8");
+                sk.send(new DatagramPacket(b1, b1.length, dst, udpPort));
+                byte[] b2 = ("ID " + port + " K " + id).getBytes("UTF-8");
+                sk.send(new DatagramPacket(b2, b2.length, dst, udpPort));
+            } catch (Exception ignored) { }
+            lastName[port] = now;
+        }
+
+        s.key = state;
+        s.lastSendMs = now;
+        if (changed) android.util.Log.i("DSiPad", "padbus tx " + port + " "
+                + System.identityHashCode(s) + " " + state);
+    }
+
+    private static StringBuilder append3(StringBuilder sb, float v) {
+        int q = (int) (v * 1000f + (v >= 0 ? 0.5f : -0.5f));
+        if (q < 0) { sb.append('-'); q = -q; }
+        sb.append(q / 1000).append('.');
+        int r = q % 1000;
+        if (r < 100) sb.append('0');
+        if (r < 10) sb.append('0');
+        return sb.append(r);
+    }
+
+    private HardwarePad.Slot slotFor(int deviceId) {
+        for (HardwarePad.Slot s : slots) if (s.occupied && s.deviceId == deviceId) return s;
+        /* 别人名下的端口不抢：屏幕手柄已经是 P2，再让新插上的 Xbox 也去 P2，
+           两张卡就会并成一张——界面上就是「手柄插着却没识别到」 */
+        boolean[] used = new boolean[slots.length];
+        String[] owner = new String[slots.length];
+        for (int i = 0; i < slots.length; i++) {
+            used[i] = slots[i].occupied;
+            Cfg cf = cfg();
+            owner[i] = cf == null ? "" : cf.owner(i);
+        }
+        int i = com.jamlee.ds4ipad.core.PortPick.pick(used, owner, "phys:hw:" + deviceId);
+        if (i < 0) return null;      /* 四支以上不接 */
+        HardwarePad.Slot s = slots[i];
+        s.occupied = true;
+        s.deviceId = deviceId;
+        s.name = HardwarePad.nameOf(deviceId);
+        s.bits = 0; s.hatX = 0; s.hatY = 0;
+        s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0; s.l2 = 0; s.r2 = 0;
+        s.key = ""; s.lastSendMs = 0;
+        s.lastMs = System.currentTimeMillis();
+        android.util.Log.i("DSiPad", "padDev id=" + deviceId + " name=" + s.name
+                + " slot=" + i + " ok=" + (s.name != null && s.name.length() > 0));
+        return s;
+    }
+
+    private Cfg cfgCache;
+
+    private Cfg cfg() {
+        if (cfgCache == null && ctx != null) cfgCache = new Cfg(ctx);
+        return cfgCache;
+    }
+
+    /**
+     * 插上就先占个位：手柄刚连上时不会自己发按键，等它发第一条事件才建槽的话，
+     * 界面上就是「插上了却没识别到」。由 Activity 的输入设备监听调用。
+     */
+    public void adopt(int deviceId) {
+        try {
+            if (HardwarePad.isTouchpad(deviceId)) return;
+            String n = HardwarePad.nameOf(deviceId);
+            if (n == null || n.length() == 0) return;
+            android.view.InputDevice d = android.view.InputDevice.getDevice(deviceId);
+            if (d == null) return;
+            int src = d.getSources();
+            boolean pad = (src & (android.view.InputDevice.SOURCE_GAMEPAD
+                    | android.view.InputDevice.SOURCE_JOYSTICK)) != 0;
+            if (!pad) return;
+            for (HardwarePad.Slot s : slots) if (s.occupied && s.deviceId == deviceId) return;
+            slotFor(deviceId);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 拔掉就还位：卡片跟着消失，不用等下一次轮询（复用上面那个 release） */
+
+    private int portOf(HardwarePad.Slot s) {
+        for (int i = 0; i < slots.length; i++) if (slots[i] == s) return i;
+        return 0;
+    }
+}
+
+
+

@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DSiPad — an Android phone as an iPad gamepad</title>
+<meta name="description" content="DSiPad turns an Android phone into a gamepad for RetroArch on a jailbroken iPad. Wired-free, LAN only.">
+<link rel="alternate" hreflang="en" href="./">
+<link rel="alternate" hreflang="zh-CN" href="zh/">
+<style>
+  :root {
+    --ink: #241d3d;
+    --body: #4b4266;
+    --muted: #7d739b;
+    --lilac: #c9b8f0;
+    --line: rgba(123, 92, 214, 0.18);
+    --paper: #f7f2fd;
+    --card: rgba(255, 255, 255, 0.72);
+    --accent: #7b5cd6;
+    --accent-2: #a37ceb;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    color: var(--ink);
+    background:
+      radial-gradient(900px 500px at 85% -10%, #e9dcff 0%, rgba(233,220,255,0) 70%),
+      radial-gradient(700px 420px at 0% 20%, #fde9f6 0%, rgba(253,233,246,0) 65%),
+      var(--paper);
+    font: 16px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Roboto, sans-serif;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+
+  /* ---------- hero ---------- */
+  .hero { position: relative; overflow: hidden; border-bottom: 1px solid var(--line); }
+  .hero::before {
+    content: "";
+    position: absolute; inset: 0;
+    background: url(hero.jpg) right center / cover no-repeat;
+    opacity: 0.9;
+  }
+  .hero::after {
+    content: "";
+    position: absolute; inset: 0;
+    background: linear-gradient(100deg, #f7f2fd 0%, rgba(247,242,253,0.94) 38%, rgba(247,242,253,0.45) 68%, rgba(247,242,253,0.05) 100%);
+  }
+  .hero .wrap { position: relative; z-index: 1; padding-top: 76px; padding-bottom: 76px; }
+
+  .tag {
+    display: inline-flex; align-items: center; gap: 8px;
+    font: 11px/1 var(--mono);
+    letter-spacing: 0.16em; text-transform: uppercase;
+    color: var(--accent);
+    background: rgba(255,255,255,0.66);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 7px 14px;
+  }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: #46c08a; box-shadow: 0 0 0 3px rgba(70,192,138,0.16); }
+  .top { display: flex; align-items: center; gap: 12px; }
+  a.lang {
+    margin-left: auto;
+    font: 12px/1 var(--mono);
+    letter-spacing: 0.06em;
+    color: var(--accent);
+    text-decoration: none;
+    padding: 7px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: rgba(255,255,255,0.55);
+  }
+  a.lang:hover { background: #fff; box-shadow: 0 4px 14px rgba(123,92,214,0.18); }
+
+  .mark { display: flex; align-items: baseline; gap: 14px; margin: 26px 0 0; }
+  h1 {
+    margin: 0;
+    font-size: 58px; line-height: 1; letter-spacing: -0.03em; font-weight: 800;
+    background: linear-gradient(120deg, #4a32a8 0%, #8a63e6 55%, #c77fd2 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .ver { font: 12px/1 var(--mono); color: var(--muted); letter-spacing: 0.1em; }
+  .lede { margin: 22px 0 0; font-size: 30px; line-height: 1.35; font-weight: 600; letter-spacing: -0.015em; max-width: 17em; }
+  .sub { margin: 14px 0 0; color: var(--body); font-size: 16px; max-width: 30em; }
+
+  .links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+  a.btn {
+    display: inline-block; padding: 12px 22px; border-radius: 10px;
+    border: 1px solid var(--lilac);
+    background: rgba(255,255,255,0.75);
+    color: var(--ink); text-decoration: none;
+    font-size: 15px; font-weight: 600;
+    transition: transform .12s ease, box-shadow .12s ease;
+  }
+  a.btn:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(123,92,214,0.18); }
+  a.btn.primary {
+    border-color: transparent; color: #fff;
+    background: linear-gradient(120deg, var(--accent) 0%, var(--accent-2) 100%);
+    box-shadow: 0 8px 22px rgba(123,92,214,0.32);
+  }
+  a.btn.primary:hover { box-shadow: 0 10px 26px rgba(123,92,214,0.44); }
+
+  /* ---------- sections ---------- */
+  section { padding: 56px 0; border-bottom: 1px solid var(--line); }
+  .label {
+    font: 11px/1 var(--mono); letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--muted); margin: 0 0 22px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .label::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 20px 20px 22px;
+    box-shadow: 0 2px 10px rgba(94, 66, 160, 0.06);
+  }
+  .stage { font: 11px/1 var(--mono); letter-spacing: 0.14em; color: var(--accent); }
+  .glyph { font-size: 22px; line-height: 1; margin: 14px 0 10px; color: #8a63e6; }
+  .card strong { display: block; font-size: 16px; margin-bottom: 6px; }
+  .card span { color: var(--body); font-size: 14px; line-height: 1.65; }
+
+  dl.facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 0; }
+  dl.facts > div {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 18px 20px;
+  }
+  dl.facts dt { font: 11px/1.4 var(--mono); letter-spacing: 0.12em; color: var(--muted); text-transform: uppercase; margin: 0 0 8px; }
+  dl.facts dd { margin: 0; font-size: 15px; line-height: 1.6; }
+  .note { margin: 18px 0 0; font-size: 14px; color: var(--muted); }
+  .note b { color: var(--body); font-weight: 600; }
+
+  a.quiet { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(123,92,214,0.28); }
+  a.quiet:hover { border-bottom-color: var(--accent); }
+
+  footer {
+    padding: 34px 0 64px; color: var(--muted); font-size: 14px;
+    display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: space-between;
+  }
+
+  @media (max-width: 760px) {
+    .hero .wrap { padding-top: 52px; padding-bottom: 56px; }
+    h1 { font-size: 42px; }
+    .lede { font-size: 24px; }
+    .cards, dl.facts { grid-template-columns: 1fr; }
+    section { padding: 42px 0; }
+  }
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <div class="wrap">
+    <div class="top">
+      <span class="tag"><span class="dot"></span>DS4 / Xbox → Android → LAN → iPad</span>
+      <a class="lang" href="zh/" hreflang="zh-CN" lang="zh-CN">中文</a>
+    </div>
+    <div class="mark">
+      <h1>DSiPad</h1>
+      <span class="ver">v0.2.0</span>
+    </div>
+    <p class="lede">Turn an Android phone into a gamepad for a jailbroken iPad.</p>
+    <p class="sub">An old iPad will not see a DS4 or an Xbox pad. DSiPad has the phone read the pad and send every change over the LAN; a daemon on the iPad hands the packets to a RetroArch tweak, which reports them as an ordinary MFi controller. Both devices on the same Wi-Fi, point the phone at the iPad's address once, done.</p>
+    <div class="links">
+      <a class="btn primary" href="https://github.com/Jamlee/DSiPad/releases/latest">Download APK</a>
+      <a class="btn" href="https://github.com/Jamlee/DSiPad/blob/main/docs/INSTALL.md">Install guide</a>
+      <a class="btn" href="https://github.com/Jamlee/DSiPad">Source</a>
+    </div>
+  </div>
+</div>
+
+<div class="wrap">
+
+  <section>
+    <p class="label">How it works</p>
+    <div class="cards">
+      <div class="card">
+        <div class="stage">STAGE 01</div>
+        <div class="glyph">✛</div>
+        <strong>Read the pad</strong>
+        <span>Bluetooth or USB pads both work. Eight-way stick, four face buttons, L1/R1/L2. Every change becomes a small UDP packet.</span>
+      </div>
+      <div class="card">
+        <div class="stage">STAGE 02</div>
+        <div class="glyph">⇄</div>
+        <strong>Cross the LAN</strong>
+        <span>Ports and wire tokens have a single definition. Both sides are generated from it, so they cannot drift apart.</span>
+      </div>
+      <div class="card">
+        <div class="stage">STAGE 03</div>
+        <div class="glyph">▣</div>
+        <strong>Show up as a controller</strong>
+        <span>The daemon passes packets to the RetroArch tweak, which reports an MFi controller. The HUD shows the real latency.</span>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="label">What you need</p>
+    <dl class="facts">
+      <div>
+        <dt>Phone</dt>
+        <dd>Android 8.0 or newer<br>no root</dd>
+      </div>
+      <div>
+        <dt>Tablet</dt>
+        <dd>Jailbroken iPad<br>iOS 12</dd>
+      </div>
+      <div>
+        <dt>Emulator</dt>
+        <dd>RetroArch</dd>
+      </div>
+    </dl>
+    <p class="note">The build targets Android 8.0; <b>8.0, 8.1, 9, 10 and 11 have been tested</b>. iOS 13 and above, and any version not listed, is <b>untested</b>.</p>
+  </section>
+
+  <section>
+    <p class="label">Read more</p>
+    <p style="margin:0;font-size:15px;">
+      <a class="quiet" href="https://github.com/Jamlee/DSiPad/blob/main/docs/INSTALL.md">Install</a> ·
+      <a class="quiet" href="https://github.com/Jamlee/DSiPad/blob/main/docs/protocol.md">Protocol</a> ·
+      <a class="quiet" href="https://github.com/Jamlee/DSiPad/blob/main/docs/build.md">Build</a> ·
+      <a class="quiet" href="https://github.com/Jamlee/DSiPad/blob/main/README.zh-CN.md">中文说明</a>
+    </p>
+  </section>
+
+  <footer>
+    <span>DSiPad — an Android phone as an iPad gamepad.</span>
+    <span><a class="quiet" href="https://github.com/Jamlee/DSiPad">github.com/Jamlee/DSiPad</a></span>
+  </footer>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,122 @@
+// One module, three jobs: the debug APK, the JVM unit tests in android/test, and the on-device
+// instrumentation tests in appTest. The manifest and res dirs stay where they always were.
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "com.jamlee.ds4ipad"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "com.jamlee.ds4ipad"
+        minSdk 26
+        targetSdk 26
+        // Keep in sync with app/AndroidManifest.xml and test/contract.json; bump all three together.
+        versionCode 11
+        versionName "0.2.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    sourceSets {
+        // Directory layout is unchanged from the old hand-rolled build; only Gradle now reads it.
+        main {
+            manifest.srcFile "AndroidManifest.xml"
+            java.srcDirs = ["src"]
+            res.srcDirs = ["res"]
+        }
+        // JVM unit tests: plain JUnit 5, no device needed. Sources stay in android/test.
+        test {
+            java.srcDirs = ["../test"]
+        }
+        androidTest {
+            java.srcDirs = ["appTest/java"]
+            // The test APK declares one launcher activity, so the phone's installer stops
+            // showing the "no launcher icon" risk page on a first install.
+            manifest.srcFile "appTest/AndroidManifest.xml"
+        }
+    }
+
+    signingConfigs {
+        // Debug and release share one key so a debug install is an upgrade, not a second package:
+        // themes and the pad binding in the phone survive reinstalls.
+        local {
+            storeFile file("../ds4ipad.jks")
+            storePassword "android"
+            keyAlias "ds4ipad"
+            keyPassword "android"
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.local
+        }
+        release {
+            signingConfig signingConfigs.local
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    testOptions {
+        // Animations make "wait until the screen settles" a coin flip; the runner turns them off.
+        animationsDisabled true
+
+        unitTests.all { t ->
+            t.useJUnitPlatform()
+            // Same result directory the Python suites and the device tests write to,
+            // so one Allure report covers all three layers.
+            t.systemProperty "allure.results.directory", new File(rootDir, "out/allure-results").absolutePath
+            t.testLogging { events "failed", "skipped" }
+            t.failFast = false
+        }
+    }
+
+    lint {
+        abortOnError false
+    }
+}
+
+dependencies {
+    // JVM unit tests (android/test): JUnit 5 + Allure adapter, same stack as the old hand-rolled runner.
+    testImplementation "org.junit.jupiter:junit-jupiter:5.10.2"
+    testImplementation "io.qameta.allure:allure-junit5:2.29.0"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher:1.10.2"
+
+    androidTestImplementation "junit:junit:4.13.2"
+    androidTestImplementation "androidx.test:core:1.5.0"
+    androidTestImplementation "androidx.test:runner:1.5.2"
+    androidTestImplementation "androidx.test:rules:1.5.0"
+    androidTestImplementation "androidx.test.ext:junit:1.1.5"
+    androidTestImplementation "androidx.test.espresso:espresso-core:3.5.1"
+    androidTestImplementation "androidx.test.uiautomator:uiautomator:2.3.0"
+}
+
+// The phone needs help at exactly one point: ColorOS refuses the first install of a package over
+// adb (Failure [-99], logcat "PC install attack detected") and its prompt wants the lock-screen
+// password. test/install_apks.py goes through the phone's own file manager instead. Upgrades of a
+// package that is already present do pass on the adb path, so this only has to succeed once per
+// package.
+//
+// This task is for a hand install; the UI loop is `python test\device_ui.py`, which installs only
+// what changed and then starts the cases with `am instrument`. It deliberately does not run
+// connectedDebugAndroidTest, whose install step reinstalls both APKs on every run.
+def installApks = tasks.register("installApks", Exec) {
+    group = "install"
+    description = "Install the debug APKs through the phone's file manager (ColorOS blocks adb)."
+    dependsOn "assembleDebug", "assembleDebugAndroidTest"
+    workingDir rootProject.projectDir.parentFile
+    commandLine "python", "test/install_apks.py"
+    // An absent phone is an absent environment, not a broken build.
+    ignoreExitValue = true
+    doLast {
+        if (executionResult.get().exitValue == 2) {
+            logger.warn("installApks: phone environment absent, install skipped")
+        }
+    }
+}

@@ -29,7 +29,8 @@
 #import <sys/stat.h>
 #import <pthread.h>
 
-#define UDP_PORT   9003
+#include "proto.h"
+#define UDP_PORT   PORT_RDMFI
 #define N_PORTS    4
 #define STALL_SEC  15
 
@@ -120,7 +121,45 @@ static volatile int gUseFake;
 static volatile int gForceLS[N_PORTS];
 static volatile int gStartPrev[N_PORTS], gSelPrev[N_PORTS];
 
-#define BP(p, i) ((gPorts[p].bits >> (i)) & 1u)
+/* ---------------- 连招：整包下发，本机时钟重放 ---------------- */
+/* 手机只发一个 MTRIG 包，里面是整张帧表；之后每一帧什么时候生效，
+   由 RetroArch 进程里的这个时钟决定，和 WiFi 抖动、蓝牙组包彻底解耦。 */
+#define MF_MAX 128
+typedef struct { int hx, hy; unsigned bits; int ms; } MFrm;
+typedef struct { int n, act; MFrm f[MF_MAX]; double t0; } MSched;
+static MSched gMs[N_PORTS];
+
+static double rd_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1000000.0;
+}
+
+/* 当前该生效的那一帧；没在播或已经播完返回 NULL */
+static MFrm *rd_cur(int p)
+{
+    MSched *s = &gMs[p];
+    if (!s->act || s->n <= 0) return NULL;
+    double el = rd_now_ms() - s->t0;
+    double acc = 0;
+    for (int i = 0; i < s->n; i++) {
+        acc += s->f[i].ms;
+        if (el < acc) return &s->f[i];
+    }
+    s->act = 0;                 /* 播完了，交回手按状态 */
+    return NULL;
+}
+
+static unsigned rd_bits(int p)
+{
+    MFrm *f = rd_cur(p);
+    unsigned b = gPorts[p].bits;
+    if (f) b |= f->bits;
+    return b;
+}
+
+#define BP(p, i) ((rd_bits(p) >> (i)) & 1u)
 
 /* ---------------- 元素对象 ---------------- */
 @interface RDBtn : NSObject
@@ -192,10 +231,13 @@ static BOOL rd_dir_pressed(int p, int kind, int dir)
     RDPort *s = &gPorts[p];
     s->reads++;
     if (kind == 0) {
-        if (dir == 0) return s->hatY < 0;
-        if (dir == 1) return s->hatY > 0;
-        if (dir == 2) return s->hatX < 0;
-        return s->hatX > 0;
+        MFrm *f = rd_cur(p);
+        int hx = f ? f->hx : s->hatX;
+        int hy = f ? f->hy : s->hatY;
+        if (dir == 0) return hy < 0;
+        if (dir == 1) return hy > 0;
+        if (dir == 2) return hx < 0;
+        return hx > 0;
     }
     float x = (kind == 1) ? s->lx : s->rx;
     float y = (kind == 1) ? s->ly : s->ry;
@@ -278,10 +320,12 @@ static BOOL rd_dir_pressed(int p, int kind, int dir)
         _dpad = [[RDStick alloc] initPort:p kind:0];
         _ls   = [[RDStick alloc] initPort:p kind:1];
         _rs   = [[RDStick alloc] initPort:p kind:2];
+        /* 早先 _x 接的是 △、_y 接的是 □，RetroArch 里看着三角和 X 颠倒。
+           DS4 上 □ 是 X、△ 是 Y，交换回来；A/B 保持原样不动，别把已经调好的映射带歪。 */
         _a    = [[RDBtn alloc] initPort:p bit:0];   /* ✕ */
         _b    = [[RDBtn alloc] initPort:p bit:1];   /* ○ */
-        _x    = [[RDBtn alloc] initPort:p bit:2];   /* △ */
-        _y    = [[RDBtn alloc] initPort:p bit:3];   /* □ */
+        _x    = [[RDBtn alloc] initPort:p bit:3];   /* □ → X */
+        _y    = [[RDBtn alloc] initPort:p bit:2];   /* △ → Y */
         _l1   = [[RDBtn alloc] initPort:p bit:4];
         _r1   = [[RDBtn alloc] initPort:p bit:5];
         _l2   = [[RDBtn alloc] initPort:p bit:6];
@@ -300,10 +344,14 @@ static BOOL rd_dir_pressed(int p, int kind, int dir)
 - (id)buttonB { return _b; }
 - (id)buttonX { return _x; }
 - (id)buttonY { return _y; }
+/* 肩键/扳机不给：安卓那边 L1/L2/R1/R2 已经改成连招组合键，位根本不发过来。
+   右肩和两个扳机返回 nil，RetroArch 建输入表时就拿不到这三个键。
+   左肩留着：模拟 Select 要靠它——gForceLS 置位时让这一位瞬间报“按下”，
+   再配合 controllerPausedHandler 出脉冲；置 nil 会把 Select 一起弄没。 */
 - (id)leftShoulder { return _l1; }
-- (id)rightShoulder { return _r1; }
-- (id)leftTrigger { return _l2; }
-- (id)rightTrigger { return _r2; }
+- (id)rightShoulder { return nil; }
+- (id)leftTrigger { return nil; }
+- (id)rightTrigger { return nil; }
 - (id)leftThumbstick { return _ls; }
 - (id)rightThumbstick { return _rs; }
 - (id)leftThumbstickButton { return _l3; }
@@ -464,43 +512,51 @@ static RDHudWindow *gHudWin;
 static UIView     *gHudBox;
 static UILabel    *gHudLabel;
 
+/* 只报一个数字：链路就这一条，逐端口列出来既占地方又互相打架。
+   取活着的手柄里最小的那个 RTT —— 端口顺序造成的测量伪影不该显示给用户 */
 static void rd_hud_refresh(void)
 {
     if (!gHudWin || !gHudLabel) return;
 
-    NSMutableString *s = [NSMutableString string];
+    double best = 0;
     int n = 0;
-    double worst = 0;
     for (int p = 0; p < N_PORTS; p++) {
         if (!gPorts[p].have) continue;
-        double v = gRtt[p];
-        if (v <= 0) [s appendFormat:@"P%d   --\n", p + 1];
-        else        [s appendFormat:@"P%d  %4.1fms\n", p + 1, v];
-        if (v > worst) worst = v;
         n++;
+        double v = gRtt[p];
+        if (v > 0 && (best <= 0 || v < best)) best = v;
     }
     if (n == 0) {
         gHudWin.hidden = YES;          /* 一个手柄都没有就别占着屏幕 */
         return;
     }
     gHudWin.hidden = NO;
-    if ([s hasSuffix:@"\n"]) [s deleteCharactersInRange:NSMakeRange(s.length - 1, 1)];
 
-    /* 绿 <20 / 黄 20~40 / 红 >40，全条同色，一眼看出链路状态 */
+    /* 浅绿 <10 / 黄 ≤16 / 红 >16。这里是手柄链路延迟，不是宽带测速：
+       16.7ms 就是 60Hz 的一帧，过了这条线手感就开始"粘" */
     UIColor *c;
-    if (worst > 40)      c = [UIColor colorWithRed:1.00 green:0.36 blue:0.30 alpha:1];
-    else if (worst > 20) c = [UIColor colorWithRed:1.00 green:0.82 blue:0.30 alpha:1];
-    else                 c = [UIColor colorWithRed:0.35 green:1.00 blue:0.55 alpha:1];
+    if (best <= 0)       c = [UIColor colorWithRed:0.72 green:0.72 blue:0.78 alpha:1];
+    else if (best > 16)  c = [UIColor colorWithRed:1.00 green:0.36 blue:0.30 alpha:1];
+    else if (best > 10)  c = [UIColor colorWithRed:1.00 green:0.82 blue:0.30 alpha:1];
+    else                 c = [UIColor colorWithRed:0.55 green:1.00 blue:0.68 alpha:1];
 
+    NSString *s = (best > 0) ? [NSString stringWithFormat:@"%.0f ms", best]
+                             : @"--";
     gHudLabel.text = s;
     gHudLabel.textColor = c;
-    CGFloat h = 8 + 20 * n;
-    /* 只改尺寸、保持 origin：拖动后的位置不能被每 0.3 秒的刷新拉回左上角 */
+
+    CGFloat h = 28;
+    /* 只改尺寸、保持 origin：拖动后的位置不能被每 0.3 秒的刷新拉回左上角。
+       内容就一个 "8 ms"，条子按文字收窄，不再预留原来多行时的宽度 */
+    CGFloat tw = [s sizeWithAttributes:@{NSFontAttributeName: gHudLabel.font}].width;
+    CGFloat wd = ceil(tw) + 20;
+    if (wd < 56) wd = 56;
+    if (wd > 126) wd = 126;
     CGRect f = gHudWin.frame;
-    f.size = CGSizeMake(126, h);
+    f.size = CGSizeMake(wd, h);
     gHudWin.frame = f;
-    gHudBox.frame = CGRectMake(0, 0, 126, h);
-    gHudLabel.frame = CGRectMake(10, 4, 106, h - 8);
+    gHudBox.frame = CGRectMake(0, 0, wd, h);
+    gHudLabel.frame = CGRectMake(9, 4, wd - 18, h - 8);
 }
 
 static void rd_hud_tick(void)
@@ -533,7 +589,7 @@ static void rd_hud_start(void)
         [box addGestureRecognizer:[[UIPanGestureRecognizer alloc]
                                   initWithTarget:(id)w action:@selector(handlePan:)]];
 
-        UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(10, 4, 106, 20)];
+        UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(9, 4, 58, 20)];
         l.numberOfLines = 0;
         l.font = [UIFont fontWithName:@"Menlo" size:13];
         if (!l.font) l.font = [UIFont systemFontOfSize:13];
@@ -594,6 +650,35 @@ static void rd_udp_thread(void)
             double rv = 0;
             if (sscanf(buf, "RTT %d %lf", &rp, &rv) == 2 && rp >= 0 && rp < N_PORTS)
                 gRtt[rp] = rv;
+            continue;
+        }
+
+        if (!strncmp(buf, "MTRIG ", 6)) {
+            /* MTRIG <port> hx,hy,bits,ms;hx,hy,bits,ms;…  —— 整条连招一次收完，
+               从这里开始按本机时钟重放，不再受 Wi-Fi 逐帧抖动影响 */
+            int mp = -1, off = 0;
+            if (sscanf(buf, "MTRIG %d %n", &mp, &off) == 1 && mp >= 0 && mp < N_PORTS) {
+                MSched *s = &gMs[mp];
+                /* 同一个包手机端会重发一次防丢，60ms 内的第二份直接丢掉，别把时间轴拉回起点 */
+                if (s->act && rd_now_ms() - s->t0 < 60.0) continue;
+                s->n = 0;
+                char *q = buf + off;
+                while (*q && s->n < MF_MAX) {
+                    int fhx = 0, fhy = 0, fms = 17, used = 0;
+                    unsigned fbits = 0;
+                    if (sscanf(q, "%d,%d,%x,%d%n", &fhx, &fhy, &fbits, &fms, &used) < 4) break;
+                    s->f[s->n].hx = fhx;
+                    s->f[s->n].hy = fhy;
+                    s->f[s->n].bits = fbits;
+                    s->f[s->n].ms = fms > 0 ? fms : 17;
+                    s->n++;
+                    q += used;
+                    if (*q == ';') q++;
+                }
+                s->t0 = rd_now_ms();
+                s->act = (s->n > 0);
+                RDLog("[v5] MTRIG P%d %d 帧", mp + 1, s->n);
+            }
             continue;
         }
 

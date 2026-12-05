@@ -7,6 +7,9 @@ cd "$(dirname "$0")"
 
 APP=/Applications/DsiPad.app
 
+[ -f ../proto.h ] && cp -f ../proto.h .       # 生成物在 ios/proto.h，编译目录要有一份
+[ -f ../devices.h ] && cp -f ../devices.h .   # 机型名映射表，同上
+
 echo "== 编译 =="
 clang -fobjc-arc \
       -isysroot /usr/share/SDKs/iPhoneOS.sdk \

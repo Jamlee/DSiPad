@@ -1,0 +1,22 @@
+[
+  {
+    "name": "跨端漂移：同一件事两端不是同一个值",
+    "matchedStatuses": ["failed"],
+    "messageRegex": ".*生成物.*|.*对不上.*|.*不全.*|.*≠.*|.*不一致.*"
+  },
+  {
+    "name": "环境缺席：设备 / JDK / SDK 不在",
+    "matchedStatuses": ["failed", "broken"],
+    "messageRegex": ".*找不到.*|.*拿不到.*|.*先构建.*|.*没有 .*local\\.json.*"
+  },
+  {
+    "name": "设备不在场（跳过，不算通过）",
+    "matchedStatuses": ["skipped"],
+    "messageRegex": ".*"
+  },
+  {
+    "name": "行为不符：断言失败",
+    "matchedStatuses": ["failed", "broken"],
+    "messageRegex": ".*"
+  }
+]

@@ -6,6 +6,7 @@ clang -arch arm64 -mios-version-min=12.0 \
   -isysroot /usr/share/SDKs/iPhoneOS.sdk \
   -dynamiclib -fobjc-arc \
   -framework Foundation -framework UIKit \
+  -framework CoreGraphics -framework QuartzCore \
   -o rdmfi5.dylib rdmfi.m 2>&1 | tail -20
 ls -l rdmfi5.dylib
 ldid -S rdmfi5.dylib

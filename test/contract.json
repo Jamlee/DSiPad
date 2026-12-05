@@ -1,0 +1,21 @@
+{
+  "_说明": "这里只剩“没法生成、只能对账”的东西：主题 key 集合与版本号。端口和协议字已经搬去 protocol.json 由 test/gen_proto.py 生成，别再往这里登记。",
+
+  "themes": {
+    "android": { "file": "android/app/src/com/jamlee/ds4ipad/Ui.java", "pattern": "new\\s+Theme\\(\"([a-z0-9_]+)\"" },
+    "ipad": { "file": "ios/DsiPad/DsiPad.m", "pattern": "key\\s*=\\s*@\"([a-z0-9_]+)\"" }
+  },
+
+  "version": {
+    "code": 11,
+    "name": "0.2.0",
+    "manifest": "android/app/AndroidManifest.xml"
+  },
+
+  "contrast": {
+    "_说明": "WCAG 2.1 相对亮度对比度。三档文字色都必须 >= min，背景取所有卡片面（深色主题影子看不见、浅色主题容易糊灰，只能靠描边和字色本身）。",
+    "min": 4.5,
+    "foregrounds": ["text", "sub", "dim"],
+    "surfaces": ["card", "card2", "card3"]
+  }
+}

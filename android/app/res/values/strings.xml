@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="acc_desc">让 DSiPad 在后台读取实体手柄的按键与摇杆，用来转发给 iPad。只读取手柄输入，不读取屏幕内容、不影响其他应用。</string>
+</resources>

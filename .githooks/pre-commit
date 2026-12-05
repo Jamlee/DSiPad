@@ -1,0 +1,5 @@
+#!/bin/sh
+# 提交前：一致性 + 编译 + 用例（约 9 秒）。设备不在场不影响这一档。
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+python -X utf8 test/gate.py --level pre-commit

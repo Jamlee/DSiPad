@@ -16,7 +16,8 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 全屏虚拟手柄：右侧 ○△□✕、左上 L1、右上 R1、下方 START/SELECT。
+ * 全屏虚拟手柄：右侧 ○△□✕、左上 L1/L2、右上 R1/R2、下方 START/SELECT。
+ * 四个肩键可以绑连招（见 MacroStore），绑了以后按下就整段打出来。
  * 左侧是「摇杆 / 十字」二选一的操控区，由顶部切换按钮决定当前用哪个。
  *
  * 手感（王者荣耀式）：
@@ -31,16 +32,23 @@ public class PadView extends View {
 
     public interface Listener {
         void onState(int bits, int hatX, int hatY, float lx, float ly);
+
+        /** 按下绑了连招的肩键：slot 0=L1 1=L2 2=R1 3=R2 */
+        void onMacro(int slot, boolean flip);
     }
 
     public static final int MODE_STICK = 0;
     public static final int MODE_DPAD = 1;
 
-    private static final int BIT_TRI = 0, BIT_O = 1, BIT_X = 2, BIT_SQ = 3;
-    private static final int BIT_L1 = 4, BIT_R1 = 5, BIT_START = 10, BIT_SEL = 11;
+    /* 位序与协议一致：✕0 ○1 △2 □3 —— 之前沿用 DS4 习惯把 △ 当 0，会与实体手柄错位 */
+    private static final int BIT_X = 0, BIT_O = 1, BIT_TRI = 2, BIT_SQ = 3;
+    private static final int BIT_L1 = 4, BIT_R1 = 5, BIT_L2 = 6, BIT_R2 = 7;
+    private static final int BIT_START = 10, BIT_SEL = 11;
 
     private static final int DPAD_UP = 100, DPAD_DOWN = 101, DPAD_LEFT = 102, DPAD_RIGHT = 103;
     private static final int STICK = 200;
+    /** 绑了连招的肩键不按位发，改走这个码回调上层 */
+    private static final int MACRO_BASE = 300;
 
     private static final float DEAD = 0.12f;
 
@@ -78,24 +86,36 @@ public class PadView extends View {
     private float zoneL, zoneT, zoneR, zoneB;
     private final RectF[] face = new RectF[4];
     private final RectF l1 = new RectF(), r1 = new RectF();
+    private final RectF l2 = new RectF(), r2 = new RectF();
     private final RectF start = new RectF(), sel = new RectF();
-    private final int[] faceColor = {C_TRI, C_O, C_X, C_SQ};
+    private final int[] faceColor = {C_X, C_O, C_TRI, C_SQ};
 
     /* 尺寸一变就作废，onDraw 里首次用到时重建 */
     private Shader[] faceOff, faceOn;
     private Shader headOff, headOn;
     private Shader pillL1Off, pillL1On, pillR1Off, pillR1On;
+    private Shader pillL2Off, pillL2On, pillR2Off, pillR2On;
     private Shader pillSelOff, pillSelOn, pillStartOff, pillStartOn;
     private final RectF pillGlow = new RectF();
     private float unit = 1f;
+
+    /** 八个连招槽（L1+A..D / R1+A..D）各自有没有绑东西 */
+    private final boolean[] slotBound = new boolean[MacroStore.N];
+
+    /** 肩键上各绑了几条，画在键帽上当提示（L1、R1、L2、R2） */
+    private final int[] modCount = new int[4];
+
+    /** 这台屏幕手柄占的端口（0..3），连招表按端口各一份 */
+    private int padIdx;
 
     private Listener listener;
     private int bits, hatX, hatY;
     private float lx, ly;
 
-    public PadView(Context c, Listener l) {
+    public PadView(Context c, Listener l, int padIndex) {
         super(c);
         listener = l;
+        padIdx = Math.max(0, Math.min(3, padIndex));
         text.setColor(0xFFFFFFFF);
         text.setTextAlign(Paint.Align.CENTER);
         icon.setColor(0xFFFFFFFF);
@@ -104,6 +124,15 @@ public class PadView extends View {
         line.setStyle(Paint.Style.STROKE);
         line.setStrokeCap(Paint.Cap.ROUND);
         setBackgroundColor(Color.TRANSPARENT);
+        refreshMacros();
+    }
+
+    /** 连招配置改了以后叫一声，肩键上的计数跟着换 */
+    public void refreshMacros() {
+        for (int i = 0; i < MacroStore.N; i++) slotBound[i] = MacroStore.has(getContext(), padIdx, i);
+        for (int i = 0; i < 4; i++) modCount[i] = 0;
+        for (int i = 0; i < MacroStore.SHOULDER_N; i++) if (slotBound[i]) modCount[i / 4]++;
+        invalidate();
     }
 
     /** 切换左侧操控区：摇杆 ↔ 十字，二选一 */
@@ -158,6 +187,10 @@ public class PadView extends View {
         float bw = u * 0.215f, bh = u * 0.108f;
         l1.set(w * 0.105f - bw / 2, h * 0.06f, w * 0.105f + bw / 2, h * 0.06f + bh);
         r1.set(w * 0.945f - bw / 2, h * 0.06f, w * 0.945f + bw / 2, h * 0.06f + bh);
+        /* L2/R2 压在 L1/R1 下面一格，拇指上抬就能扫到 */
+        float y2 = h * 0.215f;
+        l2.set(w * 0.105f - bw / 2, y2, w * 0.105f + bw / 2, y2 + bh);
+        r2.set(w * 0.945f - bw / 2, y2, w * 0.945f + bw / 2, y2 + bh);
 
         float sw = u * 0.205f, sh = u * 0.088f;
         sel.set(w * 0.375f - sw / 2, h * 0.905f - sh / 2, w * 0.375f + sw / 2, h * 0.905f + sh / 2);
@@ -217,6 +250,8 @@ public class PadView extends View {
         pillR1Off = makePillGrad(r1, false);       pillR1On = makePillGrad(r1, true);
         pillSelOff = makePillGrad(sel, false);     pillSelOn = makePillGrad(sel, true);
         pillStartOff = makePillGrad(start, false); pillStartOn = makePillGrad(start, true);
+        pillL2Off = makePillGrad(l2, false);       pillL2On = makePillGrad(l2, true);
+        pillR2Off = makePillGrad(r2, false);       pillR2On = makePillGrad(r2, true);
     }
 
     /** 胶囊的渐变：上下打的竖线，按下走粉紫 */
@@ -233,6 +268,8 @@ public class PadView extends View {
     private Shader pillShader(RectF r, boolean on) {
         if (r == l1) return on ? pillL1On : pillL1Off;
         if (r == r1) return on ? pillR1On : pillR1Off;
+        if (r == l2) return on ? pillL2On : pillL2Off;
+        if (r == r2) return on ? pillR2On : pillR2Off;
         if (r == sel) return on ? pillSelOn : pillSelOff;
         if (r == start) return on ? pillStartOn : pillStartOff;
         return makePillGrad(r, on);
@@ -250,8 +287,10 @@ public class PadView extends View {
         drawFace(c, BIT_X, "\u2715");
         drawFace(c, BIT_SQ, "\u25A1");
 
-        drawPill(c, l1, "L1", isOn(BIT_L1));
-        drawPill(c, r1, "R1", isOn(BIT_R1));
+        drawPill(c, l1, label(BIT_L1, "L1"), isOn(BIT_L1) || macroHeld(BIT_L1));
+        drawPill(c, l2, label(BIT_L2, "L2"), isOn(BIT_L2) || macroHeld(BIT_L2));
+        drawPill(c, r1, label(BIT_R1, "R1"), isOn(BIT_R1) || macroHeld(BIT_R1));
+        drawPill(c, r2, label(BIT_R2, "R2"), isOn(BIT_R2) || macroHeld(BIT_R2));
         drawPill(c, sel, "SELECT", isOn(BIT_SEL));
         drawPill(c, start, "START", isOn(BIT_START));
     }
@@ -393,7 +432,7 @@ public class PadView extends View {
     private void drawFace(Canvas c, int bit, String label) {
         RectF r = face[bit];
         if (r == null) return;
-        boolean on = isOn(bit);
+        boolean on = isOn(bit) || macroHeld(bit);
         float rad = r.width() / 2f;
         int col = faceColor[bit];
 
@@ -489,6 +528,21 @@ public class PadView extends View {
         text.setFakeBoldText(false);
     }
 
+    /** 肩键标签：就写键名，不带别的后缀（键帽上一串数字看着像报错） */
+    private String label(int bit, String fallback) {
+        return fallback;
+    }
+
+    /** 这个键此刻是不是被按着（肩键不占位图，单独看 pointer） */
+    private boolean macroHeld(int bit) {
+        return pointerCode.containsValue(bit);
+    }
+
+    /** 键位原样返回：连招现在归肩键+面键，不再从单个键身上拐走 */
+    private int hitCode(int bit) {
+        return bit;
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         switch (e.getActionMasked()) {
@@ -500,10 +554,21 @@ public class PadView extends View {
                 setPos(id, x, y);
 
                 int code = hit(x, y);
+                /* L1 当组合键：按住 L1 再点面键，出那一格的招；R1 按着就是镜像（往右打）。
+                   L2/R2 不参与，按住也没用 */
+                if (code >= 0 && code <= 3) {
+                    boolean l1 = pointerCode.containsValue(BIT_L1);
+                    if (l1 && slotBound[code]) {
+                        if (listener != null) listener.onMacro(code, pointerCode.containsValue(BIT_R1));
+                        pointerCode.put(id, -1);   /* 这一指被连招吃掉 */
+                        break;
+                    }
+                }
                 if (code == STICK && stickPtr < 0) {
                     stickPtr = id;
-                    stickOX = clamp(x, stickR * 0.5f, getWidth() - stickR * 0.5f);
-                    stickOY = clamp(y, stickR * 0.5f, getHeight() - stickR * 0.5f);
+                    /* 底盘钉死在原位：按哪儿算哪儿的话，手指一落就偏，看着像“随便点哪儿都在走” */
+                    stickOX = stickHomeX;
+                    stickOY = stickHomeY;
                 }
                 pointerCode.put(id, code);
                 break;
@@ -562,24 +627,32 @@ public class PadView extends View {
 
     private int hit(float x, float y) {
         for (int i = 0; i < 4; i++)
-            if (face[i] != null && face[i].contains(x, y)) return i;
-        if (l1.contains(x, y)) return BIT_L1;
-        if (r1.contains(x, y)) return BIT_R1;
-        if (start.contains(x, y)) return BIT_START;
-        if (sel.contains(x, y)) return BIT_SEL;
+            if (face[i] != null && face[i].contains(x, y)) return hitCode(i);
+        if (l1.contains(x, y)) return hitCode(BIT_L1);
+        if (l2.contains(x, y)) return hitCode(BIT_L2);
+        if (r1.contains(x, y)) return hitCode(BIT_R1);
+        if (r2.contains(x, y)) return hitCode(BIT_R2);
+        if (start.contains(x, y)) return hitCode(BIT_START);
+        if (sel.contains(x, y)) return hitCode(BIT_SEL);
 
-        if (x >= zoneL && x <= zoneR && y >= zoneT && y <= zoneB) {
-            if (mode == MODE_STICK) return STICK;
-            float dx = x - dpadX, dy = y - dpadY;
-            if (Math.abs(dx) > Math.abs(dy)) return dx < 0 ? DPAD_LEFT : DPAD_RIGHT;
-            return dy < 0 ? DPAD_UP : DPAD_DOWN;
+        /* 只有真的落在摇杆/十字键那一圈才接管，左侧空地乱点不该出方向 */
+        float dxs = x - stickHomeX, dys = y - stickHomeY;
+        if (mode == MODE_STICK) {
+            return (float) Math.hypot(dxs, dys) <= stickR * 1.15f ? STICK : -1;
         }
-        return -1;
+        float dx = x - dpadX, dy = y - dpadY;
+        if ((float) Math.hypot(dx, dy) > dpadR * 1.15f) return -1;
+        if (Math.abs(dx) > Math.abs(dy)) return dx < 0 ? DPAD_LEFT : DPAD_RIGHT;
+        return dy < 0 ? DPAD_UP : DPAD_DOWN;
     }
 
     private void recompute() {
         int b = 0, hx = 0, hy = 0;
         float ax = 0, ay = 0;
+        /* 肩键按着的时候，面键一律不上报：L1 是连招组合键，这时候按面键只可能是在叫连招。
+           宁可空槽不出招，也不让面键漏成普通攻击（差一帧就会多打一下） */
+        boolean modHeld = pointerCode.containsValue(BIT_L1) || pointerCode.containsValue(BIT_R1)
+                || pointerCode.containsValue(BIT_L2) || pointerCode.containsValue(BIT_R2);
         for (Map.Entry<Integer, Integer> en : pointerCode.entrySet()) {
             int code = en.getValue();
             if (code < 0) continue;
@@ -596,13 +669,20 @@ public class PadView extends View {
                    分量按 22.5° 量化成 -1/0/1，正好切出 8 向；
                    斜向给双满值，跟真摇杆压到两个微动开关一样 */
                 float ux = dx / len, uy = dy / len;
-                ax = (Math.abs(ux) < 0.38f) ? 0f : (ux > 0 ? 1f : -1f);
-                ay = (Math.abs(uy) < 0.38f) ? 0f : (uy > 0 ? 1f : -1f);
+                /* 跟手机摇杆同一套：8 向按夹角分，斜向两轴都给满。
+                   早先两轴各判 0.38，斜推一轴差一点就掉成单向 */
+                float aax = Math.abs(ux), aay = Math.abs(uy);
+                if (aax > aay * 2.4142f)      { ax = ux > 0 ? 1f : -1f; ay = 0f; }
+                else if (aay > aax * 2.4142f) { ax = 0f; ay = uy > 0 ? 1f : -1f; }
+                else                          { ax = ux > 0 ? 1f : -1f; ay = uy > 0 ? 1f : -1f; }
             } else if (code == DPAD_UP) hy = -1;
             else if (code == DPAD_DOWN) hy = 1;
             else if (code == DPAD_LEFT) hx = -1;
             else if (code == DPAD_RIGHT) hx = 1;
-            else b |= (1 << code);
+            else if (code == BIT_START) b |= (1 << BIT_START);
+            else if (code == BIT_SEL)   b |= (1 << BIT_SEL);
+            /* 只发四个面键：L1/L2/R1/R2 是本机组合键，不往 iPad 送；肩键按着时面键也不发 */
+            else if (code >= 0 && code < 4 && !modHeld) b |= (1 << code);
         }
         bits = b;
         hatX = hx;

@@ -26,5 +26,9 @@
     <string>UIInterfaceOrientationLandscapeRight</string>
   </array>
   <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
+  <key>UIStatusBarHidden</key><true/>
+  <key>UIViewControllerBasedStatusBarAppearance</key><false/>
+  <key>UIRequiresFullScreen</key><true/>
+  <key>UIStatusBarStyle</key><string>UIStatusBarStyleLightContent</string>
 </dict>
 </plist>

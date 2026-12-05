@@ -1,6 +1,7 @@
 package com.jamlee.ds4ipad;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
 import android.view.WindowManager;
@@ -22,6 +23,10 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
     private String ip;
     private int udpPort;
     private volatile int bits, hatX, hatY;
+    /* 连招执行期间的覆盖层：方向用宏的，按键与手按的叠加 */
+    private volatile int macroBits, macroHatX, macroHatY;
+    private volatile boolean macroActive, macroBusy;
+    private PadView pad;
     private volatile float lx, ly;
     private volatile boolean running = true;
     private final java.util.concurrent.atomic.AtomicLong seq =
@@ -34,11 +39,30 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
     private boolean dirty = true;
     private String lastState;
     private long lastSendMs;
+    private int sentN;                       /* 只给上面那三行诊断日志用 */
     private long lastNameMs;
+    private boolean sendFailLogged;
+
+    /* 前台时手柄事件本来就在这个窗口里，顺手接一层，和后台的无障碍通道共用同一份状态 */
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        if (PadBus.get().onKey(e)) return true;
+        return super.dispatchKeyEvent(e);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
+        if (PadBus.get().onMotion(e)) return true;
+        return super.dispatchGenericMotionEvent(e);
+    }
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Ui.load(this);
+        Ui.hidePointer(this);
+        try { startService(new Intent(this, BridgeService.class)); } catch (Exception ignored) { }
+        PadBus.get().start(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
         getWindow().setStatusBarColor(0xFF171121);
@@ -65,7 +89,7 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
                         new int[]{0xFF2C2144, 0xFF1C142B, 0xFF100B1A});
         root.setBackground(bgG);
 
-        PadView pad = new PadView(this, this);
+        pad = new PadView(this, this, port);
         root.addView(pad, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
@@ -134,6 +158,46 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
         synchronized (wake) { dirty = true; wake.notifyAll(); }
     }
 
+    /** 肩键连招：整张帧表打成一个包交给 iPad，由它按本机时钟重放。
+        Java 线程的 sleep 精度撑不住 17ms 一帧，发过去只会抖。 */
+    @Override
+    public void onMacro(int slot, boolean flip) {
+        String seq = MacroStore.seq(this, port, slot);
+        java.util.List<MacroStore.Step> steps = MacroStore.parse(seq);
+        if (steps.isEmpty()) return;
+        DatagramSocket s = sock;
+        InetAddress d = dst;
+        if (s == null || d == null) return;
+        StringBuilder sb = new StringBuilder(320);
+        sb.append("MTRIG ").append(port - 1).append(' ');
+        for (int i = 0; i < steps.size(); i++) {
+            MacroStore.Step st = steps.get(i);
+            if (i > 0) sb.append(';');
+            /* 按住 R1 触发就是镜像：只翻左右（hat 的 X），上下和按键不动 */
+            int hx = flip ? -st.hatX : st.hatX;
+            sb.append(hx).append(',').append(st.hatY).append(',')
+              .append(Integer.toHexString(st.bits)).append(',')
+              .append(st.ms + st.gap);
+        }
+        try {
+            byte[] out = sb.toString().getBytes("UTF-8");
+            /* 连发两次防丢；iPad 侧 60ms 内只认第一份 */
+            DatagramPacket dp1 = new DatagramPacket(out, out.length, d, udpPort);
+            s.send(dp1);
+            s.send(new DatagramPacket(out, out.length, d, udpPort));
+        } catch (Exception ignored) { }
+    }
+
+    private static void sleepUntil(long t0, long accNs) throws InterruptedException {
+        long left = t0 + accNs - System.nanoTime();
+        if (left <= 0) return;
+        Thread.sleep(left / 1000000L, (int) (left % 1000000L));
+    }
+
+    private void kick() {
+        synchronized (wake) { dirty = true; wake.notifyAll(); }
+    }
+
     /** 构造并发送当前状态；状态没变就按心跳节流。只由发送线程调用。 */
     private void pump() {
         DatagramSocket s = sock;
@@ -151,12 +215,20 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
             lastNameMs = now0;
         }
 
+        /* 连招期间：方向由宏接管，按键与手按的叠加；
+           L1/R1/L2/R2（bit4–7）在这台手机上是纯组合键，任何时候都不带给游戏 */
+        int outBits = (bits & ~0xF0) | (macroActive ? macroBits : 0);
+        int outHx = macroActive ? macroHatX : hatX;
+        int outHy = macroActive ? macroHatY : hatY;
+        float outLx = macroActive ? 0f : lx;
+        float outLy = macroActive ? 0f : ly;
+
         StringBuilder sb = new StringBuilder(96);
-        sb.append(Integer.toHexString(bits)).append(' ');
-        append3(sb, lx).append(' ');
-        append3(sb, ly).append(' ');
+        sb.append(Integer.toHexString(outBits)).append(' ');
+        append3(sb, outLx).append(' ');
+        append3(sb, outLy).append(' ');
         sb.append("0.000 0.000 0.000 0.000 ");
-        sb.append(hatX).append(' ').append(hatY);
+        sb.append(outHx).append(' ').append(outHy);
         String state = sb.toString();
 
         long now = System.currentTimeMillis();
@@ -169,7 +241,21 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
         try {
             byte[] out = msg.getBytes();
             s.send(new DatagramPacket(out, out.length, d, udpPort));
-        } catch (Exception ignored) { }
+            sendFailLogged = false;
+            /* 头三帧留一份原文：「iPad 上不出现这张卡」时，先要能分出是没发出去、
+               发错了格式，还是对面没收下 */
+            if (sentN < 3) {
+                sentN++;
+                android.util.Log.i("DSiPad", "vpad frame " + out.length + "B: " + msg);
+            }
+        } catch (Exception e) {
+            /* 发不出去最容易表现成「iPad 上就是不出现这张卡」，但界面上一点提示都没有。
+               只在第一次失败时记一笔，否则 30 帧/秒会把 logcat 冲干净 */
+            if (!sendFailLogged) {
+                sendFailLogged = true;
+                android.util.Log.w("DSiPad", "vpad send failed: " + e);
+            }
+        }
         lastState = state;
         lastSendMs = now;
     }
@@ -191,6 +277,7 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
                 try (DatagramSocket s = new DatagramSocket()) {
                     dst = InetAddress.getByName(ip);
                     sock = s;
+                    android.util.Log.i("DSiPad", "vpad sender -> " + ip + ":" + udpPort);
                     while (running) {
                         /* 没有变化就等 33ms（心跳节拍），有变化立刻被 onState 叫醒 */
                         synchronized (wake) {
@@ -199,9 +286,20 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
                         }
                         pump();
                     }
-                } catch (Exception ignored) { }
+                } catch (Exception e) {
+                    /* 地址解析失败、socket 建不起来都会走到这里：以前静默吞掉，
+                       表现就是「打开屏幕手柄，iPad 上什么都没有」 */
+                    android.util.Log.w("DSiPad", "vpad sender died: " + e);
+                }
             }
         }).start();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        /* 从连招页回来，肩键标签要跟着换 */
+        if (pad != null) pad.refreshMacros();
     }
 
     @Override
@@ -212,3 +310,4 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
         super.onDestroy();
     }
 }
+

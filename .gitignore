@@ -1,10 +1,19 @@
 # build output
 android/out/
+android/native/out/
 *.apk
 *.apk.idsig
 *.class
 *.jar
+# the wrapper jar is the one jar that must be committed, or ./gradlew cannot bootstrap
+!android/gradle/wrapper/gradle-wrapper.jar
 *.dex
+
+# Gradle: never commit the build trees or the per-machine caches
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
 
 # logs
 *.log
@@ -19,3 +28,25 @@ android/ds4ipad.jks.bak
 
 # release artifacts (generated)
 dist/
+
+# test build output
+tests/out/
+tests/*.exe
+
+# generated test report
+test/report.html
+ios/DsiPad/proto.h
+
+# local-only: real IPs, passwords, host keys, machine paths
+test/device.local.ps1
+
+# local-only agent notes: real addresses, passwords, drive letters, machine paths
+AGENTS.local.md
+
+test/*.xml.html
+android/out/junit/
+
+.pytest_cache/
+
+# Cloudflare Pages / wrangler: per-machine cache, holds account details
+.wrangler/

@@ -11,7 +11,7 @@ import android.os.IBinder;
 import android.os.PowerManager;
 
 /**
- * 熄屏守护：锁屏后保持 CPU 与 Wi-Fi 不休眠，让 shell 里的 ds4net 照常 60Hz 发包。
+ * 熄屏守护：锁屏后保持 CPU 与 Wi-Fi 不休眠，让 App 自己照常 60Hz 发包。
  * 自身不读 /dev/input，只负责"别让系统把这一段时间掐掉"。
  */
 public class BridgeService extends Service {
@@ -45,6 +45,9 @@ public class BridgeService extends Service {
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DSiPad:bridge");
         wake.setReferenceCounted(false);
         wake.acquire();
+
+        /* 实体手柄的发送线程挂在这个驻留服务里，App 退后台、锁屏都不停 */
+        PadBus.get().start(this);
 
         WifiManager wm = (WifiManager) getApplicationContext()
                 .getSystemService(Context.WIFI_SERVICE);

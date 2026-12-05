@@ -1,0 +1,18 @@
+<!-- The test APK is the one package installed by hand on the phone, through the ROM's own
+     installer page. That page has a risk warning for packages nobody can open from the launcher
+     ("发现此应用无桌面图标"), and tapping through it is a second interruption on every first
+     install. A launcher entry removes the page: the test package then installs like any app. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="com.jamlee.ds4ipad.ui.TestLauncher"
+            android:exported="true"
+            android:label="DSiPad test"
+            android:icon="@android:drawable/sym_def_app_icon">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

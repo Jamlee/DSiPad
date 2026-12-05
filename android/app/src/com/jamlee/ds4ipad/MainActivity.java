@@ -1,10 +1,15 @@
 package com.jamlee.ds4ipad;
 
+import com.jamlee.ds4ipad.core.CardPick;
+import com.jamlee.ds4ipad.core.Cards;
+import com.jamlee.ds4ipad.core.Proto;
+
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.ColorDrawable;
@@ -27,12 +32,7 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
@@ -41,6 +41,7 @@ import java.net.Socket;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -64,12 +65,39 @@ public class MainActivity extends Activity {
     private EditText ipField, portField;
     private LinearLayout padsBox, ipRow, scanBox, bindBox;
     private TextView bindName, bindSub, connBtn;
-    private TextView dot, empty, addBtn, backBtn;
-    private PullRefresh pull;
-    private boolean refreshing;
+    private TextView dot, empty, addBtn, backBtn, srcTitle;
+    /** Which controller is shown as the hero card; the rest collapse to one-line list cards. */
+    private String selKey;
+    /* 插上就建卡：手柄连上时可能一条事件都不发，只靠事件去建槽会漏掉它 */
+    private android.hardware.input.InputManager inputMgr;
+    private boolean devListenerOn;
+    private final android.hardware.input.InputManager.InputDeviceListener devListener =
+            new android.hardware.input.InputManager.InputDeviceListener() {
+                public void onInputDeviceAdded(int id) {
+                    PadBus.get().adopt(id);
+                    lastSig = null;
+                    render();
+                }
 
-    /** 手柄名 → 最后一次被原生端报告的时间 */
-    private final Map<String, Long> seen = new HashMap<>();
+                public void onInputDeviceRemoved(int id) {
+                    PadBus.get().release(id);
+                    lastSig = null;
+                    render();
+                }
+
+                public void onInputDeviceChanged(int id) {
+                }
+            };
+    private PullRefresh pull;
+    private PadBus.ScanDone scanDoneCb;
+    private boolean refreshing;
+    private boolean accChecked;
+    private TextView accBar;
+    private View blackoutView;
+    private float savedBrightness = -1f;
+
+    /** 刚点过「恢复」的设备 → 宽限期截止时间。总线还没重新抓到它时，靠这条先按在显示 */
+    private final Map<String, Long> pendingUntil = new HashMap<>();
     /** 记着「本地说已关闭、原生端却一直在线」多久了，超过宽限期就清掉这条脏记录 */
     private final Map<String, Long> offOnlineSince = new HashMap<>();
     /** 卡片状态文字，key = "phys:<名>" / "virt:<port>" */
@@ -82,9 +110,103 @@ public class MainActivity extends Activity {
     private boolean alive;
     private boolean pollOn;
 
+    /** Window chrome in the current palette; called before a rebuild to hide the blank frame. */
+    private void paintWindow() {
+        getWindow().setBackgroundDrawable(
+                new android.graphics.drawable.ColorDrawable(Ui.BG));
+        getWindow().setStatusBarColor(Ui.BG);
+        getWindow().setNavigationBarColor(Ui.BG);
+    }
+
+    /* theme index this screen was built with: the picker is its own page now,
+       so coming back with a new index means rebuilding everything */
+    private int themeShown;
+
+    /* 前台时手柄事件在窗口里，顺手交给同一条总线；后台由无障碍服务接 */
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        if (PadBus.get().onKey(e)) return true;
+        return super.dispatchKeyEvent(e);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
+        if (PadBus.get().onMotion(e)) return true;
+        if (PadBus.get().onTouch(e)) return true;
+        return super.dispatchGenericMotionEvent(e);
+    }
+
+    /* 触摸板的事件是触摸流，不走 generic motion；先给总线，认下来就不让界面吃到 */
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        if (PadBus.get().onTouch(e)) return true;
+        return super.dispatchTouchEvent(e);
+    }
+
+    /* 主题同步：哪一头换了皮肤，另一头跟着换。收到远端 key 就落盘+重建界面，
+       重建时不再回发（Ui.load 只读本地），不会来回打乒乓 */
+    private static MainActivity cur;
+
+    /* 手柄上的 PS / Xbox 键：一个开关。游戏在 iPad 上跑，这里只送一句话过去，
+       开 RA 还是从 RA 退回界面由 iPad 判断 —— 只有它知道前台是哪个 App。本机不装也不起 */
+    static void toggleRetroArch() {
+        /* 主界面不一定活着：虚拟手柄页在前台、或者界面被系统收走时 cur 是 null，
+           以前这里直接 return，按 Xbox / PS 键就什么都不会发生。发开关这件事只依赖总线，
+           只有「提示」需要 Activity */
+        final MainActivity a = cur;
+        Runnable send = new Runnable() {
+            public void run() {
+                if (a != null && a.blackoutView != null) a.exitBlackout();   /* 黑屏模式下先亮回来 */
+                boolean sent = PadBus.get().openApp("retroarch");
+                if (!sent) {
+                    if (a != null) Toast.makeText(a, L.s("还没连上 iPad", "No iPad connected"),
+                            Toast.LENGTH_SHORT).show();
+                    android.util.Log.w("DSiPad", "toggle retroarch: bus not ready");
+                    return;
+                }
+                android.util.Log.i("DSiPad", "ask ipad to toggle retroarch");
+            }
+        };
+        if (a != null) a.runOnUiThread(send); else send.run();
+    }
+
+    /** iPad 上点了「忘记」：把这台设备的端口绑定、按键映射一起清掉，界面跟着重画 */
+    static void onRemoteForgot(final String id) {
+        final MainActivity a = cur;
+        if (a == null || id == null || id.length() == 0) return;
+        a.ui.post(new Runnable() {
+            public void run() {
+                a.cfg.forget(id);
+                a.lastSig = "";
+                a.render();
+            }
+        });
+    }
+
+    static void onRemoteTheme(String key) {
+        final MainActivity a = cur;
+        if (a == null) return;
+        final int i = Ui.indexOfKey(key);
+        if (i < 0) return;
+        a.runOnUiThread(new Runnable() {
+            public void run() {
+                if (i == Ui.index(a)) return;
+                Ui.setIndex(a, i);
+                a.recreate();
+            }
+        });
+    }
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        /* 主界面钉死竖屏：虚拟手柄那一页是横屏，退出后如果沿用系统方向，
+           手里的横持姿态会把列表页也留在横屏，卡片被压掉半屏 */
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        cur = this;
+        Ui.load(this);          /* 皮肤：颜色全部由它带进来，必须在任何 Ui.XXX 之前 */
+        themeShown = Ui.index(this);
+        PadBus.get().start(this);
         cfg = new Cfg(this);
         L.init(cfg.lang());
         cfg.dedupeOwners();   /* 历史数据里同一台设备占多槽时先清干净 */
@@ -95,12 +217,19 @@ public class MainActivity extends Activity {
             if (cfg.portOf(id) > 0) cfg.setOffId(id, cfg.nameOf(id), false);
         }
         trimVirtual();                   /* 屏幕手柄全机只留一路 */
-        startService(new Intent(this, BridgeService.class));
-        ensureRelay(true);   /* 转发器内置在 APK 里，打开 App 就把自己拉起来 */
+        /* 服务在后台被拒启动是会抛的：Android 10 上从 cached 进程拉起这一页，
+           startService 直接 IllegalStateException，整页跟着崩。总线本来也由启动器拉起过，
+           起不来就这一轮不动它，不要因为一个后台服务把首页拆了。 */
+        try {
+            startService(new Intent(this, BridgeService.class));
+        } catch (Exception ignored) {
+        }
         getWindow().setStatusBarColor(Ui.BG);
         getWindow().setNavigationBarColor(Ui.BG);
         /* 浅色皮肤：状态栏图标要用深色，否则白字白底看不见 */
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        /* 深色皮肤要给白色状态栏图标，浅色皮肤反之；横屏整窗全屏，连状态栏一起收掉 */
+        Ui.immersive(this);
+        Ui.hidePointer(this);
 
         ScrollView sc = new ScrollView(this);
         sc.setBackground(Ui.background(this));
@@ -138,12 +267,23 @@ public class MainActivity extends Activity {
         titleRow.addView(avatar, avl);
 
         TextView name = Ui.label(this, "DSiPad", 26, Ui.TEXT, true);
+        name.setShadowLayer(Ui.dp(this, 5), 0, Ui.dp(this, 1),
+                Ui.DARK ? 0xCC000000 : 0x99FFFFFF);
         titleRow.addView(name, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        dot = Ui.label(this, "●", 12, Ui.SUB, false);
-        titleRow.addView(dot, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        TextView themeBtn = Ui.button(this, L.s("主题", "Theme"), false);
+        themeBtn.setTextSize(13);
+        themeBtn.setSingleLine(true);
+        themeBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                startActivity(new android.content.Intent(MainActivity.this, ThemeActivity.class));
+            }
+        });
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 32));
+        tlp.leftMargin = Ui.dp(this, 4);
+        titleRow.addView(themeBtn, tlp);
 
         TextView gear = Ui.button(this, "⚙", false);
         gear.setOnClickListener(new View.OnClickListener() {
@@ -159,16 +299,20 @@ public class MainActivity extends Activity {
                     "Plug a pad in and it just works"),
                 12, Ui.SUB, false);
         sub.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 16));
+        sub.setShadowLayer(Ui.dp(this, 4), 0, Ui.dp(this, 1),
+                Ui.DARK ? 0xCC000000 : 0x99FFFFFF);
         root.addView(sub);
 
         root.addView(buildNetCard());
         root.addView(spacer(18));
 
+        /* 后台通道状态条已撤掉：现在主用「熄屏」，Activity 常驻前台，不依赖无障碍 */
+
         /* 「手柄源」这行右端挂一个小开关就够：虚拟手柄全机只有一路，不值得占一整个大按钮 */
         LinearLayout srcRow = new LinearLayout(this);
         srcRow.setOrientation(LinearLayout.HORIZONTAL);
         srcRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView srcTitle = Ui.label(this, L.s("手柄源", "Controllers"), 15, Ui.TEXT, true);
+        srcTitle = Ui.label(this, L.s("手柄源", "Controllers"), 15, Ui.TEXT, true);
         srcRow.addView(srcTitle, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -179,6 +323,16 @@ public class MainActivity extends Activity {
         });
         srcRow.addView(addBtn, new LinearLayout.LayoutParams(
                 Ui.dp(this, 92), Ui.dp(this, 30)));
+
+        /* 伪熄屏：屏幕刷黑但不锁屏，手柄通道不中断 */
+        TextView dimBtn = Ui.button(this, L.s("熄屏", "Dim"), false);
+        dimBtn.setTextSize(12);
+        dimBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { enterBlackout(); }
+        });
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 30));
+        dlp.leftMargin = Ui.dp(this, 2);
+        srcRow.addView(dimBtn, dlp);
         root.addView(srcRow);
 
         padsBox = new LinearLayout(this);
@@ -195,22 +349,47 @@ public class MainActivity extends Activity {
         empty.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
         root.addView(empty);
 
+        /* the proposal closes the page with one quiet line telling you what is touchable */
+        TextView hint = Ui.label(this, L.s("点列表换主卡 · 点位号改 P1–P4 · 按住手柄键会亮",
+                        "Tap a row to promote · tap the slot chip to move it · keys light up when pressed"),
+                11, Ui.DIM, false);
+        hint.setGravity(Gravity.CENTER);
+        hint.setLineSpacing(Ui.dp(this, 2), 1f);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hlp.topMargin = Ui.dp(this, 12);
+        hlp.bottomMargin = Ui.dp(this, 8);
+        root.addView(hint, hlp);
+
         pull = new PullRefresh(this, sc);
         pull.setListener(new PullRefresh.Listener() {
             public void onRefresh() { refreshPads(); }
+        });
+        /* 扫描在总线线程跑完才回来说一声。提示条要挂到这一刻才收：
+           松手就收的话，扫描还没开始，人看到的是「拉了一下，什么都没发生」。 */
+        PadBus.get().setScanDone(scanDoneCb = new PadBus.ScanDone() {
+            public void afterScan() {
+                runOnUiThread(new Runnable() {
+                    public void run() { settlePull(); }
+                });
+            }
         });
         if (PHOTO_BG) {
             sc.setBackground(null);
             FrameLayout host = new FrameLayout(this);
             ImageView bgv = new ImageView(this);
             bgv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            bgv.setImageResource(R.drawable.bg);
+            bgv.setImageResource(Ui.CUR.bgRes);   /* 每套皮肤一张人物图，跟 iPad 那 13 张是同一批 */
             host.addView(bgv, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-            /* 上面压一层白纱：顶部透一点，越往下越白，保证文字和卡片够清楚 */
+            /* 上面压一层纱：顶部透一点、越往下越实，保证文字和卡片够清楚。
+               浅色皮肤用白纱，深色皮肤用同色系的黑蓝纱，否则白字压在画上没法看 */
+            int base = Ui.DARK ? (Ui.BG2 & 0x00FFFFFF) : 0x00FFFFFF;
+            int[] veilColors = Ui.DARK
+                    ? new int[]{(0x6A << 24) | base, (0x84 << 24) | base, (0xEC << 24) | base}
+                    : new int[]{(0x88 << 24) | base, (0x9E << 24) | base, (0xEC << 24) | base};
             View veil = new View(this);
-            veil.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0x2EFFFFFF, 0x82FFFFFF, 0xE6FFFFFF}));
+            veil.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, veilColors));
             host.addView(veil, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             host.addView(pull, new FrameLayout.LayoutParams(
@@ -236,87 +415,210 @@ public class MainActivity extends Activity {
     /** 转发一直是开着的：接上手柄就转发，没有「启动/停止」这个概念 */
     private void refreshRunBtn() { }
 
-    /* ===== 内置转发器 =====
-       ds4net 跟着 APK 一起装（assets 里），但要读 /dev/input/event* 就得有 input 组。
-       普通应用 uid 打不开那些节点（root:input 660），所以只有手机有 root 时
-       App 才能自己把转发器拉起来；没 root 的手机仍然需要一次 adb 启动。
-       这里只在能拿到 root 的机器上动手，拿不到就什么都不做——
-       否则会抢走 9101，把外部启动的那个挤掉。 */
-
-    private volatile long lastSpawn;
-    private static final long SPAWN_GAP = 8000L;
-    private Boolean hasRoot;
-
-    /** 有 su 且能拿到 uid=0 才算有 root */
-    private boolean haveRoot() {
-        if (hasRoot != null) return hasRoot;
-        boolean ok = false;
-        try {
-            Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", "id"});
-            BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
-            String out = r.readLine();
-            p.waitFor();
-            ok = out != null && out.contains("uid=0");
-        } catch (Throwable ignored) { }
-        hasRoot = ok;
-        return ok;
-    }
-
-    /** 原生端在不在：pidof 最省事，拿不到再退回 TCP 探测 */
-    private boolean relayAlive() {
-        try {
-            Process p = Runtime.getRuntime().exec(new String[]{"pidof", "ds4net"});
-            BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
-            String out = r.readLine();
-            p.waitFor();
-            if (out != null && out.trim().length() > 0) return true;
-        } catch (Throwable ignored) { }
-        Socket s = new Socket();
-        try {
-            s.connect(new InetSocketAddress("127.0.0.1", 9101), 300);
-            return true;
-        } catch (Throwable e) {
-            return false;
-        } finally {
-            try { s.close(); } catch (IOException ignored) { }
+    /* ===== 后台接收 =====
+       Android 只有两条路能拿到手柄：
+       1) 窗口焦点（本 Activity 在前台）——一熄屏就没了；
+       2) 无障碍服务（全局按键/摇杆通道）——锁屏后唯一还活着的一条。
+       所以无障碍一旦被系统清掉，锁屏就必然收不到，必须显式告诉用户。 */
+    private void refreshAccBar() {
+        if (accBar == null) return;
+        boolean on = PadAccessibilityService.isEnabled(this);
+        accBar.setVisibility(on ? View.GONE : View.VISIBLE);
+        if (!on) {
+            accBar.setText(L.s("后台接收已关闭 · 锁屏后手柄会断，点这里去开启",
+                    "Background input is off - tap to enable"));
         }
     }
 
-    private void ensureRelay(boolean force) {
-        long now = System.currentTimeMillis();
-        if (!force && now - lastSpawn < SPAWN_GAP) return;
-        lastSpawn = now;
-        new Thread(new Runnable() {
+    /* ===== 伪熄屏 =====
+       AMOLED 上纯黑像素不发光，把整屏刷黑 + 亮度压到底，效果跟关屏差不多，
+       但 Activity 一直留在前台，手柄从窗口通道照样进来，不依赖无障碍、不受锁屏策略影响。
+       按住两秒退出，避免误触。 */
+    private void enterBlackout() {
+        if (blackoutView != null) return;
+        android.util.Log.i("DSiPad", "blackout on");
+        FrameLayout layer = new FrameLayout(this);
+        View black = new View(this);
+        black.setBackgroundColor(0xFF000000);
+        layer.addView(black, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        /* 底部：一行提示 + 一条长按进度条。纯黑屏上单靠小字太容易错过，
+           按住时进度条从 0 涨满，松手即退，不用记秒数 */
+        final TextView hint = Ui.label(this, L.s("按住屏幕 2 秒退出", "Hold screen 2s to exit"),
+                13, 0x59FFFFFF, false);
+
+        final int barW = Ui.dp(this, 120);
+        final int barH = Ui.dp(this, 3);
+        FrameLayout barBox = new FrameLayout(this);
+        View barBg = new View(this);
+        android.graphics.drawable.GradientDrawable gb = new android.graphics.drawable.GradientDrawable();
+        gb.setColor(0x24FFFFFF);
+        gb.setCornerRadius(barH / 2f);
+        barBg.setBackground(gb);
+        final View barFill = new View(this);
+        android.graphics.drawable.GradientDrawable gf = new android.graphics.drawable.GradientDrawable();
+        gf.setColor(0xA6FFFFFF);
+        gf.setCornerRadius(barH / 2f);
+        barFill.setBackground(gf);
+        barBox.addView(barBg, new FrameLayout.LayoutParams(barW, barH));
+        barBox.addView(barFill, new FrameLayout.LayoutParams(0, barH));
+
+        LinearLayout tip = new LinearLayout(this);
+        tip.setOrientation(LinearLayout.VERTICAL);
+        tip.setGravity(Gravity.CENTER_HORIZONTAL);
+        tip.addView(hint);
+        LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(barW, barH);
+        blp2.topMargin = Ui.dp(this, 12);
+        tip.addView(barBox, blp2);
+
+        FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        hlp.bottomMargin = Ui.dp(this, 48);
+        layer.addView(tip, hlp);
+
+        layer.setKeepScreenOn(true);
+        layer.setClickable(true);
+        final long[] downAt = new long[]{0};
+        final Runnable ticker = new Runnable() {
             public void run() {
-                try {
-                    if (relayAlive()) return;
-                    if (!haveRoot()) return;      /* 没 root：交给外部 adb 启动的那个 */
-                    File bin = new File(getFilesDir(), "ds4net");
-                    InputStream in = getAssets().open("ds4net");
-                    byte[] buf = new byte[8192];
-                    /* 每次覆盖写：APK 升级后二进制跟着换，别让旧版本赖着 */
-                    FileOutputStream out = new FileOutputStream(bin);
-                    int n;
-                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                    out.close();
-                    in.close();
-                    File log = new File(getFilesDir(), "ds4net.log");
-                    /* 以 root 起：只有 root 才读得到 /dev/input */
-                    String cmd = "chmod 755 " + bin + "; " + bin + " >> " + log + " 2>&1 &";
-                    Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
-                } catch (Throwable t) {
-                    android.util.Log.w("DSiPad", "spawn relay: " + t);
+                if (blackoutView == null || downAt[0] == 0) return;
+                long held = System.currentTimeMillis() - downAt[0];
+                float f = Math.min(1f, held / 2000f);
+                android.view.ViewGroup.LayoutParams lp2 = barFill.getLayoutParams();
+                lp2.width = (int) (barW * f);
+                barFill.setLayoutParams(lp2);
+                if (held >= 2000) {
+                    hint.setText(L.s("松手退出", "Release to exit"));
+                    hint.setTextColor(0xCCFFFFFF);
                 }
+                if (held < 2100) layer.postDelayed(this, 40);
             }
-        }).start();
+        };
+        layer.setOnTouchListener(new View.OnTouchListener() {
+            public boolean onTouch(View v, android.view.MotionEvent e) {
+                if (e.getAction() == android.view.MotionEvent.ACTION_DOWN) {
+                    downAt[0] = System.currentTimeMillis();
+                    hint.setTextColor(0xAAFFFFFF);
+                    v.removeCallbacks(ticker);
+                    v.post(ticker);
+                    return true;
+                }
+                if (e.getAction() == android.view.MotionEvent.ACTION_UP
+                        || e.getAction() == android.view.MotionEvent.ACTION_CANCEL) {
+                    long held = System.currentTimeMillis() - downAt[0];
+                    downAt[0] = 0;
+                    v.removeCallbacks(ticker);
+                    android.view.ViewGroup.LayoutParams lp2 = barFill.getLayoutParams();
+                    lp2.width = 0;
+                    barFill.setLayoutParams(lp2);
+                    hint.setText(L.s("按住屏幕 2 秒退出", "Hold screen 2s to exit"));
+                    hint.setTextColor(0x59FFFFFF);
+                    /* 不能在 touch 分发里当场 removeView（framework 会 NPE），推到下一帧 */
+                    if (held >= 2000) { v.post(new Runnable() { public void run() { exitBlackout(); } }); }
+                    return true;
+                }
+                return true;
+            }
+        });
+
+        savedBrightness = getWindow().getAttributes().screenBrightness;
+        android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.screenBrightness = 0.01f;
+        getWindow().setAttributes(lp);
+
+        android.view.ViewGroup host = (android.view.ViewGroup) findViewById(android.R.id.content);
+        host.addView(layer, new android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        blackoutView = layer;
+        /* 状态栏 / 导航栏一起刷黑，否则两头留白边，AMOLED 就白省电了 */
+        getWindow().setStatusBarColor(0xFF000000);
+        getWindow().setNavigationBarColor(0xFF000000);
+        int ui = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION;
+        getWindow().getDecorView().setSystemUiVisibility(ui);
     }
 
+    private void exitBlackout() {
+        View v = blackoutView;
+        if (v == null) return;
+        blackoutView = null;               /* 先清引用，防止重入 */
+        try {
+            android.view.ViewParent p = v.getParent();
+            if (p instanceof android.view.ViewGroup) ((android.view.ViewGroup) p).removeView(v);
+        } catch (Throwable ignored) { }
+        android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.screenBrightness = savedBrightness;
+        getWindow().setAttributes(lp);
+        getWindow().setStatusBarColor(Ui.BG);
+        getWindow().setNavigationBarColor(Ui.BG);
+        Ui.immersive(this);
+    }
+
+    /* 横屏全屏靠系统栏标志位，系统在切前台、下拉、拔插之后会把它们放回来，所以焦点每次回到
+       窗口都复核一遍；只有「该藏却还露着」才重设，避免和用户主动拉下的通知栏打架 */
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus || blackoutView != null) return;
+        boolean land = getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        int curVis = getWindow().getDecorView().getSystemUiVisibility();
+        if (com.jamlee.ds4ipad.core.Immersive.needsReapply(land, curVis)) Ui.immersive(this);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (blackoutView != null) { exitBlackout(); return; }
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (cur == this) cur = null;
+        /* 总线是单例，留着回调就把这页 Activity 钉在内存里；只撤自己那一个，
+           别把下一页刚挂上的回调一起抹掉 */
+        PadBus.get().clearScanDone(scanDoneCb);
+        try {
+            if (inputMgr != null && devListenerOn) {
+                inputMgr.unregisterInputDeviceListener(devListener);
+                devListenerOn = false;
+            }
+        } catch (Exception ignored) {
+        }
+        super.onDestroy();
+    }
 
     @Override
     protected void onResume() {
         super.onResume();
+        /* 插上/拔掉手柄要立刻反映到列表上：Xbox 这类连线手柄连上时不一定马上发按键，
+           只等事件的话界面上就是「插了却没识别到」 */
+        try {
+            if (inputMgr == null) inputMgr = (android.hardware.input.InputManager)
+                    getSystemService(android.content.Context.INPUT_SERVICE);
+            if (inputMgr != null && !devListenerOn) {
+                inputMgr.registerInputDeviceListener(devListener, ui);
+                devListenerOn = true;
+            }
+        } catch (Exception ignored) {
+        }
         /* 设置页换了语言：整个界面重建一遍 */
         if (!cfg.lang().equals(L.mode())) { recreate(); return; }
+        if (Ui.index(this) != themeShown) {
+            /* 先把窗口底色换成新皮肤再重建：否则中间那一帧是旧窗口的空白，看着像黑屏闪一下 */
+            Ui.load(this);
+            paintWindow();
+            recreate();
+            return;
+        }
+        refreshAccBar();
+        checkAcc();
         pollOn = true;
         ui.post(pollTask);
         /* 回到前台就算「在用」：自动扫一次，原生端据此放行推送。
@@ -324,22 +626,123 @@ public class MainActivity extends Activity {
         ui.postDelayed(new Runnable() {
             public void run() { if (!refreshing) refreshPads(); }
         }, 400);
-        /* 把「地址绑没绑」再告诉原生端一次：守护进程重启后靠这份状态决定推不推 */
-        ui.postDelayed(new Runnable() {
-            public void run() { pushConf(false); }
-        }, 700);
     }
+
+    /** 无障碍有没有真的挂在系统上：重装 APK、被系统清理都会悄悄失效，
+        表现就是「熄屏后手柄没反应」。只提示一次，点「去打开」直接跳设置 */
+    private void checkAcc() {
+        if (accChecked) return;
+        boolean on = false;
+        try {
+            android.view.accessibility.AccessibilityManager am =
+                    (android.view.accessibility.AccessibilityManager)
+                            getSystemService(ACCESSIBILITY_SERVICE);
+            if (am != null) {
+                java.util.List<android.accessibilityservice.AccessibilityServiceInfo> l =
+                        am.getEnabledAccessibilityServiceList(
+                                android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK);
+                for (int i = 0; i < l.size(); i++) {
+                    android.content.pm.ResolveInfo ri = l.get(i).getResolveInfo();
+                    if (ri != null && ri.serviceInfo != null
+                            && getPackageName().equals(ri.serviceInfo.packageName)) { on = true; break; }
+                }
+            }
+        } catch (Exception ignored) { }
+        if (on) { accChecked = true; return; }
+        /* 同一个版本只提示一次：换主题会重建界面，每次都弹框太烦人 */
+        if (askedVer() == verCode()) { accChecked = true; return; }
+        getSharedPreferences("dsipad.ui", MODE_PRIVATE).edit()
+                .putInt("accAsked", verCode()).apply();
+        tip(L.s("需要打开无障碍", "Accessibility needed"),
+                L.s("熄屏、切后台时要读手柄，必须打开「设置 → 无障碍 → 已下载的服务 → DSiPad」。\n装新版本后系统会把这个开关清掉，需要重新打开一次。",
+                        "To read the pad with the screen off, enable Settings → Accessibility → Downloaded services → DSiPad. Reinstalling clears it."),
+                L.s("去打开", "Open"),
+                new Runnable() {
+                    public void run() {
+                        try {
+                            startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                        } catch (Exception e) {
+                            Toast.makeText(MainActivity.this,
+                                    L.s("请手动到 设置→无障碍 打开 DSiPad", "Open it manually in Settings → Accessibility"),
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    }
+                },
+                L.s("稍后", "Later"));
+    }
+
+    private int verCode() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode; }
+        catch (Exception e) { return 0; }
+    }
+
+    private int askedVer() {
+        return getSharedPreferences("dsipad.ui", MODE_PRIVATE).getInt("accAsked", -1);
+    }
+
+    /** 主题化提示框：系统 AlertDialog 是白底，压在皮肤上很出戏 */
+    private android.app.Dialog tip(String title, String msg, String okText,
+                                   final Runnable onOk, String cancelText) {
+        final android.app.Dialog dlg = new android.app.Dialog(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(Ui.roundStroke(Ui.CARD, Ui.LINE, 20, this, 1));
+        int p = Ui.dp(this, 20);
+        box.setPadding(p, p, p, Ui.dp(this, 12));
+
+        box.addView(Ui.label(this, title, 18, Ui.TEXT, true));
+        TextView m = Ui.label(this, msg, 14, Ui.SUB, false);
+        m.setLineSpacing(Ui.dp(this, 4), 1f);
+        m.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 16));
+        box.addView(m);
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        if (cancelText != null) {
+            TextView c = Ui.button(this, cancelText, false);
+            c.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { dlg.dismiss(); }
+            });
+            bar.addView(c, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 38)));
+        }
+        TextView ok = Ui.button(this, okText, true);
+        ok.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                dlg.dismiss();
+                if (onOk != null) onOk.run();
+            }
+        });
+        LinearLayout.LayoutParams okp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 38));
+        okp.leftMargin = Ui.dp(this, 8);
+        bar.addView(ok, okp);
+        box.addView(bar);
+
+        dlg.setContentView(box);
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            dlg.getWindow().setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.84f),
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dlg.show();
+        return dlg;
+    }
+
+    /** 这里以前会弹「允许后台运行」把人送到电池设置页。
+        现在不用了：熄屏走的是伪息屏（App 自己画黑、屏幕不灭），进程不会被 ColorOS 冻掉，
+        弹这个框只会让人去改一个用不到的开关。留着这段注释是防哪天有人又想加回来。 */
 
     @Override
     protected void onPause() {
-        pollOn = false;
         ui.removeCallbacks(pollTask);
         super.onPause();
     }
 
     private final Runnable pollTask = new Runnable() {
         public void run() {
-            queryStatus();
+            render();
             if (pollOn) ui.postDelayed(this, 1500);
         }
     };
@@ -359,10 +762,10 @@ public class MainActivity extends Activity {
         ipRow.setOrientation(LinearLayout.HORIZONTAL);
         ipRow.setPadding(0, Ui.dp(this, 10), 0, 0);
 
-        ipField = field("192.168.31.123", InputType.TYPE_CLASS_TEXT);
+        ipField = field("", InputType.TYPE_CLASS_TEXT);
         ipRow.addView(ipField, new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 2f));
 
-        portField = field("9000", InputType.TYPE_CLASS_NUMBER);
+        portField = field(String.valueOf(Proto.PORT_DATA), InputType.TYPE_CLASS_NUMBER);
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1f);
         plp.leftMargin = Ui.dp(this, 10);
         ipRow.addView(portField, plp);
@@ -479,8 +882,8 @@ public class MainActivity extends Activity {
         bindName.setText("");
         refreshBound();
         /* 地址解绑了，原生端立刻停止推送：界面上只剩扫描/手填，就不该再有手柄在往 iPad 走 */
-        pushConf(false);
-        dot.setTextColor(Ui.WARN);   /* 状态点当场变黄，不用等下一轮 PING */
+        render();
+        if (dot != null) dot.setTextColor(Ui.WARN_INK);
     }
 
     /** 手填地址后先问一句 WHOAMI，回了才认 */
@@ -488,7 +891,7 @@ public class MainActivity extends Activity {
         final String ip = ipField.getText().toString().trim();
         int p;
         try { p = Integer.parseInt(portField.getText().toString().trim()); }
-        catch (Exception e) { p = 9000; }
+        catch (Exception e) { p = Proto.PORT_DATA; }
         if (ip.length() == 0) {
             Toast.makeText(this, L.s("先填地址", "Enter an address first"), Toast.LENGTH_SHORT).show();
             return;
@@ -504,14 +907,14 @@ public class MainActivity extends Activity {
                     public void run() {
                         if (nm == null) {
                             Toast.makeText(MainActivity.this,
-                                    L.s("这台 IP 没有回应，确认 iPad 与手机同网、dsipadd 在跑",
-                                        "No reply. Check the iPad is on the same Wi-Fi and dsipadd is running"),
+                                    L.s("这台 IP 没有回应，确认 iPad 与手机同网、DSiPad 在跑",
+                                        "No reply. Check the iPad is on the same Wi-Fi and DSiPad is running"),
                                     Toast.LENGTH_LONG).show();
                             return;
                         }
                         cfg.setIpadName(nm);
                         refreshBound();
-                        pushConf(true);
+                        render();
                     }
                 });
             }
@@ -555,7 +958,7 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    /** 按 WHOAMI / HERE 扫网段：254 个 7 字节小包，谁的 9000 上跑着 dsipadd 谁就回名字 */
+    /** 按 WHOAMI / HERE 扫网段：254 个 7 字节小包，谁的 9000 上跑着 DSiPad 谁就回名字 */
     private void scanIpads() {
         final String my = localIpv4();
         if (my == null) {
@@ -573,7 +976,7 @@ public class MainActivity extends Activity {
                     for (int i = 1; i <= 254; i++) {
                         try {
                             s.send(new DatagramPacket(q, q.length,
-                                    InetAddress.getByName(prefix + i), 9000));
+                                    InetAddress.getByName(prefix + i), Proto.PORT_DATA));
                         } catch (Exception ignored) { }
                     }
                     s.setSoTimeout(200);
@@ -602,8 +1005,8 @@ public class MainActivity extends Activity {
 
     private void showIpChoices(final List<String> ips, final Map<String, String> names) {
         if (ips.isEmpty()) {
-            Toast.makeText(this, L.s("没有回应：确认 iPad 连着同一个 Wi-Fi、dsipadd 在跑",
-                            "No reply: make sure the iPad is on the same Wi-Fi and dsipadd is running"),
+            Toast.makeText(this, L.s("没有回应：确认 iPad 连着同一个 Wi-Fi、DSiPad 在跑",
+                            "No reply: make sure the iPad is on the same Wi-Fi and DSiPad is running"),
                     Toast.LENGTH_LONG).show();
             return;
         }
@@ -622,7 +1025,7 @@ public class MainActivity extends Activity {
                         cfg.setIp(ip);
                         cfg.setIpadName(items[which]);   /* 选完就认这一台，界面切到身份卡 */
                         refreshBound();
-                        pushConf(true);
+                        render();
                     }
                 })
                 .setNegativeButton(L.s("取消", "Cancel"), null)
@@ -655,35 +1058,47 @@ public class MainActivity extends Activity {
 
     private List<Entry> entries() {
         long now = System.currentTimeMillis();
-        int to = cfg.timeout() * 1000;
-        List<Entry> l = new ArrayList<>();
+        /* 位号这一路：刚恢复的设备在总线重新抓到之前也要先画出来，否则点完「恢复」卡片会空一拍 */
+        List<Cards.Row> owned = new ArrayList<>();
         for (int p = 0; p < 4; p++) {
             String id = cfg.physId(p);
             if (id != null) {
-                Long t = seen.get(id);
-                boolean fresh = t != null && now - t < to;
-                if (fresh) {
-                    Entry e = new Entry();
-                    e.id = id;
-                    e.name = cfg.physName(p);
-                    e.port = p + 1;
-                    e.online = true;
-                    l.add(e);
+                Long until = pendingUntil.get(id);
+                if (until != null && until > now) {
+                    owned.add(new Cards.Row(id, cfg.physName(p), p + 1, false));
                 }
             }
             if (cfg.virt(p)) {
-                Entry e = new Entry();
-                e.name = "虚拟手柄"; e.port = p + 1; e.online = true; e.virt = true;
-                l.add(e);
+                owned.add(new Cards.Row("virt:" + (p + 1), "虚拟手柄", p + 1, false));
             }
         }
+        /* 直读通道（App 自己收手柄事件）不走原生端上报，这里直接取总线上的槽，
+           否则会出现"iPad 上有卡片、手机界面没有" */
+        List<Cards.Row> bus = new ArrayList<>();
+        for (int i = 0; i < HardwarePad.MAX; i++) {
+            HardwarePad.Slot s = PadBus.get().slot(i);
+            if (!s.occupied || s.name == null || s.name.length() == 0) continue;
+            if (VirtualPadActivity.open.containsKey(i)) continue;
+            bus.add(new Cards.Row("hw:" + s.deviceId, s.name, i + 1, false));
+        }
         /* 被关掉的手柄也留一条，否则关了以后没地方再打开 */
+        Map<String, String> closed = new LinkedHashMap<>();
         for (String id : cfg.offIds()) {
             String n = cfg.nameOf(id);
             if ("虚拟手柄".equals(n)) continue;   /* 屏幕手柄不是实体，不该出现在关闭名单里 */
             if (cfg.portOf(id) > 0) continue;
+            closed.put(id, n == null || n.length() == 0 ? id : n);
+        }
+
+        List<Entry> l = new ArrayList<>();
+        for (Cards.Row r : Cards.compose(owned, bus, closed)) {
             Entry e = new Entry();
-            e.id = id; e.name = n; e.port = 0; e.off = true;
+            e.id = r.id;
+            e.name = r.name;
+            e.port = r.port;
+            e.off = r.off;
+            e.online = !r.off;
+            e.virt = r.id != null && r.id.startsWith("virt:");
             l.add(e);
         }
         return l;
@@ -691,6 +1106,7 @@ public class MainActivity extends Activity {
 
     private void render() {
         List<Entry> list = entries();
+        if (dot != null) dot.setTextColor(cfg.isBound() ? Ui.GOOD_INK : Ui.WARN_INK);
 
         StringBuilder sig = new StringBuilder(cfg.signature());
         for (Entry e : list) sig.append(e.name).append('@').append(e.port).append(';');
@@ -700,62 +1116,165 @@ public class MainActivity extends Activity {
             stateViews.clear();
             portViews.clear();
             padsBox.removeAllViews();
-            for (Entry e : list) padsBox.addView(buildCard(e));
+            /* The proposal shows one hero card plus compact rows: the picked controller gets the
+               drawn pad, everything else is a single line you can tap to promote. */
+            String hero = pickHero(list);
+            /* hero first, then the compact rows: the picked controller should not drift down
+               just because its slot number happens to be higher than someone else's */
+            for (Entry e : list) {
+                if (key(e).equals(hero)) padsBox.addView(buildCard(e));
+            }
+            for (Entry e : list) {
+                if (!key(e).equals(hero)) padsBox.addView(buildListCard(e));
+            }
         }
 
         for (Entry e : list) {
             TextView st = stateViews.get(key(e));
             if (st == null) continue;
+            /* Being listed means it is there: an "online" badge on every card is noise, and the
+               virtual pad is already named as such. Only a degraded state earns a word. */
             if (e.off) {
+                st.setVisibility(View.VISIBLE);
                 st.setText(L.s("已关闭", "Closed"));
                 st.setTextColor(Ui.SUB);
-            } else if (e.virt) {
-                st.setText(L.s("屏幕", "On-screen"));
-                st.setTextColor(Ui.ACCENT);
             } else if (e.online) {
-                st.setText(L.s("在线", "Online"));
-                st.setTextColor(Ui.GOOD);
+                st.setVisibility(View.GONE);
+                st.setText("");
             } else {
+                st.setVisibility(View.VISIBLE);
                 st.setText(L.s("离线", "Offline"));
                 st.setTextColor(Ui.SUB);
             }
-            /* 这一位被置空（P空）时，标签直接写在左下角那个小按钮上，
-               右边只回答「在不在线」，两件事别挤在同一个位置 */
+            /* 这一位被置空（P空）时，标签直接写在左下角那个小按钮上 */
             TextView pv = portViews.get(key(e));
             if (pv != null && !e.off) {
                 boolean m = cfg.muted(e.port - 1);
                 pv.setText(m ? L.s("P空", "P empty") : ("P" + e.port));
-                pv.setTextColor(m ? Ui.WARN : Ui.ACCENT);
+                pv.setTextColor(m ? Ui.WARN_CHIP : Ui.ACCENT_CHIP);
             }
         }
         empty.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
+        if (srcTitle != null) {
+            srcTitle.setText(list.isEmpty()
+                    ? L.s("手柄源", "Controllers")
+                    : L.s("手柄源 · ", "Controllers · ") + list.size());
+        }
         refreshAddBtn();
     }
 
     private String key(Entry e) { return e.virt ? "virt:" + e.port : "phys:" + e.name; }
 
+
+    /** Keep the user's pick while it still exists, otherwise fall back to the first controller. */
+    private String pickHero(List<Entry> list) {
+        List<String> keys = new ArrayList<>();
+        for (Entry e : list) keys.add(key(e));
+        int i = CardPick.heroIndex(keys, selKey);
+        selKey = i < 0 ? null : keys.get(i);
+        return selKey;
+    }
+
+    /** One compact row: name, a quiet second line, port chip, then battery when the OS reports one. */
+    private View buildListCard(final Entry e) {
+        LinearLayout c = Ui.card(this);
+        c.setPadding(Ui.dp(this, 14), Ui.dp(this, 11), Ui.dp(this, 14), Ui.dp(this, 11));
+        c.setOrientation(LinearLayout.HORIZONTAL);
+        c.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        c.addView(left, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView nm = Ui.label(this, e.virt ? L.s("虚拟手柄", "On-screen pad") : e.name,
+                14, Ui.TEXT, true);
+        nm.setSingleLine(true);
+        nm.setEllipsize(TextUtils.TruncateAt.END);
+        left.addView(nm);
+
+        String sub = e.off ? L.s("已断开", "Disconnected")
+                : e.virt ? "" : L.s("实体手柄", "Physical pad");
+        if (!sub.isEmpty()) {
+            TextView sb = Ui.label(this, sub, 11, Ui.SUB, false);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            slp.topMargin = Ui.dp(this, 2);
+            left.addView(sb, slp);
+        }
+
+        if (!e.off) {
+            boolean mutedHere = cfg.muted(e.port - 1);
+            TextView chip = Ui.chip(this, mutedHere ? L.s("P空", "P empty") : ("P" + e.port));
+            Ui.mono(chip, true);
+            Ui.accentChip(chip, mutedHere, this);
+            chip.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { showPortDialog(e); }
+            });
+            portViews.put(key(e), chip);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    Ui.dp(this, 44), Ui.dp(this, 26));
+            clp.leftMargin = Ui.dp(this, 8);
+            c.addView(chip, clp);
+        }
+
+        TextView st = Ui.label(this, "", 11, Ui.SUB, false);
+        st.setVisibility(View.GONE);
+        stateViews.put(key(e), st);
+        c.addView(st);
+
+        c.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                selKey = key(e);
+                lastSig = null;      /* force a rebuild so the hero card moves up */
+                render();
+            }
+        });
+        return c;
+    }
+
     private View buildCard(final Entry e) {
         LinearLayout c = Ui.card(this);
         c.setPadding(Ui.dp(this, 15), Ui.dp(this, 13), Ui.dp(this, 15), Ui.dp(this, 12));
+
+        /* the pad itself, drawn once: cards are read at a glance, so shape beats another line of text */
+        PadMini mini = new PadMini(this);
+        mini.bind(e.port - 1);   /* lights the key that is physically held on this slot */
+        /* 框图跟着手柄品牌走：Xbox 画 ABXY + 指南键，其余画 ✕○△□ + 触摸板 */
+        mini.setDevName(e.virt ? "屏幕手柄" : e.name);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        mlp.bottomMargin = Ui.dp(this, 6);
+        c.addView(mini, mlp);
 
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
 
-        String title = e.virt ? L.s("虚拟手柄 · P", "On-screen pad · P") + e.port : e.name;
+        String title = e.virt ? L.s("虚拟手柄", "On-screen pad") : e.name;
         TextView t = Ui.label(this, title, 16, Ui.TEXT, true);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
         head.addView(t, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView st = Ui.label(this, e.off ? L.s("已关闭", "Closed") : (e.virt ? L.s("屏幕", "On-screen") : L.s("在线", "Online")), 12,
-                e.off ? Ui.SUB : (e.virt ? Ui.ACCENT : Ui.GOOD), false);        stateViews.put(key(e), st);
+        TextView st = Ui.label(this, e.off ? L.s("已关闭", "Closed") : "", 12,
+                Ui.SUB, false);
+        if (!e.off) st.setVisibility(View.GONE);
+        stateViews.put(key(e), st);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         slp.leftMargin = Ui.dp(this, 8);
         head.addView(st, slp);
         c.addView(head);
+
+        /* one quiet line under the name: connection kind first (when the OS tells us), source second */
+        if (!e.virt) {
+            TextView kind = Ui.label(this, L.s("实体手柄", "Physical pad"), 12, Ui.SUB, false);
+            LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            klp.topMargin = Ui.dp(this, 3);
+            c.addView(kind, klp);
+        }
 
         LinearLayout foot = new LinearLayout(this);
         foot.setOrientation(LinearLayout.HORIZONTAL);
@@ -765,30 +1284,21 @@ public class MainActivity extends Activity {
         if (!e.off) {
             boolean mutedHere = cfg.muted(e.port - 1);
             TextView chip = Ui.chip(this, mutedHere ? L.s("P空", "P empty") : ("P" + e.port));
-            chip.setTypeface(null, android.graphics.Typeface.BOLD);
+            Ui.mono(chip, true); /* P1…P16 位号等宽，切位时不左右跳 */
             Ui.accentChip(chip, mutedHere, this);
             chip.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { showPortDialog(e); }
             });
             portViews.put(key(e), chip);
             foot.addView(chip, new LinearLayout.LayoutParams(Ui.dp(this, 58), Ui.dp(this, 32)));
-
-            TextView map = Ui.chip(this, L.s("映射", "Map"));
-            map.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    startActivity(new Intent(MainActivity.this, MapActivity.class)
-                            .putExtra("pad", e.port - 1));
-                }
-            });
-            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
-                    Ui.dp(this, 82), Ui.dp(this, 32));
-            mlp.leftMargin = Ui.dp(this, 8);
-            foot.addView(map, mlp);
         }
 
+        /* actions hug the right edge, the port chip stays on the left */
+        View spacer = new View(this);
+        foot.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
         if (e.off) {
-            TextView back = Ui.chip(this, L.s("恢复", "Restore"));
-            Ui.accentChip(back, false, this);
+            TextView back = Ui.textBtn(this, L.s("恢复", "Restore"), Ui.ACCENT_INK);
             back.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { restore(e.id, e.name); }
             });
@@ -797,9 +1307,20 @@ public class MainActivity extends Activity {
             olp.leftMargin = Ui.dp(this, 8);
             foot.addView(back, olp);
         } else if (e.virt) {
-            /* 全机只有一路屏幕手柄，卡片这里只负责进去操作 */
-            TextView open = Ui.button(this, L.s("打开屏幕手柄", "Open on-screen pad"), true);
-            open.setTextSize(13);
+            /* mapping is per pad and the on-screen pad has its own keys, so it gets 映射 too;
+               打开 stays, because that is the only way into the on-screen pad itself */
+            TextView mapV = Ui.textBtn(this, L.s("映射", "Map"), Ui.ACCENT_INK);
+            mapV.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    startActivity(new Intent(MainActivity.this, MapActivity.class)
+                            .putExtra("pad", e.port - 1));
+                }
+            });
+            LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                    Ui.dp(this, 58), Ui.dp(this, 32));
+            foot.addView(mapV, vlp);
+
+            TextView open = Ui.textBtn(this, L.s("打开", "Open"), Ui.ACCENT_INK);
             open.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     Intent i = new Intent(MainActivity.this, VirtualPadActivity.class);
@@ -807,17 +1328,31 @@ public class MainActivity extends Activity {
                     startActivity(i);
                 }
             });
-            LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(0, Ui.dp(this, 32), 1f);
+            LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                    Ui.dp(this, 68), Ui.dp(this, 32));
             olp.leftMargin = Ui.dp(this, 8);
             foot.addView(open, olp);
         } else {
-            TextView off = Ui.chip(this, L.s("关闭", "Close"));
+            /* mapping is per pad, so it belongs on the pad's own card */
+            TextView map = Ui.textBtn(this, L.s("映射", "Map"), Ui.ACCENT_INK);
+            map.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    startActivity(new Intent(MainActivity.this, MapActivity.class)
+                            .putExtra("pad", e.port - 1));
+                }
+            });
+            LinearLayout.LayoutParams mlp2 = new LinearLayout.LayoutParams(
+                    Ui.dp(this, 58), Ui.dp(this, 32));
+            mlp2.leftMargin = Ui.dp(this, 6);
+            foot.addView(map, mlp2);
+
+            TextView off = Ui.textBtn(this, L.s("关闭", "Close"), Ui.SUB);
             off.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { shutdown(e.id, e.name, e.port); }
             });
             LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
-                    Ui.dp(this, 68), Ui.dp(this, 32));
-            olp.leftMargin = Ui.dp(this, 8);
+                    Ui.dp(this, 58), Ui.dp(this, 32));
+            olp.leftMargin = Ui.dp(this, 6);
             foot.addView(off, olp);
         }
         c.addView(foot);
@@ -855,7 +1390,7 @@ public class MainActivity extends Activity {
         sheet.setPadding(pad, Ui.dp(this, 10), pad, Ui.dp(this, 16));
 
         View grip = new View(this);
-        grip.setBackground(Ui.round(0xFFEDE4F7, 3, this));
+        grip.setBackground(Ui.round(Ui.grip(), 3, this));
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 4));
         glp.gravity = Gravity.CENTER_HORIZONTAL;
         glp.bottomMargin = Ui.dp(this, 16);
@@ -865,7 +1400,8 @@ public class MainActivity extends Activity {
                 : (e.name == null || e.name.length() == 0 ? L.s("空闲", "Free") : e.name);
         sheet.addView(Ui.label(this, L.s("「" + who + "」指到哪一位", "Move " + who + " to"),
                 17, Ui.TEXT, true));
-        TextView sub = Ui.label(this, L.s("当场生效，四个位互斥", "Takes effect now; slots are exclusive"),
+        TextView sub = Ui.label(this, L.s("当场生效；每位各存一张映射和连招表，互不影响",
+                        "Takes effect now; each slot keeps its own mapping and combos"),
                 12, Ui.SUB, false);
         LinearLayout.LayoutParams sbp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -922,15 +1458,13 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(Ui.roundStroke(cur ? 0xFFFFF1F8 : 0xFFFCFAFF,
-                cur ? 0xFFFFCFE4 : 0xFFF2EAFC, 16, this, 1));
+        row.setBackground(Ui.round(cur ? Ui.mix(Ui.CARD, Ui.ACCENT_SOFT, 0.55) : Ui.CARD_HI, 14, this));
         row.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         row.setClickable(true);
 
-        TextView b = Ui.label(this, badge, 13, cur ? Ui.ACCENT : Ui.SUB, true);
+        TextView b = Ui.label(this, badge, 13, cur ? Ui.ACCENT_INK : Ui.SUB, true);
         b.setGravity(Gravity.CENTER);
-        b.setBackground(Ui.roundStroke(cur ? 0xFFFFE3F0 : 0xFFF6F1FD,
-                cur ? 0xFFFFC6DE : 0xFFEDE2FA, 10, this, 1));
+        b.setBackground(Ui.round(cur ? Ui.mix(Ui.CARD, Ui.ACCENT, 0.16) : Ui.CARD_HI2, 8, this));
         row.addView(b, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 28)));
 
         LinearLayout mid = new LinearLayout(this);
@@ -944,8 +1478,26 @@ public class MainActivity extends Activity {
         mid.addView(n);
         row.addView(mid, mlp);
 
+        /* 映射入口就在选位这里：每一位的按键与连招都是各存一份的，
+           谁要改就在自己那一行点进去，不再在卡片外面另开一个按钮 */
+        if (which < 4) {
+            TextView mp = Ui.chip(this, L.s("映射", "Map"));
+            mp.setTextSize(11f);
+            LinearLayout.LayoutParams mpLp = new LinearLayout.LayoutParams(
+                    Ui.dp(this, 52), Ui.dp(this, 26));
+            mpLp.rightMargin = Ui.dp(this, 8);
+            mp.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    dlg.dismiss();
+                    startActivity(new Intent(MainActivity.this, MapActivity.class)
+                            .putExtra("pad", which));
+                }
+            });
+            row.addView(mp, mpLp);
+        }
+
         TextView mark = Ui.label(this, cur ? "✓" : "›", cur ? 16 : 15,
-                cur ? Ui.ACCENT : 0xFFCBBEDC, true);
+                cur ? Ui.ACCENT_INK : Ui.DIM, true);
         row.addView(mark);
 
         row.setOnClickListener(new View.OnClickListener() {
@@ -955,7 +1507,7 @@ public class MainActivity extends Activity {
                     if (e.port >= 1) cfg.setMuted(e.port - 1, true);
                     Toast.makeText(MainActivity.this,
                             "P" + e.port + L.s(" 已置空", " set empty"), Toast.LENGTH_SHORT).show();
-                    pushConf(false);
+                    render();
                     return;
                 }
                 cfg.freePortOf(e.port);
@@ -966,7 +1518,7 @@ public class MainActivity extends Activity {
                 } else {
                     cfg.bind(e.id != null ? e.id : e.name, e.name, which + 1);
                 }
-                pushConf(false, true);
+                render();
             }
         });
         return row;
@@ -982,7 +1534,7 @@ public class MainActivity extends Activity {
         cfg.freePortOf(port);
         cfg.setOffId(id != null ? id : name, name, true);
         Toast.makeText(this, L.zh() ? "已关闭「" + name + "」" : "Closed " + name, Toast.LENGTH_SHORT).show();
-        pushConf(false);
+        render();
     }
 
     /** 关掉这一路屏幕手柄：先结束它的界面，再把这个端口让出来 */
@@ -991,7 +1543,7 @@ public class MainActivity extends Activity {
         if (act != null) act.finish();
         cfg.freePortOf(port);
         cfg.setOff("虚拟手柄", false);      /* 历史上被误写进关闭名单的，顺手清掉 */
-        pushConf(false);
+        render();
     }
 
     /** 恢复：从关闭名单里拿掉，占一个空位 */
@@ -1002,8 +1554,15 @@ public class MainActivity extends Activity {
         cfg.setOffId(key, name, false);
         int free = cfg.freePort();
         if (free > 0) cfg.bind(key, name, free);
-        pushConf(false);
+        /* 关闭记录刚清掉，总线要等下一轮扫描才重新抓到这台设备。这段空档里卡片先按在显示，
+           不然用户点完「恢复」会看到卡片消失一拍，以为没恢复成功又点一次 */
+        pendingUntil.put(key, System.currentTimeMillis() + RESTORE_GRACE_MS);
+        PadBus.get().rescan();       /* 立刻重扫，不等下一秒 */
+        render();
     }
+
+    /** 恢复后等总线回抓的宽限期 */
+    private static final long RESTORE_GRACE_MS = 4000;
 
     /** 屏幕手柄全机只有一路：按钮在「开启 / 关闭」之间切换 */
     private void toggleVirtual() {
@@ -1013,13 +1572,23 @@ public class MainActivity extends Activity {
             refreshAddBtn();
             return;
         }
-        int free = cfg.freePort();
+        /* cfg.freePort() only looks at saved owners. A controller that was just plugged in
+           occupies its slot live and never writes an owner, so asking the bus as well keeps
+           the on-screen pad from landing on a slot that already has a real one. */
+        int free = 0;
+        for (int i = 0; i < 4; i++) {
+            if (!cfg.owner(i).isEmpty()) continue;
+            HardwarePad.Slot sl = PadBus.get().slot(i);
+            if (sl.occupied && !VirtualPadActivity.open.containsKey(i)) continue;
+            free = i + 1;
+            break;
+        }
         if (free == 0) {
             Toast.makeText(this, L.s("P1–P4 都已占用", "Slots P1–P4 are all taken"), Toast.LENGTH_SHORT).show();
             return;
         }
         cfg.setOwner(free - 1, "virt");
-        pushConf(false);
+        render();
         refreshAddBtn();
     }
 
@@ -1032,194 +1601,53 @@ public class MainActivity extends Activity {
     private void refreshAddBtn() {
         if (addBtn == null) return;
         boolean on = !cfg.virtPorts().isEmpty();
-        addBtn.setText(on ? L.s("关闭", "Turn off") : L.s("＋ 虚拟手柄", "+ On-screen"));
-        addBtn.setTextColor(on ? Ui.TEXT : Ui.SUB);
-        addBtn.setBackground(on
-                ? Ui.roundStroke(Ui.CARD_HI, 0xFFEADCFF, 12, this, 1)
-                : Ui.roundStroke(Ui.CARD_HI, 0xFFEDE6F2, 12, this, 1));
+        addBtn.setText(on ? L.s("－ 虚拟手柄", "- On-screen") : L.s("＋ 虚拟手柄", "+ On-screen"));
+        addBtn.setTextColor(on ? Ui.SUB : Ui.ACCENT_INK);
     }
 
     private void showSettings() {
         startActivity(new Intent(this, SettingsActivity.class));
     }
 
-    private void showLog() {
-        startActivity(new Intent(this, LogActivity.class));
-    }
-    /* ---------------- 与原生端通信 ---------------- */
-
-    private void pushConf(final boolean showToast) { pushConf(showToast, false); }
+    /* ---------------- 刷新 ---------------- */
 
     /**
-     * @param withPorts 只有用户亲手移动手柄时才为 true：这时把「该在哪一位」一起下发。
-     *   其它场合不带端口（0 = 别动），避免 App 本地过期的端口把刚设好的位置改回去。
+     * 下拉刷新：让总线立刻重扫一遍设备，扫完由 afterScan 回来收尾。
+     *
+     * 这里只负责把「重扫」这件事发出去。列表重建和提示条收起都放到扫描完成之后：
+     * 提前收掉，用户看到的就是拉一下没有任何反应——这就是原来那句「松开重新扫描失效」。
      */
-    private void pushConf(final boolean showToast, final boolean withPorts) {
-        cfg.setIp(ipField.getText().toString().trim());
-        try { cfg.setPort(Integer.parseInt(portField.getText().toString().trim())); }
-        catch (Exception ignored) { cfg.setPort(9000); }
-
-        final String msg = "CONF " + cfg.nativeConf(withPorts);
-        final String toast = L.s("已下发", "Pushed");
-        new Thread(new Runnable() {
-            public void run() {
-                try (DatagramSocket s = new DatagramSocket()) {
-                    s.setSoTimeout(900);
-                    byte[] out = msg.getBytes();
-                    s.send(new DatagramPacket(out, out.length,
-                            InetAddress.getByName("127.0.0.1"), 9101));
-                    if (showToast) {
-                        ui.post(new Runnable() {
-                            public void run() {
-                                Toast.makeText(MainActivity.this, toast, Toast.LENGTH_SHORT).show();
-                            }
-                        });
-                    }
-                } catch (Exception ignored) { }
-                try { Thread.sleep(300); } catch (InterruptedException ignored) { }
-                queryStatus();
-            }
-        }).start();
-        render();
-    }
-
-    private void queryStatus() {
-        queryStatus(false);
-    }
-
-    /** full=true：下拉刷新专用——先让原生端立刻重扫一遍，再按这份快照纠正在线状态 */
     private void refreshPads() {
-        refreshing = true;
-        /* 原生端没回应也别把「刷新中」挂死在那里 */
-        ui.postDelayed(new Runnable() {
-            public void run() {
-                if (refreshing) {
-                    refreshing = false;
-                    if (pull != null) pull.done();
-                }
-            }
-        }, 2800);
-        new Thread(new Runnable() {
-            public void run() {
-                try (DatagramSocket s = new DatagramSocket()) {
-                    s.setSoTimeout(600);
-                    byte[] c = "SCAN".getBytes();
-                    s.send(new DatagramPacket(c, c.length,
-                            InetAddress.getByName("127.0.0.1"), 9101));
-                    byte[] b = new byte[32];
-                    s.receive(new DatagramPacket(b, b.length));
-                } catch (Exception ignored) { }
-                try { Thread.sleep(450); } catch (InterruptedException ignored) { }
-                ui.post(new Runnable() {
-                    public void run() { queryStatus(true); }
-                });
-            }
-        }).start();
-    }
-
-    private void queryStatus(final boolean full) {
-        new Thread(new Runnable() {
-            public void run() {
-                String txt = null;
-                for (int attempt = 0; attempt < 2 && txt == null; attempt++) {
-                    try (DatagramSocket s = new DatagramSocket()) {
-                        s.setSoTimeout(700);
-                        byte[] ping = "PING".getBytes();
-                        s.send(new DatagramPacket(ping, ping.length,
-                                InetAddress.getByName("127.0.0.1"), 9101));
-                        byte[] buf = new byte[4096];
-                        DatagramPacket r = new DatagramPacket(buf, buf.length);
-                        s.receive(r);
-                        txt = new String(buf, 0, r.getLength());
-                    } catch (Exception ignored) { }
-                }
-                final String got = txt;
-                ui.post(new Runnable() {
-                    public void run() { applyStatus(got, full); }
-                });
-            }
-        }).start();
-    }
-
-    private void applyStatus(String txt) { applyStatus(txt, false); }
-
-    private void applyStatus(String txt, boolean authoritative) {
         refreshing = false;
-        alive = txt != null && txt.contains("run=1");
-        /* 原生端没回话：要么没起来（被系统清了、刚开机），要么崩了。补一次，8 秒节流 */
-        if (!alive) ensureRelay(false);
-        /* 转发永远开着（接上手柄就转发），这里只看原生端在不在 */
-        /* 地址还没绑（界面停在扫描/手填）= 这台机当前没在用：黄灯；
-           绑好了再看原生端在不在：绿 / 灰 */
-        if (!cfg.isBound()) dot.setTextColor(Ui.WARN);
-        else dot.setTextColor(alive ? Ui.GOOD : 0xFFC9BFD6);
-
-        if (txt != null) {
-            long now = System.currentTimeMillis();
-            boolean needPush = false;
-            Set<String> live = new HashSet<>();
-            /* 原生端给两行：DEV 是端口/包数/名字，IDS 是端口/设备 id。
-               id 优先（蓝牙手柄就是 MAC）；老版本只有 DEV 时退回名字 */
-            Map<Integer, String> idByPort = new HashMap<>();
-            Map<Integer, String> nameByPort = new HashMap<>();
-            for (String line : txt.split("\n")) {
-                if (line.startsWith("IDS ")) {
-                    String[] parts = line.split(" ", 4);
-                    if (parts.length >= 3) {
-                        try { idByPort.put(Integer.parseInt(parts[1]), parts[2].trim()); }
-                        catch (Exception ignored) { }
-                    }
-                } else if (line.startsWith("DEV ")) {
-                    String[] parts = line.split(" ", 4);
-                    if (parts.length >= 4) {
-                        try { nameByPort.put(Integer.parseInt(parts[1]), parts[3].trim()); }
-                        catch (Exception ignored) { }
-                    }
-                }
-            }
-            for (Map.Entry<Integer, String> kv : nameByPort.entrySet()) {
-                String name = kv.getValue();
-                String id = idByPort.get(kv.getKey());
-                if (id == null || id.isEmpty()) id = name;
-                /* 老数据里这台设备是按名字存的，现在拿到真 id 就并过来，只留一条 */
-                cfg.migrateLegacy(id, name);
-                cfg.setName(id, name);
-                live.add(id);
-                seen.put(id, now);
-                /* 端口以原生端为准确认：原生端会因为"唯一手柄占 P1"、端口互斥等原因
-                   重新安排位置，界面不跟着改就会出现"本地 P3、实际 P1"，
-                   下一次下发配置又把它推回 P3，来回打架 */
-                if (!cfg.isOffId(id, name)) {
-                    offOnlineSince.remove(id);
-                    int cur = cfg.portOf(id);
-                    if (cur != kv.getKey()) {
-                        cfg.bind(id, name, kv.getKey());   /* 互斥：让位给原生端报的位置 */
-                        needPush = true;
-                    }
-                } else {
-                    /* 本地记着「已关闭」，原生端却说它在线且在发数据 —— 这条关闭记录是脏的
-                       （端口或身份变过留下的），不清掉就会一直来回：关掉→恢复→再关掉。
-                       给 6 秒宽限：用户刚点关闭时 STATUS 还是上一帧，别把刚关的又打开 */
-                    Long since = offOnlineSince.get(id);
-                    if (since == null) offOnlineSince.put(id, now);
-                    else if (now - since > 6000) {
-                        cfg.setOffId(id, name, false);
-                        offOnlineSince.remove(id);
-                        needPush = true;
-                    }
-                }
-            }
-            /* 下拉刷新拿到的是一份完整快照：快照里没有的手柄就是真没了，
-               立刻从列表里消失，不用干等失联超时那 10 秒 */
-            if (authoritative) {
-                for (String id : new ArrayList<>(seen.keySet())) {
-                    if (!live.contains(id)) seen.remove(id);
-                }
-            }
-            if (needPush) pushConf(false);
+        if (!PadBus.get().rescan()) {
+            settlePull();   /* 总线没跑，没人会回调，就地收尾 */
+            return;
         }
+        /* 兜底：扫描回调万一没来（总线卡住、回调被别的页面抢走），1.5 秒后照样收。
+           宁可早收一点，也不能让「重新扫描手柄…」一直压着——它一压着，之后每一次下拉都被挡掉，
+           人看到的就是「松开重新扫描失效」。 */
+        if (pull != null) {
+            pull.postDelayed(new Runnable() {
+                public void run() { settlePull(); }
+            }, 1500);
+        }
+    }
+
+    /**
+     * 扫描结束（或压根扫不成）：绕开签名缓存重建列表，再把提示条收起。
+     *
+     * render() 平时靠签名缓存跳过重建，下拉要绕开它——这一下是用户明确要求的「重扫」，
+     * 不能因为签名没变就什么都不做，否则松手以后界面一动不动，看起来还是没反应。
+     */
+    private void settlePull() {
+        if (isDestroyed()) return;
+        lastSig = "";
         render();
         if (pull != null) pull.done();
     }
 
 }
+
+
+
+
