@@ -6,13 +6,13 @@ iPad 一条命令，手机两条。
 
 - iPad：iOS 12.x，已越狱，SSH 能登 root
 - 已装 RetroArch（实测 1.22.2，build 497）
-- 手机：Android 8.0+，开 USB 调试
+- 手机：Android 10+，开 USB 调试
 - 两台设备在同一个 Wi-Fi
 
 ## iPad
 
 ```sh
-dpkg -i dsipad_0.2.0_iphoneos-arm.deb
+dpkg -i dsipad_0.2.0-beta.1_iphoneos-arm.deb
 ```
 
 一次装好守护进程、插件和界面 App，并自动签名、启动。也可以用 Sileo 或 Filza 打开同一个文件。

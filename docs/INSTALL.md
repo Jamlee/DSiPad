@@ -6,13 +6,13 @@ One command on the iPad, two on the phone.
 
 - iPad: iOS 12.x, jailbroken, root over SSH
 - RetroArch installed (tested: 1.22.2, build 497)
-- Phone: Android 8.0+, USB debugging on
+- Phone: Android 10+, USB debugging on
 - Both on the same Wi-Fi
 
 ## iPad
 
 ```sh
-dpkg -i dsipad_0.2.0_iphoneos-arm.deb
+dpkg -i dsipad_0.2.0-beta.1_iphoneos-arm.deb
 ```
 
 This installs the daemon, the tweak and the UI app, then signs and starts them. Sileo and Filza

@@ -6,6 +6,8 @@ English | [简体中文](README.zh-CN.md)
 
 > Written by AI, unreviewed.
 
+**Current build: `v0.2.0-beta.1`** — a beta: the features are in and the core paths work, known issues are in [CHANGELOG.md](CHANGELOG.md).
+
 Video: [YouTube](https://www.youtube.com/watch?v=hHJ2rTVEriU&t=21s) · [Bilibili](https://www.bilibili.com/video/BV1cD1aztEXS/)
 
 ## Screenshots
@@ -30,8 +32,8 @@ Packet formats: [docs/protocol.md](docs/protocol.md).
 ## Requirements
 
 - iPad: iOS 12.x, jailbroken; RetroArch iOS + FBNeo
-- Phone: Android 8.0+, no root. Tested on 8.0, 8.1, 9, 10 and 11
-- Pads: DualShock 4 (Bluetooth), Xbox 360 (USB OTG), any evdev pad
+- Phone: Android 10+, no root. Tested on Android 10 (ColorOS V7.1, OPPO R17 Pro)
+- Pads: DualShock 4 (Bluetooth), Xbox wireless controller, Xbox 360 (USB OTG), any evdev pad
 - Network: same LAN, no internet
 
 ## Install
@@ -39,7 +41,7 @@ Packet formats: [docs/protocol.md](docs/protocol.md).
 Guide: [docs/INSTALL.md](docs/INSTALL.md) · [中文](docs/INSTALL.zh-CN.md). Binaries: [Releases](https://github.com/Jamlee/DSiPad/releases).
 
 ```sh
-dpkg -i dsipad_0.1.0_iphoneos-arm.deb   # iPad, SSH as root
+dpkg -i dsipad_0.2.0-beta.1_iphoneos-arm.deb   # iPad, SSH as root
 adb install -r DSiPad.apk               # Android
 ```
 
@@ -60,7 +62,7 @@ Device-off steps report SKIP with a reason; they are not a pass.
 ## FAQ
 
 - **Jailbreak?** iPad yes, inside RetroArch. Phone: no root.
-- **Lag?** One Wi-Fi hop, 30–60 Hz. Low tens of ms on clean 5 GHz.
+- **Lag?** 7–8 ms over one Wi-Fi hop. The first packets after the phone's Wi-Fi sleeps are slower: power saving, not the link.
 - **Other apps?** The tweak targets RetroArch only.
 - **Multiplayer?** Up to four sources, physical and on-screen mixed.
 

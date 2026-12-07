@@ -6,6 +6,8 @@
 
 > 代码由 AI 编写，未经逐行审阅。
 
+**当前版本：`v0.2.0-beta.1`** —— beta：功能已齐、核心路径能走通，已知问题见 [CHANGELOG.md](CHANGELOG.md)。
+
 视频：[B 站](https://www.bilibili.com/video/BV1cD1aztEXS/)
 
 ## 截图
@@ -30,8 +32,8 @@ Xbox 360 (USB) ─┘                     (守护进程)            └─▶ 90
 ## 要求
 
 - iPad：iOS 12.x，已越狱；RetroArch iOS + FBNeo
-- 手机：Android 8.0+，不需要 root。实测过 8.0、8.1、9、10、11
-- 手柄：DS4（蓝牙）、Xbox 360（USB OTG），任意 evdev 手柄
+- 手机：Android 10+，不需要 root。实测机型 OPPO R17 Pro，ColorOS V7.1（Android 10）
+- 手柄：DS4（蓝牙）、Xbox 无线控制器、Xbox 360（USB OTG），任意 evdev 手柄
 - 网络：同一局域网，不需要外网
 
 ## 安装
@@ -39,7 +41,7 @@ Xbox 360 (USB) ─┘                     (守护进程)            └─▶ 90
 完整步骤：[docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md) · [English](docs/INSTALL.md)。安装包：[Releases](https://github.com/Jamlee/DSiPad/releases)。
 
 ```sh
-dpkg -i dsipad_0.1.0_iphoneos-arm.deb   # iPad，SSH 以 root 执行
+dpkg -i dsipad_0.2.0-beta.1_iphoneos-arm.deb   # iPad，SSH 以 root 执行
 adb install -r DSiPad.apk                 # 安卓
 ```
 
@@ -60,7 +62,7 @@ python test/gate.py --level pre-release   # 再加真机、归档、报告
 ## 常见问题
 
 - **要越狱吗？** iPad 要，在 RetroArch 进程内；手机不需要 root。
-- **延迟？** 一跳 Wi-Fi，30–60 Hz，干净的 5 GHz 下十几毫秒。
+- **延迟？** 一段 Wi-Fi，7–8 ms。手机 Wi-Fi 休眠后头几个包会慢，那是网卡省电，不是链路。
 - **别的 App 能用吗？** 插件只对 RetroArch 生效。
 - **能双人吗？** 最多四路，实体与屏幕手柄可混用。
 
