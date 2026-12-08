@@ -22,3 +22,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "DSiPad"
 include ":app"
+// Not part of the product: a bench tool that keeps adbd on its TCP port while nobody is watching
+// the phone. Built by the same wrapper, installed by hand.
+include ":adbkeep"

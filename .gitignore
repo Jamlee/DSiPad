@@ -12,7 +12,7 @@ android/native/out/
 # Gradle: never commit the build trees or the per-machine caches
 android/.gradle/
 android/build/
-android/app/build/
+android/*/build/
 android/local.properties
 
 # logs

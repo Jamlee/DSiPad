@@ -1,0 +1,42 @@
+// A bench tool, not the product: it keeps this one phone's adbd reachable over TCP so the device
+// suites do not need the USB cable. Its own package, its own key, built by the same wrapper.
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "com.jamlee.adbkeep"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "com.jamlee.adbkeep"
+        // The phone this is written for is API 29; the behaviour that matters here (foreground
+        // service, background start limits, adb_enabled) differs below 29, so claim nothing lower.
+        minSdk 26
+        targetSdk 29
+        versionCode 1
+        versionName "1.0"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        abortOnError false
+    }
+
+    testOptions {
+        unitTests.all { t ->
+            t.useJUnitPlatform()
+            t.testLogging { events "failed", "skipped" }
+            t.failFast = false
+        }
+    }
+}
+
+dependencies {
+    testImplementation "org.junit.jupiter:junit-jupiter:5.10.2"
+    testImplementation "org.junit.platform:junit-platform-launcher:1.10.2"
+}
