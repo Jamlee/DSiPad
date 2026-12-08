@@ -65,6 +65,27 @@ python test\gen_proto.py
 
 `fast`, `push` and `release` are the old names and still work.
 
+## Before a device run
+
+Three things decide whether a device run means anything, and none of them are code: the phone
+stays awake, the app is not left on the English language slot, the iPad is unlocked. A sleeping
+phone screenshots black, and the instrumented cases then fail on text that is on screen; `en` in
+`shared_prefs/ds4ipad.xml` makes eighteen of them look for Chinese labels that are not there; a
+locked iPad suspends the app, so every theme scenario skips.
+
+- Phone: *Settings → Developer options → Stay awake* while charging. Not a volume key, not a
+  script that pokes the screen.
+- Language: `lang` is `auto` or `zh` in `shared_prefs/ds4ipad.xml`.
+- iPad: unlocked, *Settings → Display & Brightness → Auto-Lock → Never*.
+
+`python test\preflight.py` reads what can be read remotely — phone on `adb`, `mWakefulness`,
+`stay_on_while_plugged_in`, the `lang` slot, the iPad replying `HERE` to `WHOAMI` on 9000, and the
+iPad's log heartbeat (the app probes the phone every 5 s, so a log that stopped growing means a
+sleeping screen or a locked iPad, whichever the reason). The gate runs it before the device layer
+and, while any item is not ready, records those steps as SKIP naming that item instead of spending
+ten minutes discovering it. The iPad's *Auto-Lock* is the one setting no probe can read; when the
+heartbeat is dead, that is where to look.
+
 ## Release stages
 
 Versions are SemVer 2.0.0: `0.2.0-beta.1`, not `0.2.0beta1`. `test/contract.json` is the only place
