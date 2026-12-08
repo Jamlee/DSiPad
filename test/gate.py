@@ -617,12 +617,27 @@ if level == "pre-release":
         run("模拟器：服务 / 开机 / 语言 / 版本 / 冷启动 / 首页文案",
             emulator_suite)
 
+    head("真机前置")
+    # 两轮 pre-release 都红在了不是代码的地方：手机屏幕睡了、App 停在英文档位、iPad 锁着屏。
+    # 每次十分钟，而且只有在失败输出的尾巴里才看得出来。真机用例开跑之前先把台面看一眼。
+    import preflight
+
+    blockers = preflight.report()
+
     head("真机测试")
     if skip_device:
         skip("设备 · 真机检查（large）", "指定了 --skip-device")
         skip("UI · 手机界面（large）", "指定了 --skip-device")
         skip("BDD · 单机（small）", "指定了 --skip-device")
         skip("BDD · 跨端（medium）", "指定了 --skip-device")
+    elif blockers:
+        # What is missing is not in the code; running on would only repeat the same reason.
+        # Record it as SKIP and name it.
+        reason = "真机前置未就绪：%s（python test\\preflight.py 可单独重查）" % blockers[0]
+        skip("设备 · 真机检查（large）", reason)
+        skip("UI · 手机界面（large）", reason)
+        skip("BDD · 单机（small）", reason)
+        skip("BDD · 跨端（medium）", reason)
     else:
         run("设备 · 真机检查（large）：iPad 守护 / iPad 应答 / 手机 PING / 手机版本",
             lambda: suite("test_device.py"))
