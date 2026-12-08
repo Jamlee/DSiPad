@@ -105,7 +105,10 @@ def _write(item, report):
     title = _first(item, "title", item.name)
     description = _first(item, "description")
     labels = {}
-    for name in ("epic", "feature", "story", "suite", "sub_suite", "parent_suite"):
+    # parent_suite 不进 labels：它是模块级的桶，只用来推 layer，不是这条用例自己声明的归属。
+    # 写进去会让一份记录同时挂到两个套件名下，按 labels 统计的人和按 behaviors 统计的人
+    # 会得到两个数（LOOP-01 16 条还是 25 条），然后各说各话。
+    for name in ("epic", "feature", "story", "suite", "sub_suite"):
         vals = _values(item, name)
         if vals:
             labels[name] = vals

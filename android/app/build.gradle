@@ -69,7 +69,11 @@ android {
         animationsDisabled true
 
         unitTests.all { t ->
-            t.useJUnitPlatform()
+            t.useJUnitPlatform {
+                // 重新冻结基准是维护动作，不是用例：平时排除，-PgoldenUpdate=1 时才进来。
+                // 用 tag 排除而不是让它 skipped，因为「跳过」在报告里会被读成「今天没环境」。
+                if (!project.hasProperty("goldenUpdate")) excludeTags "opt-in"
+            }
             // One result directory for every runner. The listener appends `junit5.jsonl`; pytest
             // appends `pytest.jsonl`; `test/results.py` folds both into `merged.json`.
             t.systemProperty "dsipad.results.dir", new File(rootDir, "../out/test-results").absolutePath

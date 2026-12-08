@@ -217,8 +217,19 @@ A record carries `id`, `case_id`, `name`, `title`, `description`, `status`, `dur
 `mounts`, `labels`, `behaviors`, `scenarios`, `skip_reason`, `attempt`, `error` and `source`.
 `status` is `passed / failed / skipped / pending`; a skipped row must carry `skip_reason`.
 `case_id` is stable across runs and unique within one run, `id` names one execution. The merge is
-strict: a malformed row, a duplicate id or a suite id missing from `test/behaviors.json` stops
-the gate instead of being filtered out.
+strict: a malformed row, a duplicate id, an empty `description` or a suite id missing from
+`test/behaviors.json` stops the gate instead of being filtered out. `merged.json` also carries
+`spec_hash`, `level` and `started_at`, so a result can say which declaration and which gate it
+was measured against.
+
+Maintenance actions are not cases: a test that re-freezes a golden file carries `@Tag("opt-in")`
+and Gradle excludes the tag, so it neither runs nor shows up as a skip. "Skipped" has one meaning
+— this machine cannot run it.
+
+Every run is also appended, outside the repo, to the directory named `history.dir` in
+`AGENTS.local.md`: one SQLite row per case plus the raw JSON. Flakiness and "this case has never
+failed" only exist across runs, so `python test\history.py --report` is where those questions are
+answered. Recording a run never fails the gate.
 
 Suite coverage reads `merged.json`. `test/behaviors.json` declares each test suite (id, name,
 level, `decision`, optional `stage`, and the label values that join it); `test/behaviors.py` counts

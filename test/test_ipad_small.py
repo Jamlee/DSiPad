@@ -21,7 +21,30 @@ import localenv  # noqa: E402
 
 SRC_DIR = ROOT / "ios" / "DsiPad"
 TEST_SRC = ROOT / "ios" / "test" / "LogicTest.m"
-AREAS = ["index:", "probe:", "lang:", "ips:", "pad:", "macro:", "hud:", "wire:"]
+# 每一组逻辑各要一段说明：跳过（没有 Mac）时也要带着它进报告，所以说明挂在参数上，
+# 不是写在函数体里——函数体在 setup 跳过时一行都不执行。
+AREA_DOC = {
+    "index": "主题下标：13 套主题的顺序与 iOS 侧一致，存下来的文本能解析回同一个下标。"
+             "顺序错位会让一次换肤变成另一套皮肤。",
+    "probe": "探针字段：state.json 里 theme / bg / langMode 的写法与测试读数一致。"
+             "字段名或取值漂了，所有跨端断言就失去依据。",
+    "lang": "语言档位：auto / zh / en 三档的解析与回写，杀掉重进仍是同一档。"
+            "解析错会让界面语言在重启后跳回默认。",
+    "ips": "收到的手机地址表：HELLO 记下的来源、去重与顺序。"
+           "漏记会让刚重启的 iPad 不知道把主题发给谁。",
+    "pad": "设备表与收件人：位号与 hw: 状态键的对应，以及 THEME 该发给哪些人。"
+           "发错人就是「iPad 切了、手机没跟」那次事故。",
+    "macro": "连招串解析与回显：新旧写法都认、128 步上限、按端口保存。"
+             "少认一种写法就是用户存过的连招按不出来。",
+    "hud": "HUD 数值与上色门限：延迟与扳机的取值夹取、颜色档位边界。"
+           "门限写错会长期显示绿灯，而操作已经拖影。",
+    "wire": "报文拼装：DS4P 行的字段顺序与位图十六进制写法，与黄金帧同源。"
+            "少补一位或多补一位都会被 iPad 侧解析成另一个按键。",
+}
+
+AREAS = [pytest.param(a, marks=pytest.mark.description(AREA_DOC[a.rstrip(":")]),
+                      id=a.rstrip(":"))
+         for a in ("index:", "probe:", "lang:", "ips:", "pad:", "macro:", "hud:", "wire:")]
 
 CFG = localenv.load()
 MAC = CFG.get("mac") or {}

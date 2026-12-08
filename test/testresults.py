@@ -11,6 +11,7 @@ behaviour ledger, `skip_reason` so a skip cannot masquerade as a pass. Attachmen
 records under `artifacts/<id>/`, not inside the JSON.
 """
 
+import datetime
 import json
 import re
 import xml.etree.ElementTree as ET
@@ -123,6 +124,10 @@ def validate(rows, registry=None):
             problems.append("%s: layer %r 不在 %s" % (where, row.get("layer"), LAYERS))
         if row.get("status") == "skipped" and not (row.get("skip_reason") or "").strip():
             problems.append("%s: skipped 没写 skip_reason" % where)
+        # 报告的唯一读者是"看结果的人"：一条没有说明的用例红了，他只知道一个名字。
+        # 这条查的是写进结果里的 description，不是源码里的注解——两者会漂，漂了就是假绿。
+        if not (row.get("description") or "").strip():
+            problems.append("%s: 没写说明（description 为空）" % where)
         rid = row.get("id")
         if rid in seen:
             problems.append("%s: id 重复" % where)
@@ -133,10 +138,12 @@ def validate(rows, registry=None):
     return problems
 
 
-def merge(out_dir=None, registry=None, strict=True):
+def merge(out_dir=None, registry=None, strict=True, level=""):
     """Read every writer's file, resolve mounts, validate, and publish `merged.json`."""
     out_dir = Path(out_dir) if out_dir else OUT
     out_dir.mkdir(parents=True, exist_ok=True)
+    reg = registry if registry is not None else _registry()
+    started = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     rows = []
     for f in sorted(out_dir.glob("*.jsonl")):
         rows.extend(read_jsonl(f))
@@ -154,8 +161,13 @@ def merge(out_dir=None, registry=None, strict=True):
     rows = [r for r in rows if isinstance(r, dict)]
     resolve_behaviors(rows, registry)
     problems = validate(rows, registry)
+    # A result file without the registry's hash cannot say which declaration it was measured
+    # against: the ledger can be edited after the run and the file still looks green.
     payload = {
         "schema_version": SCHEMA_VERSION,
+        "spec_hash": (reg or {}).get("spec_hash") or "",
+        "level": level,
+        "started_at": started,
         "records": rows,
         "problems": problems,
     }

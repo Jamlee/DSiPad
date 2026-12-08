@@ -27,6 +27,7 @@ import org.junit.platform.launcher.TestPlan;
 public final class JvmResults implements TestExecutionListener {
 
     private final Map<String, Long> started = new ConcurrentHashMap<>();
+    private final java.util.Set<String> claimed = ConcurrentHashMap.newKeySet();
 
     @Override
     public void executionStarted(TestIdentifier id) {
@@ -84,6 +85,13 @@ public final class JvmResults implements TestExecutionListener {
         }
         String display = id.getDisplayName();
         String caseId = (cls.isEmpty() ? display : cls + "#" + method);
+        // 参数化与动态用例（@ParameterizedTest、@TestFactory）共用一个方法名，只按 类#方法 取
+        // case_id 会让六行合成一条：单行变红读成整组失败，跨轮也看不出只有第 5 行坏了。
+        // 撞了就补上这一行的显示名；没撞的保持原样，历史库的 key 不会漂。
+        if (!claimed.add(caseId)) {
+            caseId = caseId + "[" + display + "]";
+            claimed.add(caseId);
+        }
         String epic = annotation(type, method, Epic.class);
         String feature = annotation(type, method, Feature.class);
         String description = annotation(type, method, Description.class);

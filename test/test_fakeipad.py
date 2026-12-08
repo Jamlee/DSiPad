@@ -206,33 +206,41 @@ class Proxy:
 @pytest.mark.epic("环回 · 守护进程收包（medium）")
 @pytest.mark.story("转发到守护进程")
 class TestForwarded:
+    @pytest.mark.description('手机发来一条 DS4P，守护要认出它是对局包、解析出位号并镜像给界面。位号解析不出来的话，iPad 上那张卡永远显示 P空。')
     def test_对局报文被转发并记下位号(self, ipad):
         line = _recv(ipad, b"DS4P 1 k01 0000000000 K", "k01")
         assert line.split()[1] == "DS4P"
         assert line.split()[3] == "1", "DS4P 里的位号没解析出来：%s" % line
         assert _mirrored("k01"), "转发给界面的镜像行没有 @来源IP# 前缀：%s" % _log()
 
+    @pytest.mark.description('位号 9 超出 P1–P4，包仍要转发，位号记成 -1。当成合法位号会让它去抢别人的槽。')
     def test_位号越界的对局报文仍转发但记不下位号(self, ipad):
         line = _recv(ipad, b"DS4P 9 k02 0000 K", "k02")
         assert line.split()[3] == "-1", "位号 9 不算某一支手柄，应当解析成 -1：%s" % line
 
+    @pytest.mark.description('NAME 要原样转给 rdmfi。名字丢了，界面上只剩一串 hw 号，用户分不清哪支是哪支。')
     def test_手柄真名被转发(self, ipad):
         assert _recv(ipad, "NAME 1 无线控制器 k03".encode("utf-8"), "k03").split()[1] == "NAME"
 
+    @pytest.mark.description('ID 要转发。id 丢了，重连时同一支手柄会被当成新设备，卡片从头再来一遍。')
     def test_设备唯一号被转发(self, ipad):
         assert _recv(ipad, b"ID 1 abcd k04", "k04").split()[1] == "ID"
 
+    @pytest.mark.description('MOVED 要转发。不转的话手机换了位号，旧位号还一直占着。')
     def test_换端口通知被转发(self, ipad):
         assert _recv(ipad, b"MOVED 1 2 k05", "k05").split()[1] == "MOVED"
 
+    @pytest.mark.description('FORGET 要转发。不转的话那台设备被移除后，iPad 的列表里还留着它。')
     def test_忘记这条记录被转发(self, ipad):
         assert _recv(ipad, b"FORGET 1 k06", "k06").split()[1] == "FORGET"
 
+    @pytest.mark.description('GONE 必须转发并镜像给界面。被白名单吞掉那次事故就是这一条，卡片收不掉。')
     def test_位置空通知被转发(self, ipad):
         line = _recv(ipad, b"GONE 1 k07", "k07")
         assert line.split()[1] == "GONE", "GONE 又被扔在白名单外了：%s" % line
         assert _mirrored("k07"), "GONE 没镜像给界面，iPad 上那张卡不会收掉"
 
+    @pytest.mark.description('MTRIG 整包要转发。被当成未知包扔掉，用户按下的连招没有任何反应。')
     def test_连招整包被转发(self, ipad):
         assert _recv(ipad, b"MTRIG 1 A+B| k08", "k08").split()[1] == "MTRIG"
 
@@ -240,17 +248,20 @@ class TestForwarded:
 @pytest.mark.epic("环回 · 守护进程收包（medium）")
 @pytest.mark.story("丢包与半截包")
 class TestDropped:
+    @pytest.mark.description('STATUS 是手机自报的状态，转给 RetroArch 会被当成坏帧，镜像给界面会让卡片闪。')
     def test_状态包不转发也不镜像(self, ipad):
         line = _recv(ipad, b"STATUS k09", "k09")
         assert line.split()[1] == "IGNORE"
         assert not _mirrored("k09"), "状态包被镜像给界面了：%s" % _mirrored("k09")
 
+    @pytest.mark.description('扫描探路必须换来一句回话，且不能进对局通道。没回话手机就找不到这台 iPad。')
     def test_扫描探路有回话且不转发(self, ipad):
         line = _recv(ipad, b"WHOAMI k10", "k10")
         assert line.split()[1] == "WHOAMI"
         assert _line_with("REPLY HERE", 8), "扫描时没人回 HERE，手机就找不到这台 iPad"
         assert not _mirrored("k10"), "WHOAMI 不该被当成对局包转发"
 
+    @pytest.mark.description('直接读 MainActivity 里的探针字面量再发一遍。手写一份「WHOAMI k10」会在手机改字面量时继续假绿。')
     def test_扫描用的是手机真正发出的那串字节(self, ipad, request):
         """Read the probe out of MainActivity instead of typing it here by hand.
 
@@ -278,17 +289,20 @@ class TestDropped:
                 pytest.fail("手机发的 %r（%d 字节）没换来 HERE：守护进程会把扫描包当杂包扔掉，"
                             "手机上只会看到「没有回应」" % (lit, len(lit.encode("utf-8"))))
 
+    @pytest.mark.description('OPEN 是控制包，不该进对局通道。转过去 RetroArch 会当成坏帧。')
     def test_开程序控制包不转发(self, ipad):
         line = _recv(ipad, b"OPEN RetroArch k11", "k11")
         assert line.split()[1] == "OPEN"
         assert not _mirrored("k11")
 
+    @pytest.mark.description('空包和半截包不许把守护弄崩。崩了之后，正常包也没人处理了。')
     def test_空包与半截包不崩(self, ipad):
         _send(ipad, b"")
         _send(ipad, b"DS4")
         line = _recv(ipad, b"DS4P 0 k12 00 K", "k12")
         assert line.split()[1] == "DS4P", "收到空包或半截包之后，后面的正常包没被处理：%s" % line
 
+    @pytest.mark.description('只有「GONE 」没有位号时记 IGNORE。当成真 GONE 会让界面收错卡。')
     def test_只有前缀没有正文的包不算数(self, ipad):
         # 手机不会发裸前缀，但真到了也不该当成一条 GONE：没有位号，界面收哪张卡都说不清
         _send(ipad, b"GONE ")
@@ -300,6 +314,7 @@ class TestDropped:
 @pytest.mark.epic("环回 · 异常与并发（medium）")
 @pytest.mark.story("异常输入")
 class TestNegative:
+    @pytest.mark.description('9000 已被别的进程占着时，要以退出码 3 报 already in use。静默起来等于手机一直发、没人收。')
     def test_端口被占时起不来(self, exe):
         # 手机那头最常见的现场故障：9000 已被别的进程占着，守护起不来、界面却一切正常。
         # 占位用不设 SO_REUSEADDR 的普通套接字，才模拟得出"别人先占了"。
@@ -315,6 +330,7 @@ class TestNegative:
             other.returncode, other.stderr.strip())
         assert "already in use" in other.stderr, "报错没说是端口被占：%s" % other.stderr.strip()
 
+    @pytest.mark.description('挂起期间不处理，恢复后把积压的补处理。缓冲被丢光时，用户松手后界面还在动。')
     def test_进程被挂起时包不处理恢复后接着处理(self, ipad):
         _suspend()
         try:
@@ -327,12 +343,14 @@ class TestNegative:
         assert line.split()[3] == "3", "恢复之后第一包就没处理：%s" % line
         assert "n02" in _log(), "挂起期间到达的包在恢复后没有补处理，UDP 缓冲被丢光了"
 
+    @pytest.mark.description('往没人听的端口发不报错，所以判据只能在对端。只看本端 send 成功会把「发出去了」当成「收到了」。')
     def test_没人监听的端口发出去也不报错(self):
         # UDP 不发回执：手机"发出去了"不等于"对面收到了"，所以判据必须在对端，不能只看本端 send 成功
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.sendto(b"DS4P 0 n04 00 K", ("127.0.0.1", 9))
         s.close()
 
+    @pytest.mark.description('换一个源地址也要收得到。按来源 IP 过滤会把跨网段的手机挡在外面。')
     def test_来源地址不是同网段也能收(self, ipad):
         # 守护不做网段过滤，"找不找得到"是扫描层的事；这条把边界钉在正确的层上
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -347,6 +365,7 @@ class TestNegative:
 @pytest.mark.epic("环回 · 异常与并发（medium）")
 @pytest.mark.story("并发连接")
 class TestConcurrent:
+    @pytest.mark.description('两路各十包交错发，位号不许串。串了就是两个人抢同一个槽。')
     def test_两把手柄同时按各记各自的位号(self, ipad):
         def fire(port, token):
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -372,6 +391,7 @@ class TestConcurrent:
 @pytest.mark.epic("环回 · 弱网（medium）")
 @pytest.mark.story("弱网")
 class TestWeakNetwork:
+    @pytest.mark.description('固定种子丢三成，剩下的每一包照常处理、位号不变。丢包不该让后面的包被判错。')
     def test_丢三成时剩下的每一包都照常处理(self, ipad):
         p = Proxy(ipad, drop=0.3, seed=11)
         try:
@@ -384,6 +404,7 @@ class TestWeakNetwork:
         assert 0 < len(got) < 20, "固定种子下应当既有丢也有到，实际到了 %d/20" % len(got)
         assert all(ln.split()[3] == "1" for ln in got), "丢包之后位号解析坏了：%s" % got[:3]
 
+    @pytest.mark.description('加了延迟与乱序之后，三类包仍各自分类。乱序被当成未知包，按键就时灵时不灵。')
     def test_乱序与延迟不改变每包的分类(self, ipad):
         p = Proxy(ipad, delay_ms=40, reorder=1.0, seed=12)
         try:
@@ -396,6 +417,7 @@ class TestWeakNetwork:
         got = {ln.split()[1] for ln in _log().splitlines() if ln.startswith("RECV") and "o0" in ln}
         assert {"NAME", "DS4P", "GONE"} <= got, "乱序到达后有的包丢了分类：%s" % got
 
+    @pytest.mark.description('重复包处理两次：去重不在守护层。这条钉住事实，免得有人以为这里会去重。')
     def test_重复包会被处理两次(self, ipad):
         p = Proxy(ipad, dup=1.0, seed=13)
         try:
@@ -406,6 +428,7 @@ class TestWeakNetwork:
         got = [ln for ln in _log().splitlines() if ln.startswith("RECV") and "d01" in ln]
         assert len(got) == 2, "重复的包处理了 %d 次；去重不在守护层，这条钉住这个事实" % len(got)
 
+    @pytest.mark.description('全丢时一条记录都不该有。有记录说明丢包判定根本没生效。')
     def test_全丢时守护一条都不记(self, ipad):
         p = Proxy(ipad, drop=1.0, seed=14)
         try:
@@ -421,11 +444,13 @@ class TestWeakNetwork:
 @pytest.mark.epic("环回 · 探针应答（medium）")
 @pytest.mark.story("探针应答")
 class TestProbeAnswer:
+    @pytest.mark.description('对外面回的 PONG 带旧位号时必须解析成 -1。认了就会拿错手柄的延迟去上色。')
     def test_应答位号对不上就不算收到(self, doctor):
         # 端口换过的手机回一个旧位号的 PONG；如果认了，HUD 会用错手柄的延时上色
         line = [ln for ln in doctor.splitlines() if ln.startswith("PONG_PARSED")][0]
         assert line.split()[1:] == ["3", "9", "-1", "-1"], "PONG 解析变了：%s" % line
 
+    @pytest.mark.description('延迟首次采样取实测值，之后按三七平滑。算错的话 HUD 上的数字会一直跳。')
     def test_延时首次采样取实测值之后按三七平滑(self, doctor):
         line = [ln for ln in doctor.splitlines() if ln.startswith("RTT_FIRST")][0]
         t = line.split()

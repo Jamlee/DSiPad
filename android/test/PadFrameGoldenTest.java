@@ -5,6 +5,7 @@ import com.jamlee.ds4ipad.test.Epic;
 import com.jamlee.ds4ipad.test.Feature;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -83,8 +84,9 @@ class PadFrameGoldenTest {
     }
 
     @Test
+    @Tag("opt-in")
     @EnabledIfSystemProperty(named = "golden.update", matches = "1")
-    @DisplayName("重新冻结基准（只在 -Dgolden.update=1 时跑）")
+    @DisplayName("重新冻结基准（只在 -PgoldenUpdate=1 时跑）")
     void 重新冻结() throws IOException {
         Path f = golden();
         Files.createDirectories(f.getParent());

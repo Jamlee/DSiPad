@@ -649,11 +649,20 @@ if level == "pre-release":
 report_error = None
 try:
     environment()
-    payload = testresults.merge(strict=True)
+    payload = testresults.merge(strict=True, level=level)
     agg = layer_rows()
     cases = sum(r["n"] for r in agg.values())
     skips = sum(r["skip"] for r in agg.values())
     print("\n结果 -> %s（%d 条，跳过 %d）" % (testresults.MERGED, cases, skips))
+    # 历史留档（flaky 与「从未失败」只能跨轮看）。配不上或写不进去都只是警告：
+    # 归档是旁证，不参与判定。
+    try:
+        import history
+        run_id = history.record()
+        if run_id:
+            print("   历史 -> %s（%s）" % (run_id, history.archive_dir()))
+    except Exception as e:                          # noqa: BLE001
+        print("   [WARN] 历史没记上：%s" % e)
     if payload.get("problems"):
         print("   结果校验发现 %d 个问题：" % len(payload["problems"]))
         for problem in payload["problems"][:12]:
