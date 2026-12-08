@@ -657,6 +657,10 @@ def swap_every_theme(pad):
     for key in keys:
         pad.pick(key)
         pad.waiting_for_theme(key, timeout=8)
+        # The model field flips first; the view layer follows on the next frame. Reading it
+        # once here caught the previous skin about one run in ten (galaxy reported "the screen
+        # still shows ink"), so wait for the view before believing it.
+        pad.wait_painted(key, timeout=8)
         seen = pad.repainted()
         _TILES[key] = (seen[0] if seen else None,
                        None if seen else "没写出 state.json（界面没重建）")
@@ -1000,6 +1004,21 @@ def phone_card_restored(phone):
         time.sleep(0.5)
     pytest.fail("点了「恢复」，卡片还是关着的（或者没有「关闭」按钮）：现在有 %r"
                 % [t for t, _, _ in phone.screen()])
+
+
+@when("首页上的卡片都是开着的")
+@then("首页上的卡片都是开着的")
+def phone_cards_open(phone):
+    """前置归一，不是结论：上一轮用例或手工点试可能把卡片留在「已关闭」，那张卡上既没有
+    「映射」也没有「关闭」，后面每一步都找不到按钮。先按「恢复」让它回到开着的状态。"""
+    if not phone.has(*_names("已关闭")):
+        return
+    if not phone.tap(*_names("恢复")):
+        pytest.fail("卡片停在「已关闭」，点不到「恢复」：现在有 %r"
+                    % [t for t, _, _ in phone.screen()])
+    if not phone.wait(*_names("关闭"), timeout=8):
+        pytest.fail("点了「恢复」，卡片还是关着的：现在有 %r"
+                    % [t for t, _, _ in phone.screen()])
 
 
 @when("关掉正在用的那支手柄")

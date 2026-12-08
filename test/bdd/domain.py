@@ -60,7 +60,14 @@ class Pad:
         if not D.app_running():
             pytest.skip(self._sleep("iPad 上的 App 起不来（锁屏时 iOS 会立刻挂起它），先把屏幕解锁再跑"))
         if WENT_BACKGROUND in self.log():
-            pytest.skip(self._sleep("iPad 锁着屏：App 刚起来就进后台，换肤轮询不会跑。解锁并保持亮屏后再跑"))
+            # A cold start never writes 回到前台, so this line on its own cannot tell a
+            # suspended app from one that SpringBoard put in the background for a moment
+            # after `uiopen` and then brought forward again -- which is what happens on a
+            # perfectly awake iPad, and it used to skip every scenario on one.
+            # The log heartbeat is the honest answer; ask it before blaming the screen.
+            if not D.app_awake(self.docs, self._mark):
+                pytest.skip(self._sleep("iPad 的画面睡了或被锁着：重启之后 App 不再写日志"
+                                        "（换肤轮询不会跑）。点亮屏幕、自动锁定设成永不，再跑"))
         return self
 
     @staticmethod

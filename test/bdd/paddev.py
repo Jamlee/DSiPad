@@ -278,6 +278,22 @@ def log_since(docs, mark="00:00:00", lines=400):
     return "\n".join(out)
 
 
+def app_awake(docs, mark, attempts=2, pause=8.0):
+    """True once the app has logged anything beyond going to the background.
+
+    The app probes the phone every 5 s and logs each probe, so a live log means a foreground
+    app. A suspended one writes nothing at all after 进入后台. Two attempts, not a tight loop:
+    each one costs an ssh round trip of 20-30 s on this iPad.
+    """
+    for i in range(attempts):
+        lines = [l for l in log_since(docs, mark, lines=80).splitlines() if l.strip()]
+        if any("进入后台" not in l for l in lines):
+            return True
+        if i + 1 < attempts:
+            time.sleep(pause)
+    return False
+
+
 def restart_app(docs, wait=9.0, timeout=90):
     ssh('killall -9 DsiPad 2>/dev/null; sleep 1; uiopen -b com.example.dsipad; sleep %d' % int(wait),
         timeout=timeout)
