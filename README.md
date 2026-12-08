@@ -1,6 +1,8 @@
 # DSiPad
 
-Use a PS4 / Xbox controller on a jailbroken iPad — no MFi pad.
+Use a PS4 / Xbox controller on a jailbroken old iPad — no MFi pad. An iPad mini 2 on iOS 12
+supports neither an Xbox pad nor a DualShock 4, which is why the pad pairs with the phone and every
+change is forwarded to the iPad.
 
 English | [简体中文](README.zh-CN.md)
 
@@ -35,9 +37,6 @@ Packet formats: [docs/protocol.md](docs/protocol.md).
 - Phone: Android 10+, no root. Tested on Android 10 (ColorOS V7.1, OPPO R17 Pro)
 - Pads: DualShock 4 (Bluetooth), Xbox wireless controller, Xbox 360 (USB OTG), any evdev pad
 - Network: same LAN, no internet
-
-An iPad mini 2 on iOS 12 supports neither an Xbox pad nor a DualShock 4. That is why the pad pairs
-with the phone and every change is forwarded to the iPad.
 
 ## Install
 

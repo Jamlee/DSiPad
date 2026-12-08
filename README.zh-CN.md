@@ -1,6 +1,6 @@
 # DSiPad
 
-用 PS4 / Xbox 手柄玩越狱 iPad 上的模拟器，不用买 MFi 手柄。
+用 PS4 / Xbox 手柄玩越狱 iPad 上的模拟器，不用买 MFi 手柄。iPad mini 2 跑 iOS 12 时，系统既不支持 Xbox 手柄，也不支持 DS（DualShock 4）；手柄只能配到手机上，输入转发进 iPad，这个方案存在的原因就在这里。
 
 [English](README.md) | 简体中文
 
@@ -35,9 +35,6 @@ Xbox 360 (USB) ─┘                     (守护进程)            └─▶ 90
 - 手机：Android 10+，不需要 root。实测机型 OPPO R17 Pro，ColorOS V7.1（Android 10）
 - 手柄：DS4（蓝牙）、Xbox 无线控制器、Xbox 360（USB OTG），任意 evdev 手柄
 - 网络：同一局域网，不需要外网
-
-iPad mini 2 跑 iOS 12 时，系统既不支持 Xbox 手柄，也不支持 DS（DualShock 4）；手柄只能配到手机上，
-输入转发进 iPad，这个方案存在的原因就在这里。
 
 ## 安装
 
