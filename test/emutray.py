@@ -159,6 +159,44 @@ def adb_devices():
             if "\t" in ln and ln.strip().endswith("device")]
 
 
+def android_of(serial):
+    """Android release and API level of a connected device, e.g. "10 (API 29)", or "".
+
+    The lab has one AVD per API level, and "tested on Android 8-11" is only worth writing down if
+    each result can be traced to the version it came from.
+    """
+    def prop(name):
+        r = subprocess.run([adb_exe(), "-s", serial, "shell", "getprop", name],
+                           capture_output=True, text=True, timeout=60)
+        return (r.stdout or "").strip()
+    rel, api = prop("ro.build.version.release"), prop("ro.build.version.sdk")
+    if not rel and not api:
+        return ""
+    return "%s (API %s)" % (rel or "?", api or "?")
+
+
+A11Y_SERVICE = "com.jamlee.ds4ipad/com.jamlee.ds4ipad.PadAccessibilityService"
+
+
+def enable_accessibility(serial):
+    """Turn the app's own accessibility service on, and say whether it stuck.
+
+    Half of the UI suite assumes the service is up: without it the virtual pad draws blank and
+    the pull gesture never arms, and both read as app bugs. A fresh AVD has nothing enabled
+    (``enabled_accessibility_services`` is ``null``), and one case in the suite switches the
+    service off on purpose and puts back whatever it found — so this is a lab precondition, set
+    before the run like the locale, not something a case may leave to chance.
+    """
+    for args in (("settings", "put", "secure", "enabled_accessibility_services", A11Y_SERVICE),
+                 ("settings", "put", "secure", "accessibility_enabled", "1")):
+        subprocess.run([adb_exe(), "-s", serial, "shell"] + list(args),
+                       capture_output=True, text=True, timeout=60)
+    r = subprocess.run([adb_exe(), "-s", serial, "shell", "settings", "get", "secure",
+                        "enabled_accessibility_services"],
+                       capture_output=True, text=True, timeout=60)
+    return A11Y_SERVICE in (r.stdout or "")
+
+
 def ensure(dev_id=None):
     """Boot the device if it is down, wait for it, and return (device record, adb serial).
 

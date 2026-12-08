@@ -82,11 +82,12 @@ public class VirtualPadTest {
         int y = (int) (h * 0.56f);
 
         Bitmap before = Screen.shot();
-        Bitmap pressed = pressAndShoot(x, y);
+        Bitmap pressed = pressAndShootUntilChange(x, y, before);
         release(x, y);
+        double seen = Screen.diff(before, pressed);
         assertTrue("按住 ○ 后画面几乎没变（变化 "
-                + String.format("%.4f", Screen.diff(before, pressed)) + "），按键没有按下反馈",
-                Screen.diff(before, pressed) > 0.0008);
+                + String.format("%.4f", seen) + "），按键没有按下反馈",
+                seen > 0.0008);
     }
 
     @Test
@@ -133,13 +134,26 @@ public class VirtualPadTest {
 
     // ---- 手势：按下不放，截完图再抬手 ----
 
-    private Bitmap pressAndShoot(int x, int y) {
+    /**
+     * 按住不放，一直截到画面确实变了为止，返回变化最大的那一张。
+     *
+     * 按下后的高亮是界面线程下一帧才画的，固定 sleep 280ms 在忙的时候会截到还没亮的帧，
+     * 于是同一份代码一次绿一次红。这里改成按住期间反复截图，给它最多 2 秒。
+     */
+    private Bitmap pressAndShootUntilChange(int x, int y, Bitmap before) {
         long t = SystemClock.uptimeMillis();
         MotionEvent e = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, y, 0);
         InstrumentationRegistry.getInstrumentation().sendPointerSync(e);
         e.recycle();
-        SystemClock.sleep(280);
-        return Screen.shot();
+        Bitmap best = Screen.shot();
+        double bestDiff = Screen.diff(before, best);
+        for (int i = 0; i < 8 && bestDiff <= 0.0008; i++) {
+            SystemClock.sleep(220);
+            Bitmap now = Screen.shot();
+            double d = Screen.diff(before, now);
+            if (d > bestDiff) { best = now; bestDiff = d; }
+        }
+        return best;
     }
 
     private Bitmap dragAndShoot(int x0, int y0, int x1, int y1) {

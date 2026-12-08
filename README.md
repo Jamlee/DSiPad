@@ -29,7 +29,8 @@ DS4 (Bluetooth)  ─┐
 Xbox 360 (USB)   ─┘                         (daemon)               └─▶ 9009 DsiPad UI
 ```
 
-Packet formats: [docs/protocol.md](docs/protocol.md).
+Packet formats: `protocol.json` (tokens and ports), `test/golden/pad_frame.txt` (bytes),
+`test/spec/proto.md` (what must hold).
 
 ## Requirements
 

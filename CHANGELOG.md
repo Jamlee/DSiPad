@@ -7,7 +7,20 @@ All notable changes to DSiPad are listed here. The format follows
 Versions start at 0.1.0, the first public release. That section lists everything up to it; later
 sections list only what changed since the one before.
 
-## [0.2.0] - 2026-12-05
+## [Unreleased]
+
+### Added
+
+- BDD suite `test/bdd/`: one Gherkin feature per user-visible interaction, steps driving real hardware over `plink`/`adb`, wired into the pre-release gate.
+
+### Fixed
+
+- iPad theme index is stored in `Documents/dsipad.theme` as well as defaults. `NSUserDefaults` does not persist on this device, so a picked theme was read back as the old one and the background never followed the pick.
+- Rebuilding the root screen after a theme or language change goes through one `PadVC rebuildRoot` path instead of each caller's own window lookup. A second pick used to land on a controller that no longer owned a window: the index was saved, the screen was not repainted, which is what "switched the theme, the background stayed" looked like. Retired controllers now invalidate their timers in `dealloc`.
+- The device table (and with it the phone IPs) survives an in-process rebuild, so a second pick still knows where to send `THEME`. It is only seeded once per launch.
+- A phone that was in the background when the theme changed asks `THEME?` on return and the iPad answers with the current key, so both ends meet again without a restart.
+
+## [0.2.0-beta.1] - 2026-12-06
 
 ### Added
 
@@ -22,7 +35,7 @@ sections list only what changed since the one before.
 - Sticks are arcade 8-way with no easing. Dead zone raised to 0.35, so release and drift produce no direction.
 - Scan survives the lock screen and keeps the slot; OPPO phantom pads filtered out; the reply now carries iPad model and OS version.
 - `protocol.json` is the single source for ports and wire tokens; theme images are generated from one source per theme.
-- Tests and gate: every script rewritten in Python, JUnit 5 plus behaviour scenarios on the Java side, one Allure report; three gate levels, pre-commit / pre-push / pre-release; GitHub Actions runs pre-commit and publishes the report.
+- Tests and gate: every script rewritten in Python, JUnit 5 plus behaviour scenarios on the Java side, one behaviour report; three gate levels, pre-commit / pre-push / pre-release; GitHub Actions runs pre-commit and publishes the report.
 - Device suites: an APK is reinstalled only when its sha256 differs from the installed one, and when ColorOS refuses `adb install` the script installs through the phone's own file manager, so no lock-screen password is involved. `gradlew deviceTest` is the single command for the loop. The PING case is budgeted against the link's measured ICMP floor instead of a fixed 200 ms.
 - The device UI suite is bound to one phone model, OPPO R17 Pro `PBDM00` on ColorOS 13: the installer drives that ROM's screens, so any other model exits 2 with the reason instead of tapping blind. `docs/build.md` gives the by-hand route for another phone.
 

@@ -36,6 +36,7 @@ public class MapActivity extends Activity {
             "L3", "R3", "START", "SELECT"};
 
     private int pad;
+    private int tab;                 /* 0 mapping, 1 combos: the probe reports it, BDD reads it */
     private Cfg cfg;
     private final int[] cur = new int[12];
     private final Sym.Chip[] vals = new Sym.Chip[12];
@@ -130,6 +131,17 @@ public class MapActivity extends Activity {
 
         setContentView(page);
         refreshMacroRows();
+        report(false);
+    }
+
+    /** 把这页现在的状态写进 files/page.json：这一页画在画布上，读不到无障碍树，测试只能看这里。 */
+    private void report(boolean saved) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 12; i++) {
+            if (i > 0) sb.append(',');
+            sb.append(cur[i]);
+        }
+        Probe.page(this, "map", tab, sb.toString(), saved);
     }
 
     /* ---------------- 标签栏 ---------------- */
@@ -174,6 +186,7 @@ public class MapActivity extends Activity {
     }
 
     private void switchTab(int i) {
+        tab = i;
         boolean map = i == 0;
         vMap.setVisibility(map ? View.VISIBLE : View.GONE);
         vMacro.setVisibility(map ? View.GONE : View.VISIBLE);
@@ -182,6 +195,7 @@ public class MapActivity extends Activity {
         tabMacro.setTextColor(map ? Ui.SUB : Ui.ON_ACCENT);
         tabMacro.setBackground(map ? Ui.round(Ui.CARD, 19, this) : Ui.accent(this, 19));
         if (!map) refreshMacroRows();
+        report(false);
     }
 
     /* ---------------- 按钮映射 ---------------- */
@@ -514,6 +528,7 @@ public class MapActivity extends Activity {
                     vals[i].setText(NAMES[target]);
                     vals[i].setAccent(true);
                     d.dismiss();
+                    report(false);
                 }
             });
             GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
@@ -554,6 +569,7 @@ public class MapActivity extends Activity {
             sb.append(cur[i]);
         }
         cfg.setMap(pad, sb.toString());
+        report(true);
         /* 先让「已保存」亮一下再退：原来写完立刻 finish，这个 chip 永远没人看得到，
            反而一直在页面上挂着 */
         if (saveChip != null) saveChip.setVisibility(View.VISIBLE);

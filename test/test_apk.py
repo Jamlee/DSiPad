@@ -1,6 +1,6 @@
 # 产物校验：编出来的 apk 是不是这一版、有没有签名。
 #
-#   python -m pytest test\test_apk.py --alluredir android\out\allure-results
+#   python -m pytest test\test_apk.py
 #
 # 只在 pre-release 档跑（要先构建）。没构建就 skip，说清缺什么。
 
@@ -10,7 +10,6 @@ import re
 import subprocess
 from pathlib import Path
 
-import allure
 import pytest
 
 import localenv
@@ -34,7 +33,7 @@ def cmdline(path, *args):
     return [p, *args]
 
 ROOT = Path(__file__).resolve().parent.parent
-APK = ROOT / "android" / "out" / "DSiPad.apk"
+APK = ROOT / "out" / "DSiPad.apk"
 CFG = json.loads((ROOT / "test" / "contract.json").read_text(encoding="utf-8"))
 LOCAL = localenv.load()
 SDK = Path(LOCAL.get("sdk") or os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or "")
@@ -60,35 +59,35 @@ def badging(apk):
     return m.group(1), int(m.group(2)), m.group(3)
 
 
-@allure.epic("交付质量")
-@allure.feature("安装包")
-@allure.suite("产物校验")
-@allure.title("包名是 com.jamlee.ds4ipad")
-@allure.description("包名必须是 com.jamlee.ds4ipad，改了会变成两个 App 并存、旧数据全丢。")
-@allure.description("包名必须是 com.jamlee.ds4ipad，改了会变成两个 App 并存、旧数据全丢。")
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("安装包")
+@pytest.mark.suite("产物校验")
+@pytest.mark.title("包名是 com.jamlee.ds4ipad")
+@pytest.mark.description("包名必须是 com.jamlee.ds4ipad，改了会变成两个 App 并存、旧数据全丢。")
+@pytest.mark.description("包名必须是 com.jamlee.ds4ipad，改了会变成两个 App 并存、旧数据全丢。")
 def test_包名是com_jamlee_ds4ipad(badging):
     name = badging[0]
     assert name == "com.jamlee.ds4ipad", "包名是 %s" % name
 
 
-@allure.epic("交付质量")
-@allure.feature("安装包")
-@allure.suite("产物校验")
-@allure.title("版本号与登记一致")
-@allure.description("编出来的 APK 里的版本号要和登记表一致，防止「以为发了新版其实还是旧包」。")
-@allure.description("编出来的 APK 里的版本号要和登记表一致，防止「以为发了新版其实还是旧包」。")
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("安装包")
+@pytest.mark.suite("产物校验")
+@pytest.mark.title("版本号与登记一致")
+@pytest.mark.description("编出来的 APK 里的版本号要和登记表一致，防止「以为发了新版其实还是旧包」。")
+@pytest.mark.description("编出来的 APK 里的版本号要和登记表一致，防止「以为发了新版其实还是旧包」。")
 def test_版本号与登记一致(badging):
     _, code, vname = badging
     assert vname == CFG["version"]["name"], "versionName %s ≠ %s" % (vname, CFG["version"]["name"])
     assert code == int(CFG["version"]["code"]), "versionCode %d ≠ %d" % (code, CFG["version"]["code"])
 
 
-@allure.epic("交付质量")
-@allure.feature("安装包")
-@allure.suite("产物校验")
-@allure.title("已签名")
-@allure.description("apksigner verify 通过才装得上；签名不对的表现是安装时一句「应用未安装」。")
-@allure.description("apksigner verify 通过才装得上；签名不对的表现是安装时一句「应用未安装」。")
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("安装包")
+@pytest.mark.suite("产物校验")
+@pytest.mark.title("已签名")
+@pytest.mark.description("apksigner verify 通过才装得上；签名不对的表现是安装时一句「应用未安装」。")
+@pytest.mark.description("apksigner verify 通过才装得上；签名不对的表现是安装时一句「应用未安装」。")
 def test_已签名(apk):
     signer = tool(BT, "apksigner")
     if not signer.exists():

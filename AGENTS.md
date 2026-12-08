@@ -32,7 +32,8 @@ Ports and wire tokens have exactly one source, `protocol.json`, generated into b
   Multi-line commands go in a fenced block with the language set.
 - **Protocol changes:** edit `protocol.json`, run `python test/gen_proto.py`, then change both
   sides. Ids must mean the same thing on both.
-- `docs/protocol.md` describes current behaviour only, never plans.
+- The wire is described by `protocol.json` (tokens), `test/golden/pad_frame.txt` (bytes) and the
+  cases that assert them. There is no prose copy to drift.
 
 ## Commands
 
@@ -42,18 +43,15 @@ Toolchain setup is in `docs/build.md`. Machine paths go in `AGENTS.local.md`.
 # static checks + JVM unit cases, no device
 python test\gate.py --level pre-commit
 
-# + APK build -> android\out\DSiPad.apk
+# + APK build -> out\DSiPad.apk
 python test\gate.py --level pre-push
 
 # + artefacts, device suites, archive, report
 python test\gate.py --level pre-release
 
-# and open the report (Allure serves it; file:// renders blank)
-python test\gate.py --level pre-commit --open
-
-# one suite alone; the gate builds the report from the same directory
-python -m pytest test\test_contract.py --alluredir android\out\allure-results
-python -m pytest test\test_device.py   --alluredir android\out\allure-results
+# one suite alone; the gate counts the same merged results
+python -m pytest test\test_contract.py
+python -m pytest test\test_device.py
 
 # after editing protocol.json
 python test\gen_proto.py
@@ -61,23 +59,71 @@ python test\gen_proto.py
 
 | Level | Runs | Time |
 |---|---|---|
-| `pre-commit` | static checks, compile, unit and behaviour cases | ~15 s |
-| `pre-push` | + APK build and artefact checks | ~25 s |
-| `pre-release` | + device suites, archive, report | ~60 s |
+| `pre-commit` | static checks, compile, unit and behaviour cases | ~1 min |
+| `pre-push` | + APK build and artefact checks | ~1.5 min |
+| `pre-release` | + device suites, archive, report | ~25 min |
 
 `fast`, `push` and `release` are the old names and still work.
 
+## Release stages
+
+Versions are SemVer 2.0.0: `0.2.0-beta.1`, not `0.2.0beta1`. `test/contract.json` is the only place
+the number is written; the manifest and `build.gradle` are checked against it, and every artefact
+takes its own `versionCode` — a beta does not reuse the code of the build before it.
+
+| Stage | Who runs it | To move on |
+|---|---|---|
+| alpha | my machine only | `--level pre-commit`; starts, does not crash |
+| beta | handed to other people | `--level pre-push`; feature-complete, known issues listed, core paths work |
+| rc | code frozen | `--level pre-release` on the phone; blockers only, no features |
+| release | the rc artefact | promote it, do not rebuild |
+
+The stage rule comes from Humble & Farley, *Continuous Delivery* (2010): a deployment pipeline, and
+"build once, deploy many". An rc that passes is published as it is — rebuilding means the file users
+get was never the one that was tested.
+
+alpha and beta go up as GitHub Pre-releases, so `releases/latest` keeps pointing at the last stable
+version.
+
+One bump touches all of these, in the same commit: `test/contract.json`, `android/app/AndroidManifest.xml`,
+`android/app/build.gradle`, `CHANGELOG.md`, the `dpkg -i dsipad_<version>_iphoneos-arm.deb` line in
+`README.md`, `README.zh-CN.md`, `docs/INSTALL.md` and `docs/INSTALL.zh-CN.md`, and the version label
+plus download link on both site pages. The gate checks the manifest and the deb names in those docs;
+`scripts/build_deb.py` takes its default version from `contract.json`.
+
+## Site
+
+`site/`, published to Cloudflare Pages as `dsipad`, live at <https://dsipad.pages.dev/>.
+
+```powershell
+npx wrangler pages deploy site --project-name dsipad --branch main --commit-dirty=true
+```
+
+Two pages, `site/index.html` and `site/zh/index.html`, changed in the same edit. Rules that hold for
+any project page — no "what's new" section, version label matching the download, deploy needs a
+go-ahead — live in the shared spec (《AI 共用项目规范》, section 网站), not here.
+
 ## Tests
 
-Taken from *Software Engineering at Google*, chapters 11–14. Nothing here is our own invention.
+Sizes are named after *Software Engineering at Google* chapters 11–14; where a case falls is our
+own boundary (see "Report"), decided by what it needs to run.
 
-| Layer | Covers | Where |
+| Size | Covers | Where |
 |---|---|---|
-| Unit | one function or class, plus static checks (ports, versions, image sizes) | `android/test/*Test.java`, `test/test_contract.py` |
-| Integration | capture → encode → dispatch → HUD state machine, fake clock and transport | `android/test/BehaviorTest.java` |
-| End-to-end | real phone, real iPad, real RetroArch | `test/test_device.py`, `test/device_ui.py` |
-| End-to-end (lab) | emulator booted over its API, real APK, no ColorOS in the way | `test/test_emulator.py`, `android/app/appTest` |
-| Manual | HUD placement, numbers, colours, dragging | release checklist |
+| small | one function or class, plus static checks (ports, versions, image sizes) | `android/test/*Test.java`, `test/test_contract.py` |
+| small | the iPad's own arithmetic and string work, compiled and run on a Mac (device as fallback) | `ios/test/LogicTest.m` over `test/test_ipad_small.py` |
+| small | one interaction on one machine: theme switch, background repaint, restart persistence, all 13 skins repaint with their own art | `test/bdd/features/theme_local.feature` |
+| small | settings on the iPad alone: the gear opens the page, the language segment rebuilds and persists | `test/bdd/features/settings_local.feature` |
+| small | settings on the iPad alone: the relay switch survives a round trip, "clear" drops the event stream to zero, "close" really closes | `test/bdd/features/settings_more.feature` |
+| small | the phone's own screen: the port dialog lists P1–P4 and applies a pick, the blackout layer blocks taps and exits on a 2 s hold, the skin page repaints and goes back to default, a virtual pad comes and goes, the settings page and its log page open and return, the mapping page switches tabs and saves (or drops) an edit, a card closes and is restored, tapping a card promotes it | `test/bdd/features/phone_ui.feature` |
+| medium | module behaviour with the transport faked: report cadence, frame cadence, "nothing sent when unbound" | `android/test/HelloBeaconTest.java`, `FrameCadenceTest.java` |
+| medium | two machines: the theme reaches the phone, a cold-started or restarted end is re-adopted through HELLO, a pick made in the background is caught up | `test/bdd/features/theme_cross.feature` |
+| medium | two machines: a card turns grey when the phone app dies, lights up again when it is back, and only an already-offline card can be thrown away with its ✕ | `test/bdd/features/devices_cross.feature` |
+| medium | two machines: reset drops the link (and stops sending), the scan finds the iPad again and binds it | `test/bdd/features/phone_cross.feature` |
+| medium | package installs and boots on the lab AVD | `test/test_emulator.py`, `test/test_apk.py` |
+| large | the hardware answers: daemon alive, port replies, the phone runs this build | `test/test_device.py` |
+| large | pixels and texts on a real screen | `test/device_ui.py`, `android/app/appTest` |
+| manual | HUD placement, numbers, colours, dragging | release checklist |
 
 What the cases follow:
 
@@ -85,9 +131,13 @@ What the cases follow:
 - Assert state, not interactions: the bytes sent and the HUD state, not "called twice" (ch. 12).
 - Real > fake > stub > interaction check. Transport and clock get fakes, never mocks (ch. 13).
   A fake follows the real wire format and has its own cases.
+- The wire has exactly one seam: `core/Transport`. Anything that "decides to send" (a frame every
+  200 ms, a HELLO every 5 s, a GONE when a port moves) is a pure class that takes a `Transport`
+  and a timestamp, so its behaviour is a JVM case, not a bench session. `PadBus` only supplies the
+  real UDP implementation and the clock.
 - No loops, no conditionals inside a case. Eight directions is eight cases. DAMP over DRY (ch. 11, 12).
 - The name is the claim; the failure message shows expected and actual (ch. 12).
-- Every case carries a description (`@Doc` in Java, `@allure.description` in Python): premise,
+- Every case carries a description (`@Doc` in Java, `@pytest.mark.description` in Python): premise,
   expectation, consequence.
 - Each case is self-contained: no ordering, no shared state (ch. 11).
 - Refactoring does not change tests. A bug fix adds a regression case naming the symptom (ch. 12).
@@ -95,6 +145,43 @@ What the cases follow:
 - Two controllers at once are separated by `deviceId`, never merged.
 - No coverage threshold (ch. 11). No cases written to hit a ratio.
 - A missing device is a SKIP with the reason. Manual checks are manual. Neither is a pass.
+- Every interactive feature gets a BDD scenario in `test/bdd/features/`, phrased as the user sees
+  it ("pick a theme, the background follows"), steps driving real hardware over `plink`/`adb`.
+  Steps speak in verbs (`pad.pick`, `phone.applied`); the vocabulary lives in `test/bdd/domain.py`,
+  the device plumbing in `test/bdd/paddev.py`. No step builds a command string or greps a log line
+  by hand, and log wording a scenario depends on is a constant in `domain.py`.
+- Both ends expose a probe for tests: `Documents/state.json` on the iPad and `files/state.json` on
+  the phone (read over adb as `run-as com.jamlee.ds4ipad cat files/state.json`), fields
+  `theme` / `themeIdx` / `bg` / `langMode` / `source` / `ts` / `devices` / `phoneIps`, plus the
+  view-layer pair `renderedTheme` / `cardGrey` — model fields say what the app decided, these two
+  say what the screen was actually built with. Field names
+  are a contract: change them together with `test/bdd/domain.py`, and `test/test_contract.py`
+  fails when the two sides disagree. Logs stay for people; tests read
+  the probe. `phoneIps` is the list of Android handsets that checked in over `HELLO`; a theme key
+  goes to those as well as to the registered pads, otherwise a freshly restarted iPad has an empty
+  device table and reports "THEME not sent".
+  A behaviour that only lives in a unit case leaves regressions like "iPad switched, the phone did
+  not follow" free to come back.
+- The iPad has no test target (no Mac, no Xcode), so a scenario reaches its buttons through a
+  self-tap hook instead of a pointer: it drops `Documents/tap.json` (`{"id":"<identifier>"}`), the
+  app reads it on its 3 s tick, finds the view by `accessibilityIdentifier`, converts the centre into
+  window coordinates, `hitTest`s to prove nothing covers it, and calls
+  `sendActionsForControlEvents:`. It writes `Documents/tap.out.json` — `found`, `landed`, `sent`,
+  `point`, `topmost`, `topParent`, and, after the sheet has had time to settle, `modal` and `theme`.
+  `found:0` means the name is wrong; `landed:false` means something sits on top; `sent:false` means
+  the tap never happened. The search roots at the **topmost presented controller**, because the theme
+  sheet is a full-screen modal and the pad's own view is out of the window while it is up.
+  Identifiers in use: `themeBtn`, `gear`, `tile:<themeKey>`. A new interactive control gets one when
+  its scenario is written; identifiers carry no layout meaning, so re-laying out the top bar does not
+  break a scenario.
+- The iPad has no Xcode project, so its small cases are plain Objective-C:
+  `ios/DsiPad/dslogic.h` holds the pure decisions as `static inline` (theme index from the saved
+  text, key lookup, the probe's `bg` field, language mode, theme recipients), the app and
+  `ios/test/LogicTest.m` compile the same header, and `test/test_ipad_small.py` compiles and runs
+  it on the Mac over SSH (keys under `mac.*` in `AGENTS.local.md`). Nothing here touches the iPad;
+  with no Mac answering the cases skip with that reason. Cases compile as a host binary because
+  there is no test target to build — if the app ever gets an Xcode project, move them into XCTest
+  rather than keeping both.
 
 Book: <https://qiangmzsx.github.io/Software-Engineering-at-Google/>
 
@@ -113,44 +200,73 @@ those cases skip.
   or eighteen cases go red for a reason that has nothing to do with the code.
 - `device_ui.py` stays phone-only. Its tap targets are one ROM's screens, and an emulator is not
   that ROM. The suite says so and exits 2.
-- A full run on the lab AVDs lands at 20–21 of 23, and the misses cluster: the accessibility
+- A full run on the lab AVDs never comes out clean, and the misses cluster: the accessibility
   prompt covers the first screen after a reinstall, the immersive insets do not read like the
-  phone's, and the pull gesture does not arm reliably. `test/emulator_matrix.py` runs the suite
-  across the AVDs and writes `android/out/emulator-matrix.json`. Treat the lab as a smoke and
-  version sweep, not as the release verdict — that stays with the phone.
+  phone's, and the pull gesture does not arm reliably. Treat the lab as a smoke and version
+  sweep, not as the release verdict — that stays with the phone.
 
 ## Report
 
-Two adapters write into `android/out/allure-results` (`allure-junit5`, `allure-pytest`), and the
-Allure CLI generates `android/out/allure-report`. We do not draw HTML or reskin it.
+Every runner writes one format, `test-results/v1`: one JSON object per line under
+`out/test-results/*.jsonl`. JUnit 5 writes through `JvmResults`, pytest through
+`test/conftest.py`, and the device scripts write their own file. `gate.py` merges them into
+`merged.json` and validates every row. No runner owns a private format and no second report is
+generated.
 
-Four views, `auto` means nothing to maintain:
+A record carries `id`, `case_id`, `name`, `title`, `description`, `status`, `duration_ms`, `layer`,
+`mounts`, `labels`, `behaviors`, `scenarios`, `skip_reason`, `attempt`, `error` and `source`.
+`status` is `passed / failed / skipped / pending`; a skipped row must carry `skip_reason`.
+`case_id` is stable across runs and unique within one run, `id` names one execution. The merge is
+strict: a malformed row, a duplicate id or a suite id missing from `test/behaviors.json` stops
+the gate instead of being filtered out.
 
-| View | Source |
-|---|---|
-| Suites | test class or file, auto |
-| Behaviors | `@Epic` / `@Feature` labels, must be explicit |
-| Categories | `test/allure/categories.json`, copied in by `gate.py` |
-| Packages, Timeline | auto |
+Suite coverage reads `merged.json`. `test/behaviors.json` declares each test suite (id, name,
+level, `decision`, optional `stage`, and the label values that join it); `test/behaviors.py` counts
+cases per suite; `gate.py` prints the judgement to the console. Cases are never
+listed by name: one joins by carrying a key as `epic`, `feature`, `story`, `suite` or `sub_suite`,
+or an explicit `behavior` label equal to the id (the field name is legacy; its value is a suite id).
+`decision` is `test` (needs a case), `accept` (decided not to) or `blocked` (waiting on hardware);
+a `stage` later than the running gate is reported as `本阶段未执行`, not as a gap. Only `test` gaps
+fail `pre-release`, because lower levels never run the device layers. The report is automated only:
+manual checks are not a row and never count as a pass.
 
-Business labels — change them here when features change, do not invent a fifth naming scheme:
+There is one human-facing output: the `== 自动化测试 ==` block `gate.py` prints. No file, no HTML
+page, no report framework. If a reader wants detail, `merged.json` is the detail.
 
-| Epic | Feature |
-|---|---|
-| Input | stick, key bitmap, key dedupe |
-| Protocol | iPad packets |
-| Behaviour | combos, stick, dual delivery, theme sync, keepalive |
-| Delivery | cross-side consistency, APK |
-| Device | device reply, UI cases |
+`layer` records what a case needs to run. It is a sort key, not a coverage claim.
 
-Categories are ordered, first match wins: cross-side drift, environment absent, device absent
-(skipped, not a pass), behaviour mismatch as fallback.
+| layer | Size | What runs there | Fake allowed |
+|---|---|---|---|
+| `unit` | small | JVM cases in `android/test/*.java`, no Android, no socket | yes, in memory |
+| `contract` | small | `test/test_contract.py`, generated artefacts and contrast | n/a |
+| `loopback` | medium | `test/test_fakeipad.py`, the daemon's receive path against a fake socket | yes, the socket |
+| `bdd-single` | small | one device, one side of the wire, `-m small` | device only |
+| `bdd-module` | medium | JVM cases whose `@Epic` is a `BDD · ` layer: a `Transport` fake stands in for UDP | yes, the wire |
+| `bdd-cross` | medium | two devices, real packets, `-m medium` | no, the wire is the subject |
+| `device-emulator` | medium | AVD boots, package install, cold start | AVD, not a phone |
+| `device-real` | large | iPad daemon, port answers, phone version | no |
+| `build` | medium | APK package and version checks | n/a |
+| `ui` | large | 23 device UI cases, texts and layout | no, pixels are the subject |
 
-`gate.py` writes `environment.properties`, which fills the Environment panel. A skip is always
-recorded as skipped, never as passed.
+`suite` is the machine (`iPad 12.5.8`, `PBDM00 / 10 (API 29) / <serial>`,
+`Android 8.0.0 (API 26)`), and every case also carries a `device` parameter. `test/conftest.py`
+maps a pytest module to its layer, `test/bdd/conftest.py` sets `bdd-single` or `bdd-cross`,
+`JvmResults` derives the layer from `@Epic`, and the device scripts write it directly. Moving a
+case between layers means moving the annotation or marker in the case, not editing `gate.py`.
 
-CI is `.github/workflows/test.yml`: Ubuntu, `--level pre-commit`, report to gh-pages. Device suites
-never run there.
+The size names come from *Software Engineering at Google*, but the boundary here is our own
+(project-defined): a case is small when it needs no device or exactly one, medium when it needs
+two machines or a lab AVD, large when it asserts on pixels or on a device that has to be physical.
+Google would file `bdd-single` as medium, since it still opens a socket to real hardware; the label
+says "one machine", not "hermetic".
+
+A skip is always recorded as skipped, never as passed. `gate.py` writes
+`out/test-results/run.json` for the run's own metadata.
+
+CI is `.github/workflows/test.yml`: Ubuntu, `--level pre-commit`, report to gh-pages. A second job
+boots API 31 / 33 / 34 / 35 / 36 emulators and runs `InstallSmokeTest` only — package, version,
+debuggable — because that is what an API bump breaks; the interaction cases need real hardware.
+Real-device suites never run there.
 
 The device UI suite runs on one phone: OPPO R17 Pro, `PBDM00`, ColorOS V7.1 (Android 10). Its
 installer taps that ROM's own screens, so any other model or ColorOS build exits 2 with a message
@@ -188,10 +304,14 @@ ios/devices.h              generated, do not hand-edit
 assets/themes/             theme sources: <key>.android.jpg, <key>.ios.jpg
 test/                      gate.py, test_contract.py, test_device.py, test_apk.py, device_ui.py,
                            install_apks.py, localenv.py, emutray.py, test_emulator.py
+site/                      landing page, en and zh; published with wrangler, see Site
 dist/v<version>/           release archive
 ```
 
 Themes: edit `assets/themes/` and run `python scripts/make_themes.py`. Never edit the generated images.
+`ios/DsiPad/build.sh` installs `assets/*.jpg` together with the binary, so the art on the iPad and
+the code that names it come from one build; installing the binary alone leaves the previous art in
+the bundle and picking a theme changes the colours but not the painting.
 
 ## Product behaviour
 
@@ -202,3 +322,6 @@ Themes: edit `assets/themes/` and run `python scripts/make_themes.py`. Never edi
 - Android UI uses plain text buttons, no borders, no fills.
 - There is no start or stop. Muting a slot is labelled `P空` ("slot unused", the literal UI text). Before an address is bound, not one
   packet may leave the phone.
+
+
+

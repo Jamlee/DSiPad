@@ -1,16 +1,16 @@
 #!/bin/sh
-# 在越狱 iPad 本机上编译并安装 DsiPad（Chimera 自带 clang / ldid / iPhoneOS.sdk）。
-# 用法：sh build.sh            编译 + 安装 + 重启
-#      sh build.sh compile    只编译出 DsiPad.new
+# Build and install DsiPad on the jailbroken iPad itself (Chimera ships clang / ldid / iPhoneOS.sdk).
+# Usage: sh build.sh            compile + install + restart
+#        sh build.sh compile    build DsiPad.new only
 set -e
 cd "$(dirname "$0")"
 
 APP=/Applications/DsiPad.app
 
-[ -f ../proto.h ] && cp -f ../proto.h .       # 生成物在 ios/proto.h，编译目录要有一份
-[ -f ../devices.h ] && cp -f ../devices.h .   # 机型名映射表，同上
+[ -f ../proto.h ] && cp -f ../proto.h .       # generated file lives in ios/proto.h, the compiler needs a copy
+[ -f ../devices.h ] && cp -f ../devices.h .   # device name table, same reason
 
-echo "== 编译 =="
+echo "== compile =="
 clang -fobjc-arc \
       -isysroot /usr/share/SDKs/iPhoneOS.sdk \
       -target arm64-apple-ios12.0 \
@@ -19,12 +19,15 @@ clang -fobjc-arc \
 
 [ "$1" = "compile" ] && { echo "ok -> DsiPad.new"; exit 0; }
 
-echo "== 安装 =="
+echo "== install =="
 killall DsiPad 2>/dev/null || true
 cp DsiPad.new "$APP/DsiPad"
+# Ship the theme art with the binary. Copying only the binary leaves whatever bg_*.jpg the last
+# install put there, and then picking a theme changes the colours but not the painting.
+cp -f assets/*.jpg "$APP/"
 ldid -S "$APP/DsiPad"
 uiopen -b com.example.dsipad
 
-echo "== 启动 =="
+echo "== start =="
 sleep 3
-ps ax | grep '[D]siPad' | head -2 || echo "没起来，看 Documents/dsipad.log"
+ps ax | grep '[D]siPad' | head -2 || echo "not running, see Documents/dsipad.log"

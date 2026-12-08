@@ -1,12 +1,13 @@
 import com.jamlee.ds4ipad.core.Stick8;
 
-import io.qameta.allure.Description;
-import io.qameta.allure.Epic;
-import io.qameta.allure.Feature;
+import com.jamlee.ds4ipad.test.Description;
+import com.jamlee.ds4ipad.test.Epic;
+import com.jamlee.ds4ipad.test.Feature;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
@@ -19,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * 期望/实际都写进断言的失败信息里 —— 只写 ok 看不出这条到底验了什么。
  */
 @DisplayName("摇杆八方向")
-@Epic("输入")
+@Epic("单元 · 纯计算（small）")
 @Feature("摇杆")
 class Stick8Test {
 
@@ -221,5 +222,20 @@ class Stick8Test {
     @Description("0.4 在 0..1 中间，不能被改动。失败会怎样：扳机的线性没了，按一半变成全按或全松。")
     void clampKeepsRange() {
         assertEquals(0.4f, Stick8.clamp01(0.4f), 1e-6f, "量程内的值应原样返回");
+    }
+
+    @Test
+    @DisplayName("推到超出 -1 的极端值先裁回来")
+    @Description("摇杆原始值可能超出 -1（刚插上去的瞬间、校准偏了的手柄）；不先裁就会算出一个不存在的方向。")
+    void clampsBeyondMinusOne() {
+        float[] out = new float[2];
+        Stick8.map(-3f, -3f, out);
+        assertArrayEquals(new float[]{-1f, -1f}, out, 0.001f);
+        Stick8.map(3f, 3f, out);
+        assertArrayEquals(new float[]{1f, 1f}, out, 0.001f);
+        Stick8.map(-3f, 0f, out);
+        assertArrayEquals(new float[]{-1f, 0f}, out, 0.001f);
+        Stick8.map(0f, 0f, out);
+        assertArrayEquals(new float[]{0f, 0f}, out, 0.001f);
     }
 }

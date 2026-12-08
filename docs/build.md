@@ -4,7 +4,7 @@ Gradle builds Android. Python only drives the gate.
 
 ## Setup
 
-Install `pytest`, `allure-pytest`, JDK 17+ and Android SDK `platforms;android-36`. Gradle needs
+Install `pytest`, JDK 17+ and Android SDK `platforms;android-36`. Gradle needs
 JDK 17+, but the code still targets Java 8, so no JDK 8 is required.
 
 Paths go in `AGENTS.local.md` at the repo root. It is gitignored and `test/localenv.py` reads the
@@ -16,14 +16,13 @@ sdk = C:\Users\me\AppData\Local\Android\Sdk
 ```
 
 `java_home_gradle` wins over `JAVA_HOME`, which often points at an older JDK. `ANDROID_HOME` and
-`ANDROID_SDK_ROOT` work too. Dependencies resolve through Gradle; `gate.py` downloads the Allure CLI
-into `android/out/lib/`.
+`ANDROID_SDK_ROOT` work too. Dependencies resolve through Gradle and `test/requirements.txt`.
 
 ## Build
 
 ```sh
-python test/gate.py --level pre-commit    # static checks + 71 unit cases, ~15s
-python test/gate.py --level pre-push      # + APK in android/out/DSiPad.apk
+python test/gate.py --level pre-commit    # static checks + unit and behaviour cases, ~20s
+python test/gate.py --level pre-push      # + APK in out/DSiPad.apk
 python test/gate.py --level pre-release   # + artefacts, device, archive
 ```
 
@@ -118,12 +117,12 @@ run, so the next run is at worst an upgrade over adb, the one path the ROM allow
 ## Report
 
 ```sh
-python test/gate.py --level pre-commit --open
+python test/gate.py --level pre-commit
 ```
 
-`gate.py` turns `android/out/allure-results` into `android/out/allure-report/`. Four views: Suites
-and Packages are automatic, Behaviors comes from `@Epic`/`@Feature`, Categories from
-`test/allure/categories.json`. On a green run Categories is empty.
+`gate.py` merges every writer's `*.jsonl` under `out/test-results` into `merged.json`,
+matches each case to its suite, and prints the judgement. A suite
+mounts cases through the labels declared in `test/behaviors.json`.
 
 ## Problems
 
@@ -132,7 +131,7 @@ and Packages are automatic, Behaviors comes from `@Epic`/`@Feature`, Categories 
 | `Gradle requires JVM 17 or later` | set `java_home_gradle` in `AGENTS.local.md`, and `JAVA_HOME` for a hand-run Gradle |
 | `Could not unzip ... error in opening zip file` | a mirror answered with an HTML bot-check page and HTTP 200. Delete the half-written directory under `~/.gradle/wrapper/dists/` and retry with the official URL |
 | Dependencies fail to resolve | repository list is in `android/settings.gradle` (Aliyun mirror first) |
-| Report is blank | `file://` does not work, use `--open` |
+| Report is stale | rerun the gate; it wipes `out/test-results` at the start |
 | Every UI case red | screen off, phone locked, or the install was blocked |
 
 The wrapper pins Gradle 9.4.1 by official URL plus `distributionSha256Sum`. The first run downloads

@@ -1,0 +1,6 @@
+# Python deps for the gate and every pytest suite. Install with the same interpreter that runs
+# the gate:  python -m pip install -r test/requirements.txt
+# CI installs the same set (.github/workflows/test.yml); keep the two in step.
+pytest
+pytest-bdd
+pillow

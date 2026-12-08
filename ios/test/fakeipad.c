@@ -1,0 +1,142 @@
+/* Desktop harness for the parts of ios/dsipadd/dsipadd.c that decide what happens
+   to an incoming datagram. It binds a UDP port, runs the same receive loop with the
+   same daddlogic.h the device uses, and appends one line per packet to a log a test
+   reads. No CoreFoundation, no dlopen: this is the daemon's front door only.
+
+   Build (Windows, the normal case):
+     clang -O1 -o android\out\fakeipad.exe ios\test\fakeipad.c -lws2_32
+   Build (Linux / WSL / macOS):
+     cc -O1 -o /root/linux/tmp/fakeipad ios/test/fakeipad.c
+
+   It exists so the wire can be tested without an iPad: send real UDP, assert which
+   classification came out, whether the packet would be forwarded, what the mirror
+   line looks like, and that a stray datagram is ignored instead of crashing. */
+
+#include "../daddlogic.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+typedef SOCKET sock_t;
+typedef int sock_arglen;              /* Winsock wants int, POSIX wants socklen_t */
+#define SOCK_INVALID INVALID_SOCKET
+#define sock_close closesocket
+#else
+#include <arpa/inet.h>
+#include <errno.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+typedef int sock_t;
+typedef socklen_t sock_arglen;
+#define SOCK_INVALID (-1)
+#define sock_close close
+#endif
+
+static FILE *gOut;
+
+static void say(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(gOut, fmt, ap);
+    va_end(ap);
+    fputc('\n', gOut);
+    fflush(gOut);
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--doctor") == 0) {
+        static const int kinds[] = {D_DS4P, D_NAME, D_ID, D_MOVED, D_FORGET, D_GONE, D_MTRIG,
+                                    D_OPEN, D_WHOAMI, D_IGNORE};
+        for (size_t i = 0; i < sizeof kinds / sizeof kinds[0]; i++)
+            printf("%s %s\n", d_kind_name(kinds[i]), d_forward(kinds[i]) ? "forward" : "drop");
+        /* Pure decisions the loopback suite cannot reach through the socket: the daemon's
+           answer check and its smoothing. Printed here so a test can assert them. */
+        printf("PONG_PARSED %d %d %d %d\n",
+               d_pong_port("PONG 3", 6), d_pong_port("PONG 9", 6),
+               d_pong_port("PONG x", 6), d_pong_port("PING 3", 6));
+        printf("RTT_FIRST %.1f RTT_SMOOTH %.1f\n", d_rtt_update(0, 10), d_rtt_update(10, 20));
+        return 0;
+    }
+    if (argc != 3) {
+        fprintf(stderr, "usage: fakeipad <port> <logfile> | fakeipad --doctor\n");
+        return 2;
+    }
+    int port = atoi(argv[1]);
+    gOut = fopen(argv[2], "a");
+    if (!gOut) { fprintf(stderr, "cannot open %s\n", argv[2]); return 2; }
+
+#ifdef _WIN32
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        fprintf(stderr, "WSAStartup failed\n");   /* without it every sendto is 10093 */
+        return 4;
+    }
+#endif
+    sock_t s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s == SOCK_INVALID) { fprintf(stderr, "socket failed\n"); return 2; }
+    int on = 1;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&on, sizeof on);
+    /* Same buffer as the daemon: 30 Hz x four pads bursts harder than the default,
+       and a harness that drops packets would report product bugs that are its own. */
+    int rcv = 1 << 20;
+    setsockopt(s, SOL_SOCKET, SO_RCVBUF, (const char *)&rcv, sizeof rcv);
+
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons((unsigned short)port);
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (bind(s, (struct sockaddr *)&a, sizeof a) != 0) {
+        fprintf(stderr, "bind %d: address already in use\n", port);
+        return 3;
+    }
+    say("READY %d", port);
+
+    static char buf[2048];
+    for (;;) {
+        struct sockaddr_in from;
+        sock_arglen fl = sizeof from;
+        memset(&from, 0, sizeof from);
+        long n = (long)recvfrom(s, buf, sizeof buf, 0, (struct sockaddr *)&from, &fl);
+        if (n < 0) {
+#ifdef _WIN32
+            if (WSAGetLastError() == WSAETIMEDOUT) continue;   /* timeout is not an empty packet */
+#endif
+            continue;
+        }
+        char ip[64];
+        snprintf(ip, sizeof ip, "%s", inet_ntoa(from.sin_addr));
+        d_msg m = d_classify(buf, (size_t)n);
+        /* One datagram stays one log line: newlines inside a payload become \n. */
+        char text[512];
+        size_t k = 0;
+        for (long i = 0; i < n && k + 2 < sizeof text; i++) {
+            unsigned char c = (unsigned char)buf[i];
+            if (c == '\n' || c == '\r') { text[k++] = '\\'; text[k++] = 'n'; }
+            else text[k++] = (char)c;   /* UTF-8 passes through: a name must survive verbatim */
+        }
+        text[k] = 0;
+        say("RECV %s %ld %d %s %s", d_kind_name(m.kind), n, m.port, ip, text);
+
+        /* WHOAMI is answered, never forwarded: it is how the phone finds the iPad. */
+        if (m.kind == D_WHOAMI) {
+            const char *r = "HERE fakeipad";
+            sendto(s, r, (int)strlen(r), 0, (struct sockaddr *)&from, fl);
+            say("REPLY HERE %s", ip);
+            continue;
+        }
+        if (!d_forward(m.kind)) continue;
+        char mb[2100];
+        int ml = d_mirror(mb, sizeof mb, ip, buf, (size_t)n);
+        if (ml > 0 && (size_t)ml < sizeof mb) {
+            mb[ml] = 0;   /* d_mirror copies bytes, it does not terminate: printing needs a stop */
+            say("MIRROR %s %.200s", ip, mb);
+        }
+    }
+}

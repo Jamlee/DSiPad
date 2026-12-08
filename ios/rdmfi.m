@@ -30,9 +30,10 @@
 #import <pthread.h>
 
 #include "proto.h"
+#include "rdlogic.h"   /* pure decisions, shared with the host-compiled cases in test/LogicTest.m */
 #define UDP_PORT   PORT_RDMFI
-#define N_PORTS    4
-#define STALL_SEC  15
+#define N_PORTS    RD_MAX_PORTS
+#define STALL_SEC  RD_STALL_SEC
 
 /* ---------------- 日志 ---------------- */
 static int gLogFD = -1;
@@ -123,10 +124,11 @@ static volatile int gStartPrev[N_PORTS], gSelPrev[N_PORTS];
 
 /* ---------------- 连招：整包下发，本机时钟重放 ---------------- */
 /* 手机只发一个 MTRIG 包，里面是整张帧表；之后每一帧什么时候生效，
-   由 RetroArch 进程里的这个时钟决定，和 WiFi 抖动、蓝牙组包彻底解耦。 */
-#define MF_MAX 128
-typedef struct { int hx, hy; unsigned bits; int ms; } MFrm;
-typedef struct { int n, act; MFrm f[MF_MAX]; double t0; } MSched;
+   由 RetroArch 进程里的这个时钟决定，和 WiFi 抖动、蓝牙组包彻底解耦。
+   The frame table, its parser and the replay clock live in rdlogic.h so the same
+   arithmetic gets host-compiled cases; only the wall clock stays here. */
+#define MFrm  RDMacroFrame
+#define MSched RDMacroSched
 static MSched gMs[N_PORTS];
 
 static double rd_now_ms(void)
@@ -139,24 +141,12 @@ static double rd_now_ms(void)
 /* 当前该生效的那一帧；没在播或已经播完返回 NULL */
 static MFrm *rd_cur(int p)
 {
-    MSched *s = &gMs[p];
-    if (!s->act || s->n <= 0) return NULL;
-    double el = rd_now_ms() - s->t0;
-    double acc = 0;
-    for (int i = 0; i < s->n; i++) {
-        acc += s->f[i].ms;
-        if (el < acc) return &s->f[i];
-    }
-    s->act = 0;                 /* 播完了，交回手按状态 */
-    return NULL;
+    return RDMacroCurrent(&gMs[p], rd_now_ms());
 }
 
 static unsigned rd_bits(int p)
 {
-    MFrm *f = rd_cur(p);
-    unsigned b = gPorts[p].bits;
-    if (f) b |= f->bits;
-    return b;
+    return RDEffectiveBits(gPorts[p].bits, rd_cur(p));
 }
 
 #define BP(p, i) ((rd_bits(p) >> (i)) & 1u)
@@ -210,12 +200,7 @@ static unsigned rd_bits(int p)
     s->reads++;
     /* 存储里一律保留协议原方向（推上 = 负），只在交给 RetroArch 的这一步翻 Y。
        GCController 的 yAxis 向上为正，和 evdev 的 ABS_Y 相反。 */
-    switch (_axis) {
-        case 0: return s->lx;
-        case 1: return -s->ly;
-        case 2: return s->rx;
-        default: return -s->ry;
-    }
+    return RDAxisForGamepad(_axis, s->lx, s->ly, s->rx, s->ry);
 }
 - (BOOL)isAnalog { return YES; }
 - (id)collection { return nil; }
@@ -227,24 +212,17 @@ static unsigned rd_bits(int p)
 
 static BOOL rd_dir_pressed(int p, int kind, int dir)
 {
-    float dead = 0.30f;
     RDPort *s = &gPorts[p];
     s->reads++;
     if (kind == 0) {
         MFrm *f = rd_cur(p);
         int hx = f ? f->hx : s->hatX;
         int hy = f ? f->hy : s->hatY;
-        if (dir == 0) return hy < 0;
-        if (dir == 1) return hy > 0;
-        if (dir == 2) return hx < 0;
-        return hx > 0;
+        return RDHatPressed(dir, hx, hy);
     }
     float x = (kind == 1) ? s->lx : s->rx;
     float y = (kind == 1) ? s->ly : s->ry;
-    if (dir == 0) return y < -dead;
-    if (dir == 1) return y > dead;
-    if (dir == 2) return x < -dead;
-    return x > dead;
+    return RDStickPressed(dir, x, y);
 }
 
 @interface RDDir : NSObject
@@ -518,27 +496,24 @@ static void rd_hud_refresh(void)
 {
     if (!gHudWin || !gHudLabel) return;
 
+    BOOL have[N_PORTS];
+    double rtt[N_PORTS];
+    for (int p = 0; p < N_PORTS; p++) { have[p] = gPorts[p].have != 0; rtt[p] = gRtt[p]; }
     double best = 0;
-    int n = 0;
-    for (int p = 0; p < N_PORTS; p++) {
-        if (!gPorts[p].have) continue;
-        n++;
-        double v = gRtt[p];
-        if (v > 0 && (best <= 0 || v < best)) best = v;
-    }
-    if (n == 0) {
+    RDHudState st = RDHudPick(have, rtt, &best);
+    if (st == RDHudHidden) {
         gHudWin.hidden = YES;          /* 一个手柄都没有就别占着屏幕 */
         return;
     }
     gHudWin.hidden = NO;
 
     /* 浅绿 <10 / 黄 ≤16 / 红 >16。这里是手柄链路延迟，不是宽带测速：
-       16.7ms 就是 60Hz 的一帧，过了这条线手感就开始"粘" */
+       16.7ms 就是 60Hz 的一帧，过了这条线手感就开始"粘"。档位判定在 rdlogic.h。 */
     UIColor *c;
-    if (best <= 0)       c = [UIColor colorWithRed:0.72 green:0.72 blue:0.78 alpha:1];
-    else if (best > 16)  c = [UIColor colorWithRed:1.00 green:0.36 blue:0.30 alpha:1];
-    else if (best > 10)  c = [UIColor colorWithRed:1.00 green:0.82 blue:0.30 alpha:1];
-    else                 c = [UIColor colorWithRed:0.55 green:1.00 blue:0.68 alpha:1];
+    if (st == RDHudUnknown)     c = [UIColor colorWithRed:0.72 green:0.72 blue:0.78 alpha:1];
+    else if (st == RDHudRed)    c = [UIColor colorWithRed:1.00 green:0.36 blue:0.30 alpha:1];
+    else if (st == RDHudYellow) c = [UIColor colorWithRed:1.00 green:0.82 blue:0.30 alpha:1];
+    else                        c = [UIColor colorWithRed:0.55 green:1.00 blue:0.68 alpha:1];
 
     NSString *s = (best > 0) ? [NSString stringWithFormat:@"%.0f ms", best]
                              : @"--";
@@ -640,16 +615,33 @@ static void rd_udp_thread(void)
         if (n <= 0) continue;
         buf[n] = 0;
 
-        int p = 0, seq = 0, hx = 0, hy = 0;
-        unsigned bits = 0;
-        float lx = 0, ly = 0, rx = 0, ry = 0, l2 = 0, r2 = 0;
+        RDPadPacket pk;
 
         /* dsipadd 按端口推进来的 RTT，只给悬浮条用，不进手柄通路 */
         if (buf[0] == 'R' && buf[1] == 'T' && buf[2] == 'T') {
-            int rp = -1;
             double rv = 0;
-            if (sscanf(buf, "RTT %d %lf", &rp, &rv) == 2 && rp >= 0 && rp < N_PORTS)
-                gRtt[rp] = rv;
+            int rp = RDParseRtt(buf, &rv);
+            if (rp >= 0) gRtt[rp] = rv;
+            continue;
+        }
+
+        /* GONE <port> —— 手机把那一路的位号挪走了（或置成 P空），这一号不要了。
+           不处理的话 iPad 上会留一只永远不走的假手柄：界面上同一个格子里两个「未接」，
+           RetroArch 里也多出一只没人用的手柄。 */
+        if (!strncmp(buf, "GONE ", 5)) {
+            int gp = RDParseGone(buf);
+            if (gp >= 0) {
+                gPorts[gp].have = 0;
+                gPorts[gp].lastPkt = 0;
+                gPorts[gp].bits = 0;
+                gPorts[gp].hatX = gPorts[gp].hatY = 0;
+                gPorts[gp].lx = gPorts[gp].ly = gPorts[gp].rx = gPorts[gp].ry = 0;
+                if (gUseFake && gCtls[gp]) {
+                    rd_post_disconnect(gp);
+                    gCtls[gp] = nil;              /* 真删掉，下次这个位号再来包才会重建 */
+                }
+                RDLog("[v5] GONE P%d 释放假手柄", gp + 1);
+            }
             continue;
         }
 
@@ -660,21 +652,8 @@ static void rd_udp_thread(void)
             if (sscanf(buf, "MTRIG %d %n", &mp, &off) == 1 && mp >= 0 && mp < N_PORTS) {
                 MSched *s = &gMs[mp];
                 /* 同一个包手机端会重发一次防丢，60ms 内的第二份直接丢掉，别把时间轴拉回起点 */
-                if (s->act && rd_now_ms() - s->t0 < 60.0) continue;
-                s->n = 0;
-                char *q = buf + off;
-                while (*q && s->n < MF_MAX) {
-                    int fhx = 0, fhy = 0, fms = 17, used = 0;
-                    unsigned fbits = 0;
-                    if (sscanf(q, "%d,%d,%x,%d%n", &fhx, &fhy, &fbits, &fms, &used) < 4) break;
-                    s->f[s->n].hx = fhx;
-                    s->f[s->n].hy = fhy;
-                    s->f[s->n].bits = fbits;
-                    s->f[s->n].ms = fms > 0 ? fms : 17;
-                    s->n++;
-                    q += used;
-                    if (*q == ';') q++;
-                }
+                if (RDMacroIsDuplicate(s->act != 0, rd_now_ms(), s->t0)) continue;
+                RDParseMacro(buf + off, s);
                 s->t0 = rd_now_ms();
                 s->act = (s->n > 0);
                 RDLog("[v5] MTRIG P%d %d 帧", mp + 1, s->n);
@@ -682,23 +661,16 @@ static void rd_udp_thread(void)
             continue;
         }
 
-        if (buf[0] == 'D' && buf[3] == 'P') {
-            if (sscanf(buf, "DS4P %d %d %x %f %f %f %f %f %f %d %d",
-                       &p, &seq, &bits, &lx, &ly, &rx, &ry, &l2, &r2, &hx, &hy) < 11)
-                continue;
-        } else {
-            if (sscanf(buf, "DS4 %d %x %f %f %f %f %f %f %d %d",
-                       &seq, &bits, &lx, &ly, &rx, &ry, &l2, &r2, &hx, &hy) < 10)
-                continue;
-        }
-        if (p < 0 || p >= N_PORTS) continue;
+        if (!RDParsePad(buf, &pk)) continue;
+        int p = pk.port;
+        unsigned bits = pk.bits;
 
         RDPort *s = &gPorts[p];
-        s->bits = bits; s->hatX = hx; s->hatY = hy;
+        s->bits = bits; s->hatX = pk.hatX; s->hatY = pk.hatY;
         /* 用户口径「前就是前」：安卓侧已把 ABS_X/ABS_Y 归一化成 -1..1，
            这里原样交给 RetroArch，不再翻 Y（翻了街机里推上会变成下）。 */
-        s->lx = lx; s->ly = ly; s->rx = rx; s->ry = ry;
-        s->l2 = l2; s->r2 = r2;
+        s->lx = pk.lx; s->ly = pk.ly; s->rx = pk.rx; s->ry = pk.ry;
+        s->l2 = pk.l2; s->r2 = pk.r2;
         s->have = 1;
         s->lastPkt = time(NULL);
         int cnt = ++s->pkts;
@@ -715,11 +687,11 @@ static void rd_udp_thread(void)
 
         /* iOS12：Start / Select 只能通过 controllerPausedHandler 出脉冲 */
         int st = (bits >> 10) & 1;
-        if (st && !gStartPrev[p]) rd_fire_pause(p);
+        if (RDRisingEdge(st, gStartPrev[p])) rd_fire_pause(p);
         gStartPrev[p] = st;
 
         int se = (bits >> 11) & 1;
-        if (se && !gSelPrev[p] && gPaused[p]) {
+        if (RDRisingEdge(se, gSelPrev[p]) && gPaused[p]) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 gForceLS[p] = 1;
                 rd_fire_pause(p);
@@ -731,7 +703,7 @@ static void rd_udp_thread(void)
 
         if (cnt % 200 == 1)
             RDLog("[v5] P%d pkt #%d bits=%x hat=%d/%d l=%f,%f r=%f,%f",
-                  p + 1, cnt, bits, hx, hy, lx, ly, rx, ry);
+                  p + 1, cnt, bits, pk.hatX, pk.hatY, pk.lx, pk.ly, pk.rx, pk.ry);
     }
 }
 
@@ -751,10 +723,10 @@ static void rd_watchdog(void)
         }
 
         /* 端口没人用了：把假手柄收掉并通知断开，免得 RetroArch
-           里一直挂着空端口（P1 留着不删，它是常驻的那只） */
+           里一直挂着空端口（P1 留着不删，它是常驻的那只；判定在 rdlogic.h） */
         for (int p = 1; p < N_PORTS; p++) {
-            if (!gCtls[p]) continue;
-            if (gPorts[p].have && time(NULL) - gPorts[p].lastPkt > 8) {
+            if (RDShouldRecycle(p, gCtls[p] != nil, gPorts[p].have != 0,
+                                gPorts[p].lastPkt, time(NULL), 8)) {
                 gPorts[p].have = 0;
                 rd_post_disconnect(p);
             }

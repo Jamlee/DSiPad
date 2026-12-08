@@ -52,6 +52,10 @@ public class PullRefresh extends FrameLayout {
 
     /** 刷新完成，收起 */
     public void done() {
+        /* 没有正在进行的刷新就别动：这一下只可能是上一次刷新迟到的收尾
+           （扫描回调、1.5 秒兜底都还在路上）。它要是照样把位移和提示语清掉，
+           恰好落在下一次下拉中间，用户看到的就是「刚拉到一半，提示自己缩回去了」。 */
+        if (!gesture.refreshing()) return;
         gesture.finish();
         content.animate().translationY(0).setDuration(220)
                 .setInterpolator(new DecelerateInterpolator()).start();

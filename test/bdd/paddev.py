@@ -1,0 +1,333 @@
+# Device plumbing for the BDD suite: real iPad over SSH, real phone over adb.
+#
+# Addresses, passwords and host keys come from AGENTS.local.md through localenv, so nothing
+# secret lives in the repository. Every helper raises pytest.skip with a named reason when a
+# device is absent: an absent environment is a skip, never a pass.
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+TEST = HERE.parent
+ROOT = TEST.parent
+sys.path.insert(0, str(TEST))
+
+import localenv  # noqa: E402
+
+CFG = localenv.load()
+IPAD = CFG.get("ipad", {})
+PLINK = CFG.get("plink") or r"C:\Program Files\PuTTY\plink.exe"
+if CFG.get("adb"):
+    ADB = CFG["adb"]
+elif os.name == "nt":
+    ADB = str(Path.home() / "AppData/Local/Android/Sdk/platform-tools/adb.exe")
+else:
+    ADB = shutil.which("adb") or "adb"
+
+THEME_SRC = ROOT / "ios" / "DsiPad" / "DsiPad.m"
+
+
+def need_ipad():
+    """Skip unless the iPad answers on 22. A sleeping iPad answers nothing, so probe once."""
+    if not IPAD.get("ip"):
+        pytest.skip("AGENTS.local.md 里没有 ipad.ip（地址和口令不进仓库）")
+    if not Path(PLINK).exists():
+        pytest.skip("找不到 plink：%s" % PLINK)
+    s = socket.socket()
+    s.settimeout(3)
+    try:
+        s.connect((IPAD["ip"], 22))
+    except OSError as e:
+        pytest.skip("iPad %s 连不上：%s（息屏断 Wi-Fi 时就是这样）" % (IPAD["ip"], e))
+    finally:
+        s.close()
+
+
+def ssh(cmd, timeout=60):
+    """Run one remote command and return stdout with plink's auth chatter filtered out.
+
+    Sixty seconds, not thirty: on this iPad (2014 model, jailbroken, DSiPad running) a bare
+    `true` costs 21–31 s end to end, and almost all of it is plink's keyboard-interactive
+    round trip — the shell itself starts in 40 ms. A 30 s default sat right on that margin and
+    turned ordinary scenarios red at random. Still bounded: an iPad that drops off Wi-Fi fails
+    with a named reason instead of hanging the run. Callers that need longer pass their own.
+    """
+    r = subprocess.run([PLINK, "-ssh", "-hostkey", IPAD["hostkey"], "-pw", IPAD["password"],
+                        "-batch", "root@" + IPAD["ip"], cmd],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=timeout)
+    return "\n".join(l for l in (r.stdout or "").splitlines()
+                     if not re.search("authentication|prompts", l, re.I))
+
+
+_docs_cache = {}
+
+
+def ipad_docs():
+    """Locate the app's Documents directory instead of pinning a container UUID.
+
+    Cached for the run: every ssh call costs 20–30 s on this iPad, and the container UUID does
+    not change while the app stays installed. Re-installing the app mid-run clears nothing here
+    because the path is the same until the bundle id changes.
+    """
+    if "path" in _docs_cache:
+        return _docs_cache["path"]
+    out = ssh('for d in /var/mobile/Containers/Data/Application/*/Documents; do '
+              '[ -f "$d/dsipad.log" ] && echo "$d"; done | head -1')
+    path = out.strip().splitlines()[-1].strip() if out.strip() else ""
+    if not path:
+        pytest.skip("iPad 上找不到装着 dsipad.log 的 Documents 目录（App 没装或没起过）")
+    _docs_cache["path"] = path
+    return path
+
+
+def adb(serial, *args, timeout=60):
+    r = subprocess.run([ADB, "-s", serial] + list(args), capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=timeout)
+    return r.stdout or ""
+
+
+def phone_serial():
+    """The real handset: an emulator on the same adb server would fail on the network, not the app."""
+    if not Path(ADB).exists():
+        pytest.skip("找不到 adb：%s" % ADB)
+    r = subprocess.run([ADB, "devices"], capture_output=True, text=True)
+    serials = [l.split("\t")[0].strip() for l in (r.stdout or "").splitlines()
+               if l.strip().endswith("device") and "\t" in l]
+    want = (CFG.get("phone") or {}).get("serial")
+    if want and want in serials:
+        return want
+    for serial in serials:
+        model = adb(serial, "shell", "getprop", "ro.product.model").strip()
+        if model.startswith("sdk_") or "emulator" in model.lower():
+            continue
+        return serial
+    pytest.skip("adb 里没有真机（只有：%s）" % (", ".join(serials) or "无"))
+
+
+def phone_focused(serial):
+    out = adb(serial, "shell", "dumpsys window | grep mCurrentFocus")
+    return "com.jamlee.ds4ipad" in out
+
+
+def theme_bg(key):
+    """The background file the iPad uses for a theme key, read from the theme table in source."""
+    text = THEME_SRC.read_text(encoding="utf-8", errors="replace")
+    m = re.search(r'\.key\s*=\s*@"%s";(.{0,600}?)bgName\s*=\s*@"([^"]+)"' % re.escape(key),
+                  text, re.S)
+    if not m:
+        raise AssertionError("源码里找不到主题 %s 的 bgName" % key)
+    block = m.group(1)
+    return "(不铺插画)" if "hideBg = YES" in block else m.group(2)
+
+
+def theme_keys():
+    text = THEME_SRC.read_text(encoding="utf-8", errors="replace")
+    return re.findall(r'\.key\s*=\s*@"([a-z0-9_]+)"', text)
+
+
+def tap(docs, ident, wait=20.0, segment=None):
+    """Make the app press one control by accessibilityIdentifier; return its report.
+
+    The app resolves the view by name, hit-tests its own centre, and only then fires the control
+    action — so `landed: false` means something is drawn on top of the button and `sent: false`
+    means the control has no handler. Neither is visible in a screenshot.
+
+    `segment` picks a segment on a segmented control (0-based): a segmented control has no
+    per-segment view, and a person's tap there is "select this segment, report a change".
+    """
+    ssh('rm -f "%s/tap.out.json"' % docs)
+    body = '{"id":"%s"' % ident
+    if segment is not None:
+        body += ',"segment":%d' % segment
+    body += "}"
+    # printf's own %s is doubled, the rest are Python's: two format layers in one line
+    line = "printf '%%s' '%s' > \"%s/tap.json\"" % (body, docs)
+    ssh(line)
+    path = "%s/tap.out.json" % docs
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        body = _json_of(ssh('cat "%s" 2>/dev/null' % path))
+        if body and body.get("found") is not None:
+            # The app writes twice: the press, then what it opened 0.8s later. Wait for the second.
+            if "modal" in body:
+                return body
+        time.sleep(0.8)
+    raise AssertionError("iPad %d 秒内没写出 tap.out.json（按 %s）：App 没在跑，或者这版没有自检口子"
+                         % (wait, ident))
+
+
+def pick_theme(docs, key, wait=12.0):
+    """Same path the on-screen tile takes: drop the flag file, the app picks it up within 3s."""
+    ssh('printf %s > "%s/picktheme"' % (key, docs))
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        left = ssh('ls "%s/picktheme" 2>/dev/null' % docs).strip()
+        if not left:
+            return
+        time.sleep(0.8)
+    raise AssertionError("iPad 12 秒内没消费掉 picktheme=%s：App 在后台（锁屏时就是这样），"
+                         "换肤轮询停摆了" % key)
+
+
+def theme_index(docs):
+    out = ssh('cat "%s/dsipad.theme" 2>/dev/null' % docs).strip()
+    return out.splitlines()[-1].strip() if out.strip() else ""
+
+
+def wait_index(docs, want, timeout=8.0):
+    """The pick flag is deleted before the index is written, so give the write a moment to land."""
+    deadline = time.time() + timeout
+    got = ""
+    while time.time() < deadline:
+        got = theme_index(docs)
+        if got == str(want):
+            return got
+        time.sleep(0.7)
+    return got
+
+
+def log_tail(docs, lines=200):
+    return ssh('tail -n %d "%s/dsipad.log"' % (lines, docs))
+
+
+def _json_of(text):
+    """First JSON object in a blob, or {} when there is none. Probe files hold exactly one line."""
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                return json.loads(line)
+            except ValueError:
+                continue
+    return {}
+
+
+def ipad_state(docs):
+    """The probe file the app writes on start, theme change and language change. {} before the
+    first write, which is how a build without the probe shows up."""
+    return _json_of(ssh('cat "%s/state.json" 2>/dev/null' % docs))
+
+
+PHONE_PKG = "com.jamlee.ds4ipad"
+
+
+def phone_state(serial):
+    """Same probe on the phone. A debug build allows `run-as`, so files/ is readable over adb."""
+    return _json_of(adb(serial, "shell", "run-as %s cat files/state.json 2>/dev/null" % PHONE_PKG))
+
+
+def phone_page_state(serial):
+    """The mapping page cannot answer questions through uiautomator (it is drawn, so the dump
+    comes back as the previous window). The app writes page.json instead: tab, the twelve values
+    it would save, and whether save ran."""
+    return _json_of(adb(serial, "shell", "run-as %s cat files/page.json 2>/dev/null" % PHONE_PKG))
+
+
+def clear_flags(docs):
+    """Remove screenshot/pick/tap flags left over from an earlier round: a leftover shot.theme keeps
+    the theme sheet presented and every later pick lands behind it."""
+    ssh('rm -f "%s/shot.theme" "%s/shot.on" "%s/picktheme" "%s/tap.json" "%s/tap.out.json"'
+        % (docs, docs, docs, docs, docs))
+
+
+def app_running():
+    out = ssh('ps ax | grep -c "[D]siPad"')
+    digits = re.findall(r"\d+", out)
+    return bool(int(digits[-1])) if digits else False
+
+
+def log_mark(docs):
+    """Wall clock on the device; only lines written after this marker count for one scenario.
+
+    Empty output means the iPad stopped answering (locked, asleep, off Wi-Fi), not that the
+    scenario is wrong: say so and skip. Taking `[-1]` of nothing used to surface as an
+    IndexError traceback, which reads like a product bug and hides the real cause.
+    """
+    for _ in range(2):
+        out = ssh('date +%H:%M:%S').strip().splitlines()
+        if out:
+            return out[-1].strip()
+    pytest.skip("iPad 没回话：连 `date` 都读不到（锁屏休眠或掉 Wi-Fi），解锁并保持亮屏后再跑")
+
+
+def log_since(docs, mark="00:00:00", lines=400):
+    def secs(hms):
+        try:
+            h, m, s = [int(x) for x in hms.split(":")]
+            return h * 3600 + m * 60 + s
+        except ValueError:
+            return -1
+
+    floor = secs(mark)
+    out = []
+    for line in log_tail(docs, lines).splitlines():
+        head = line[:8]
+        if secs(head) >= floor:
+            out.append(line)
+    return "\n".join(out)
+
+
+def restart_app(docs, wait=9.0, timeout=90):
+    ssh('killall -9 DsiPad 2>/dev/null; sleep 1; uiopen -b com.example.dsipad; sleep %d' % int(wait),
+        timeout=timeout)
+    time.sleep(1.0)
+
+
+def phone_theme_events(serial):
+    """Everything the phone logged about themes since the last logcat clear."""
+    return adb(serial, "logcat", "-d", "-s", "DSiPad")
+
+
+_LABELS = {}
+
+
+def ipad_label():
+    """How the report should name this iPad: "iPad 12.5.8". One SSH, then cached."""
+    if "ipad" not in _LABELS:
+        out = ssh('cat /System/Library/CoreServices/SystemVersion.plist')
+        m = re.search(r"<key>ProductVersion</key>\s*<string>([^<]+)</string>", out)
+        _LABELS["ipad"] = "iPad %s" % (m.group(1) if m else "?")
+    return _LABELS["ipad"]
+
+
+def phone_label(serial):
+    """How the report should name the phone: "PBDM00 / Android 10". Read off the device."""
+    if serial not in _LABELS:
+        out = adb(serial, "shell", "getprop ro.product.model; getprop ro.build.version.release")
+        bits = [x.strip() for x in out.splitlines() if x.strip()]
+        model = bits[0] if bits else serial
+        rel = bits[1] if len(bits) > 1 else "?"
+        _LABELS[serial] = "%s / Android %s" % (model, rel)
+    return _LABELS[serial]
+
+
+APP_DIR = "/Applications/DsiPad.app"
+ASSETS = ROOT / "ios" / "DsiPad" / "assets"
+
+
+def shipped_art():
+    """Theme art in the repository: file name -> md5, exactly what a build installs."""
+    return {p.name: hashlib.md5(p.read_bytes()).hexdigest()
+            for p in sorted(ASSETS.glob("bg*.jpg"))}
+
+
+def device_art():
+    """Theme art actually sitting in the installed app bundle: file name -> md5."""
+    out = ssh("cd %s && md5sum bg*.jpg" % APP_DIR)
+    art = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and re.fullmatch(r"[0-9a-f]{32}", parts[0]):
+            art[parts[1]] = parts[0]
+    return art

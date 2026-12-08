@@ -25,7 +25,7 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
     private volatile int bits, hatX, hatY;
     /* 连招执行期间的覆盖层：方向用宏的，按键与手按的叠加 */
     private volatile int macroBits, macroHatX, macroHatY;
-    private volatile boolean macroActive, macroBusy;
+    private volatile boolean macroActive;
     private PadView pad;
     private volatile float lx, ly;
     private volatile boolean running = true;
@@ -77,6 +77,7 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
 
         port = getIntent().getIntExtra("port", 0);
         open.put(port, this);
+        PadBus.get().setVirtHeld(port, true);
         Cfg c = new Cfg(this);
         ip = c.ip();
         udpPort = c.port();
@@ -169,7 +170,7 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
         InetAddress d = dst;
         if (s == null || d == null) return;
         StringBuilder sb = new StringBuilder(320);
-        sb.append("MTRIG ").append(port - 1).append(' ');
+        sb.append(com.jamlee.ds4ipad.core.Proto.TOK_MTRIG).append(port - 1).append(' ');
         for (int i = 0; i < steps.size(); i++) {
             MacroStore.Step st = steps.get(i);
             if (i > 0) sb.append(';');
@@ -188,16 +189,6 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
         } catch (Exception ignored) { }
     }
 
-    private static void sleepUntil(long t0, long accNs) throws InterruptedException {
-        long left = t0 + accNs - System.nanoTime();
-        if (left <= 0) return;
-        Thread.sleep(left / 1000000L, (int) (left % 1000000L));
-    }
-
-    private void kick() {
-        synchronized (wake) { dirty = true; wake.notifyAll(); }
-    }
-
     /** 构造并发送当前状态；状态没变就按心跳节流。只由发送线程调用。 */
     private void pump() {
         DatagramSocket s = sock;
@@ -209,7 +200,7 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
         long now0 = System.currentTimeMillis();
         if (now0 - lastNameMs > 5000) {
             try {
-                byte[] nm = ("NAME " + port + " V 屏幕手柄").getBytes("UTF-8");
+                byte[] nm = (com.jamlee.ds4ipad.core.Proto.TOK_NAME + port + " V 屏幕手柄").getBytes("UTF-8");
                 s.send(new DatagramPacket(nm, nm.length, d, udpPort));
             } catch (Exception ignored) { }
             lastNameMs = now0;
@@ -223,21 +214,15 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
         float outLx = macroActive ? 0f : lx;
         float outLy = macroActive ? 0f : ly;
 
-        StringBuilder sb = new StringBuilder(96);
-        sb.append(Integer.toHexString(outBits)).append(' ');
-        append3(sb, outLx).append(' ');
-        append3(sb, outLy).append(' ');
-        sb.append("0.000 0.000 0.000 0.000 ");
-        sb.append(outHx).append(' ').append(outHy);
-        String state = sb.toString();
+        /* 这一行的拼法与实体手柄共用同一份（core.PadState），整包也共用 core.PadFrame：
+           末尾只有 K / V 一个字符的差别，各拼一份就会各自漂 */
+        String state = com.jamlee.ds4ipad.core.PadState.of(
+                outBits, outLx, outLy, 0f, 0f, 0f, 0f, outHx, outHy);
 
         long now = System.currentTimeMillis();
         if (state.equals(lastState) && now - lastSendMs < 33) return;
 
-        sb.setLength(0);
-        sb.append("DS4P ").append(port).append(' ').append(seq.getAndIncrement())
-          .append(' ').append(state).append(' ').append('V');
-        String msg = sb.toString();
+        String msg = com.jamlee.ds4ipad.core.PadFrame.virtualPacket(port, seq.getAndIncrement(), state);
         try {
             byte[] out = msg.getBytes();
             s.send(new DatagramPacket(out, out.length, d, udpPort));
@@ -258,17 +243,6 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
         }
         lastState = state;
         lastSendMs = now;
-    }
-
-    /** 三位小数定点输出，替代 String.format("%.3f")（后者要重新解析格式串，单次 10~20µs） */
-    private static StringBuilder append3(StringBuilder sb, float v) {
-        int q = (int) (v * 1000f + (v >= 0 ? 0.5f : -0.5f));
-        if (q < 0) { sb.append('-'); q = -q; }
-        sb.append(q / 1000).append('.');
-        int r = q % 1000;
-        if (r < 100) sb.append('0');
-        if (r < 10) sb.append('0');
-        return sb.append(r);
     }
 
     private void startSender() {
@@ -306,6 +280,7 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
     protected void onDestroy() {
         running = false;
         open.remove(port);
+        PadBus.get().setVirtHeld(port, false);
         synchronized (wake) { wake.notifyAll(); }
         super.onDestroy();
     }

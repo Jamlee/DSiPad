@@ -82,7 +82,7 @@ public class ThemeActivityTest {
         String label = Ui.THEMES[target].label;
         Bitmap beforeShot = Screen.shotStable();
 
-        UiObject2 cell = Screen.findText(label, 6000);
+        UiObject2 cell = Screen.findTextScrolling(label, 6000, 4);
         assertTrue("找不到皮肤「" + label + "」那一格", cell != null);
         cell.click();
         Screen.mustSeeText("当前「" + label + "」");
@@ -104,7 +104,7 @@ public class ThemeActivityTest {
         sc = Screen.open(ThemeActivity.class);
         int target = otherTheme();
         String label = Ui.THEMES[target].label;
-        UiObject2 cell = Screen.findText(label, 6000);
+        UiObject2 cell = Screen.findTextScrolling(label, 6000, 4);
         assertTrue("找不到皮肤「" + label + "」那一格", cell != null);
         cell.click();
         Screen.mustSeeText("当前「" + label + "」");

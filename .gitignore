@@ -1,5 +1,5 @@
 # build output
-android/out/
+/out/
 android/native/out/
 *.apk
 *.apk.idsig
@@ -44,7 +44,6 @@ test/device.local.ps1
 AGENTS.local.md
 
 test/*.xml.html
-android/out/junit/
 
 .pytest_cache/
 

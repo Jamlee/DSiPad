@@ -43,6 +43,71 @@ final class Screen {
         return s;
     }
 
+    /**
+     * 关掉「需要打开无障碍」这个首次启动提示。
+     *
+     * 它不是系统弹窗，是 App 自己的：无障碍没挂上时，首页一起来就压一层对话框，整棵界面树只剩它，
+     * 文字断言一律读不到，报出来却像是「首页没画出来」，指向完全错误的地方。
+     * 真机上这个开关早就开着，所以这段只在干净机器上命中。
+     */
+    static void dismissFirstRunTip() {
+        if (device().findObject(By.text("需要打开无障碍")) == null
+                && device().findObject(By.text("Accessibility needed")) == null) {
+            return;
+        }
+        UiObject2 later = device().findObject(By.text("稍后"));
+        if (later == null) later = device().findObject(By.text("Later"));
+        if (later != null) {
+            later.click();
+            SystemClock.sleep(300);
+        }
+    }
+
+    /**
+     * 首页那一个 ScrollView 挂上了、排好版了、里面已经有内容。
+     *
+     * <p>判「列表画完了」不能靠文字：「还没有手柄」只在零张卡时出现，「实体手柄」只在接了实体手柄
+     * 时才出现，手机上只剩一张虚拟手柄卡（或者手柄刚拔掉）时两个都读不到，报出来却是「列表没画出来」。
+     * 这里直接看视图本身：唯一那个 ScrollView 有高度、它的内容容器里有子控件。
+     */
+    static boolean listLaidOut(ActivityScenario<?> scenario) {
+        final boolean[] ok = {false};
+        scenario.onActivity(a -> {
+            android.view.View v = scroll(a.getWindow().getDecorView());
+            if (v == null || v.getHeight() <= 0) return;
+            android.view.ViewGroup body = (android.view.ViewGroup) ((android.view.ViewGroup) v).getChildAt(0);
+            ok[0] = body != null && body.getChildCount() >= 2;
+        });
+        return ok[0];
+    }
+
+    private static android.view.View scroll(android.view.View v) {
+        if (v instanceof android.widget.ScrollView) return v;
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                android.view.View hit = scroll(g.getChildAt(i));
+                if (hit != null) return hit;
+            }
+        }
+        return null;
+    }
+
+    /** 其中任意一段文字出现就返回它，超时返回 null。用于「列表画完了」这类多点判据。 */
+    static String seeAny(long timeoutMs, String... prefixes) {
+        long end = SystemClock.uptimeMillis() + timeoutMs;
+        while (SystemClock.uptimeMillis() < end) {
+            for (String p : prefixes) {
+                if (device().findObject(By.textStartsWith(p)) != null
+                        || device().findObject(By.textContains(p)) != null) {
+                    return p;
+                }
+            }
+            SystemClock.sleep(200);
+        }
+        return null;
+    }
+
     static UiObject2 findText(String prefix, long timeoutMs) {
         long end = SystemClock.uptimeMillis() + timeoutMs;
         UiObject2 o = null;
@@ -61,8 +126,26 @@ final class Screen {
         mustSeeText(prefix, 6000);
     }
 
+    /**
+     * 和 findText 一样按文字找，但找不到就往下翻一次再找。
+     *
+     * 主题列表比一屏长：要挑的那一格可能还没被回收器摆出来，这时候 findText 等再久也是 null，
+     * 报出来像是"这一格不存在"。翻到就返回，翻完还没有才认输。
+     */
+    static UiObject2 findTextScrolling(String prefix, long timeoutMs, int swipes) {
+        UiObject2 o = findText(prefix, timeoutMs);
+        for (int i = 0; i < swipes && o == null; i++) {
+            int h = device().getDisplayHeight(), w = device().getDisplayWidth();
+            device().swipe(w / 2, (int) (h * 0.72f), w / 2, (int) (h * 0.32f), 24);
+            SystemClock.sleep(350);
+            o = findText(prefix, 1500);
+        }
+        return o;
+    }
+
     /** 同上，但等多久由调用方定：刚进一个冷启动的页面时 6 秒偶尔不够。 */
     static void mustSeeText(String prefix, long timeoutMs) {
+        dismissFirstRunTip();
         assertNotNull("界面上找不到「" + prefix + "」", findText(prefix, timeoutMs));
     }
 

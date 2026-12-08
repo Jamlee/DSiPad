@@ -1,5 +1,6 @@
 /* dsipadd —— 独立后台守护进程：9000 收安卓数据，转给 rdmfi(9003)，同时镜像给 DsiPad(9009) */
 #include "proto.h"
+#include "daddlogic.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
@@ -207,14 +208,13 @@ static void *rtt_thread(void *arg)
                     ssize_t rn = recvfrom(s, rb, sizeof rb - 1, 0, (struct sockaddr *)&rf, &rl);
                     if (rn <= 0) break;
                     rb[rn] = 0;
-                    int back = -1;
-                    if (sscanf(rb, "PONG %d", &back) == 1 && back == p) hit = 1;
+                    if (d_pong_port(rb, (size_t)rn) == p) hit = 1;
                 }
                 if (hit && pass == 1) {
                     clock_gettime(CLOCK_MONOTONIC, &t1);
                     double ms = (t1.tv_sec - t0.tv_sec) * 1000.0
                               + (t1.tv_nsec - t0.tv_nsec) / 1000000.0;
-                    gRtt[p] = (gRtt[p] > 0) ? gRtt[p] * 0.7 + ms * 0.3 : ms;
+                    gRtt[p] = d_rtt_update(gRtt[p], ms);
                     char b[64];
                     int bl = snprintf(b, sizeof b, "RTT %d %.1f", p, gRtt[p]);
                     sendto(s, b, bl, 0, (struct sockaddr *)&out3, sizeof out3);
@@ -258,7 +258,8 @@ int main(void) {
         memset(&from, 0, sizeof from);
         ssize_t n = recvfrom(s, buf, sizeof buf, 0, (struct sockaddr *)&from, &fl);
         if (n <= 0) continue;
-        if (n >= 6 && !strncmp(buf, "WHOAMI", 6)) {   /* 安卓端扫网段，回一句我这台是谁 */
+        d_msg m = d_classify(buf, (size_t)n);
+        if (m.kind == D_WHOAMI) {   /* 安卓端扫网段，回一句我这台是谁 */
             char hn[128];
             device_name(hn, sizeof hn);
             char r[192];
@@ -266,33 +267,22 @@ int main(void) {
             sendto(s, r, rl, 0, (struct sockaddr *)&from, fl);
             continue;
         }
-        if (n > (int)strlen(TOK_OPEN) && !memcmp(buf, TOK_OPEN, strlen(TOK_OPEN))) {
+        if (m.kind == D_OPEN) {
             open_app(buf + strlen(TOK_OPEN), (size_t)n - strlen(TOK_OPEN));
             continue;   /* 控制包，不往 rdmfi 和界面里送 */
         }
-        int isDs4 = (n > 5 && memcmp(buf, "DS4P ", 5) == 0);
-        int isName = (n > 5 && memcmp(buf, "NAME ", 5) == 0);   /* 手柄真名，低频 */
-        int isMoved = (n > 6 && memcmp(buf, "MOVED ", 6) == 0); /* 换端口通知，低频 */
-        int isId = (n > 3 && memcmp(buf, "ID ", 3) == 0);       /* 设备唯一 id，紧跟 NAME */
-        int isForget = (n > 7 && memcmp(buf, "FORGET ", 7) == 0);/* 安卓端删了这条记录 */
-        int isTrig = (n > 6 && memcmp(buf, "MTRIG ", 6) == 0);   /* 连招整包：帧表一次送到，rdmfi 本机重放 */
-        if (!isDs4 && !isName && !isMoved && !isId && !isForget && !isTrig)
+        if (!d_forward(m.kind))
             continue;   /* 杂包（PING/STATUS）不转发也不镜像 */
         char sip[64];
         snprintf(sip, sizeof sip, "%s", inet_ntoa(from.sin_addr));
         if (strcmp(gSrcIp, sip) != 0) snprintf(gSrcIp, sizeof gSrcIp, "%s", sip);
-        int pp = 0;
-        if (isDs4 && sscanf(buf, "DS4P %d", &pp) == 1 && pp >= 0 && pp < 4)
-            gPadSeen[pp] = now_ms();
-        if (isTrig) L("连招包 %dB → rdmfi 重放", (int)n);
+        if (m.port >= 0) gPadSeen[m.port] = now_ms();
+        if (m.kind == D_MTRIG) L("连招包 %dB → rdmfi 重放", (int)n);
         sendto(f, buf, n, 0, (struct sockaddr *)&ra, sizeof ra);
         /* 镜像给界面时带上真实来源 IP，界面拿它算延时（否则到界面只剩 127.0.0.1） */
         char mb[2100];
-        int hl = snprintf(mb, sizeof mb, "@%s#", inet_ntoa(from.sin_addr));
-        if (hl > 0 && hl + n <= (int)sizeof mb) {
-            memcpy(mb + hl, buf, n);
-            sendto(f, mb, hl + n, 0, (struct sockaddr *)&ui, sizeof ui);
-        }
+        int ml = d_mirror(mb, sizeof mb, inet_ntoa(from.sin_addr), buf, (size_t)n);
+        if (ml > 0) sendto(f, mb, ml, 0, (struct sockaddr *)&ui, sizeof ui);
         cnt++;
         if (cnt == 1 || cnt % 500 == 0)
             L("转发 #%ld from %s:%d %zdB", cnt, inet_ntoa(from.sin_addr), ntohs(from.sin_port), n);

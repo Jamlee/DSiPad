@@ -7,6 +7,8 @@ import android.graphics.PathEffect;
 import android.graphics.RectF;
 import android.view.View;
 
+import com.jamlee.ds4ipad.core.StickMath;
+
 /**
  * Live stick readout for the mapping screen, traced from the proposal's 120x120 SVG.
  *
@@ -37,9 +39,9 @@ public class StickMeter extends View {
 
     /** @param deadZone in the same -1…1 units as the axes, from the saved dead zone setting */
     public void set(float x, float y, float deadZone) {
-        this.x = Math.max(-1f, Math.min(1f, x));
-        this.y = Math.max(-1f, Math.min(1f, y));
-        dead = (float) Math.hypot(this.x, this.y) <= deadZone;
+        this.x = StickMath.clampUnit(x);
+        this.y = StickMath.clampUnit(y);
+        dead = StickMath.insideDeadZone(this.x, this.y, deadZone);
         invalidate();          /* cheap view: repaint on every sample, no diffing */
     }
 

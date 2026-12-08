@@ -8,6 +8,8 @@ import android.graphics.RectF;
 import android.view.View;
 import android.widget.FrameLayout;
 
+import com.jamlee.ds4ipad.core.SymBits;
+
 /**
  * 面键符号手绘：✕ ○ △ □ 用同一个外接框和同一条线宽画出来。
  *
@@ -32,18 +34,9 @@ public class Sym extends View {
     }
 
     /** ✕ 0 ○ 1 △ 2 □ 3；不是这四个面键返回 -1 */
-    public static int bitOf(String s) {
-        if (s == null || s.length() != 1) return -1;
-        switch (s.charAt(0)) {
-            case '✕': case 'X': return 0;
-            case '○': case 'O': return 1;
-            case '△': case 'T': return 2;
-            case '□': case 'S': return 3;
-            default: return -1;
-        }
-    }
+    public static int bitOf(String s) { return SymBits.bitOf(s); }
 
-    public static boolean isFace(String s) { return bitOf(s) >= 0; }
+    public static boolean isFace(String s) { return SymBits.isFace(s); }
 
     /**
      * 键帽：面键画手绘符号，其余（L1 / START 等）还是文字。

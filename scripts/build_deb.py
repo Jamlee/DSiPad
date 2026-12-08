@@ -1,13 +1,15 @@
 """把 iPad 三件套打成越狱环境可直接安装的 .deb。
 
-用法：python packaging/build_deb.py [版本号]
+用法：python scripts/build_deb.py [版本号]
+      不给版本号时读 test/contract.json，和 App 的版本号保持同一个来源。
 前置：dist/ipad/ 下已有 dsipadd、DsiPad、rdmfi.dylib（从真机或本地编译产物拷入）
 
 产物：dist/dsipad_<版本>_iphoneos-arm.deb
-安装：dpkg -i dsipad_2.6.0_iphoneos-arm.deb   （在越狱 iPad 的 root shell 里）
+安装：dpkg -i dsipad_<版本>_iphoneos-arm.deb   （在越狱 iPad 的 root shell 里）
 """
 import gzip
 import io
+import json
 import os
 import sys
 import tarfile
@@ -18,7 +20,11 @@ DEB_DIR = os.path.join(ROOT, "scripts", "DEBIAN")
 BIN_DIR = os.path.join(ROOT, "dist", "ipad")
 OUT_DIR = os.path.join(ROOT, "dist")
 
-VERSION = sys.argv[1] if len(sys.argv) > 1 else "2.6.0"
+CONTRACT = os.path.join(ROOT, "test", "contract.json")
+with open(CONTRACT, encoding="utf-8") as f:
+    VERSION = json.load(f)["version"]["name"]
+if len(sys.argv) > 1:
+    VERSION = sys.argv[1]
 PKG = "com.jamlee.dsipad"
 ARCH = "iphoneos-arm"
 

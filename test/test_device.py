@@ -1,6 +1,6 @@
 # End-to-end on real hardware: two devices, no build step.
 #
-#   python -m pytest test\test_device.py --alluredir android\out\allure-results
+#   python -m pytest test\test_device.py
 #
 # Device addresses, passwords and host keys live in AGENTS.local.md at the repo root
 # (gitignored); none of them belongs in the repository. When a device is absent the suite
@@ -15,7 +15,6 @@ import subprocess
 import time
 from pathlib import Path
 
-import allure
 import pytest
 
 import localenv
@@ -50,11 +49,24 @@ def need_ipad():
         s.close()
 
 
-def ssh(cmd):
-    """跑一条远程命令，返回 stdout。plink 会把认证提示混进 stdout，先滤掉。"""
-    r = subprocess.run([PLINK, "-ssh", "-hostkey", IPAD["hostkey"], "-pw", IPAD["password"],
-                        "-batch", "root@" + IPAD["ip"], cmd],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+def ssh(cmd, timeout=60):
+    """Run one remote command, return stdout with plink's auth chatter filtered out.
+
+    Same contract as bdd/paddev.ssh: a bounded wait, because an iPad that drops off Wi-Fi
+    mid-run otherwise hangs every later call and turns one dead device into a stuck suite.
+    Sixty seconds, not thirty: on this iPad a bare `true` costs 21–31 s end to end and almost
+    all of it is plink's keyboard-interactive round trip (the shell itself starts in 40 ms).
+    At 30 s ordinary `cat`/`ls` calls went red at random. A timeout is still reported as a
+    failed check with a reason, never an endless wait.
+    """
+    try:
+        r = subprocess.run([PLINK, "-ssh", "-hostkey", IPAD["hostkey"], "-pw", IPAD["password"],
+                            "-batch", "root@" + IPAD["ip"], cmd],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("ssh to the iPad timed out after %ds (device asleep or off Wi-Fi?): %s"
+                           % (timeout, cmd[:80]))
     return "\n".join(l for l in (r.stdout or "").splitlines()
                      if not re.search("authentication|prompts", l, re.I))
 
@@ -126,12 +138,12 @@ def phone_ip(phone):
     return m.group(1)
 
 
-@allure.epic("真机联调")
-@allure.feature("设备应答")
-@allure.suite("真机场景")
-@allure.title("iPad 守护进程活着")
-@allure.description("dsipadd 进程数应为 1，rdmfi 插件在位。守护进程死了，iPad 一个包都收不到。")
-@allure.description("dsipadd 进程数应为 1，rdmfi 插件在位。守护进程死了，iPad 一个包都收不到。")
+@pytest.mark.epic("真机联调")
+@pytest.mark.feature("设备应答")
+@pytest.mark.suite("真机场景")
+@pytest.mark.title("iPad 守护进程活着")
+@pytest.mark.description("dsipadd 进程数应为 1，rdmfi 插件在位。守护进程死了，iPad 一个包都收不到。")
+@pytest.mark.description("dsipadd 进程数应为 1，rdmfi 插件在位。守护进程死了，iPad 一个包都收不到。")
 def test_iPad守护进程活着():
     """iPad 上的转发守护进程活着：进程数 1，插件在位。"""
     need_ipad()
@@ -142,16 +154,19 @@ def test_iPad守护进程活着():
     assert "rdmfi.dylib" in txt, "rdmfi 插件不在位"
 
 
-@allure.epic("真机联调")
-@allure.feature("设备应答")
-@allure.suite("真机场景")
-@allure.title("iPad 9000 端口会应答")
-@allure.description("向 iPad 的 9000 发 WHOAMI，应回 HERE …。手机就是靠这一步找到 iPad 的。")
-@allure.description("向 iPad 的 9000 发 WHOAMI，应回 HERE …。手机就是靠这一步找到 iPad 的。")
+@pytest.mark.epic("真机联调")
+@pytest.mark.feature("设备应答")
+@pytest.mark.suite("真机场景")
+@pytest.mark.title("iPad 9000 端口会应答")
+@pytest.mark.description("向 iPad 的 9000 发 WHOAMI 加一个尾随空格（守护进程只认「前缀后面还有东西」），"
+                    "应回 HERE …。手机就是靠这一步找到 iPad 的。")
 def test_iPad_9000端口会应答():
-    """手机要靠 9000 端口找到 iPad，找不到就一直停在「等待设备上线」。"""
+    """手机要靠 9000 端口找到 iPad，找不到就一直停在「等待设备上线」。
+
+    七个字节，不是六个：d_starts 要求前缀后面至少还有一个字节，六个字节的裸 WHOAMI
+    会被当杂包扔掉，手机端看到的就是「没有回应」。"""
     need_ipad()
-    reply, _ = udp_round_trip(IPAD["ip"], 9000, "WHOAMI")
+    reply, _ = udp_round_trip(IPAD["ip"], 9000, "WHOAMI ")
     assert reply.startswith("HERE "), "期望 HERE …，实际 %s" % (reply or "无应答")
 
 
@@ -204,11 +219,11 @@ def foreground(installed):
                 " on top); the UDP listener only runs while the app is visible")
 
 
-@allure.epic("真机联调")
-@allure.feature("设备应答")
-@allure.suite("真机场景")
-@allure.title("手机 PING 回 PONG")
-@allure.description("手机前台时 PING 0 必须回 PONG 0；最快往返不得超过 ICMP 链路基线加 150ms，"
+@pytest.mark.epic("真机联调")
+@pytest.mark.feature("设备应答")
+@pytest.mark.suite("真机场景")
+@pytest.mark.title("手机 PING 回 PONG")
+@pytest.mark.description("手机前台时 PING 0 必须回 PONG 0；最快往返不得超过 ICMP 链路基线加 150ms，"
                     "这条看的是应用没被卡住，而不是 WiFi 本身有多快。")
 def test_手机PING回PONG(foreground, phone_ip):
     """手机前台时 PING 0 必须回 PONG 0，且不带额外卡顿。"""
@@ -227,11 +242,11 @@ def test_手机PING回PONG(foreground, phone_ip):
     assert best <= budget, "最快往返 %d ms，超过预算 %d ms（ICMP 基线 %s ms）" % (best, budget, base)
 
 
-@allure.epic("真机联调")
-@allure.feature("设备应答")
-@allure.suite("真机场景")
-@allure.title("手机上装的就是这一版")
-@allure.description("手机上装的 versionName 要等于仓库登记值。改完忘了重装时表现和没改一样，最容易自我误判。")
+@pytest.mark.epic("真机联调")
+@pytest.mark.feature("设备应答")
+@pytest.mark.suite("真机场景")
+@pytest.mark.title("手机上装的就是这一版")
+@pytest.mark.description("手机上装的 versionName 要等于仓库登记值。改完忘了重装时表现和没改一样，最容易自我误判。")
 def test_手机上装的就是这一版(installed):
     """改完代码忘了重装，表现和没改一样，极容易自我误判。"""
     r = subprocess.run([ADB, "-s", installed, "shell", "dumpsys", "package", "com.jamlee.ds4ipad"],
@@ -265,11 +280,11 @@ def send_packets(ip, port, lines, gap=0.12):
         s.close()
 
 
-@allure.epic("真机联调")
-@allure.feature("屏幕手柄")
-@allure.suite("真机场景")
-@allure.title("屏幕手柄的包会在 iPad 上长出一张卡")
-@allure.description("从测试机向 iPad 的 9000 发一串 V 口的 DS4P 帧，iPad 的「卡片集合」日志里必须出现 "
+@pytest.mark.epic("真机联调")
+@pytest.mark.feature("屏幕手柄")
+@pytest.mark.suite("真机场景")
+@pytest.mark.title("屏幕手柄的包会在 iPad 上长出一张卡")
+@pytest.mark.description("从测试机向 iPad 的 9000 发一串 V 口的 DS4P 帧，iPad 的「卡片集合」日志里必须出现 "
                     "virtV。这条盯的就是「打开虚拟手柄，iPad 上什么都没有」：包到了却没建卡。")
 def test_屏幕手柄会在iPad上建卡():
     """虚拟手柄的帧到达 iPad 后必须进入卡片集合，而不是只被转发。"""
@@ -302,11 +317,11 @@ def _recent_card_line():
     return hits[-1] if hits else ""
 
 
-@allure.epic("真机联调")
-@allure.feature("设备应答")
-@allure.suite("真机场景")
-@allure.title("OPEN 包由守护进程执行")
-@allure.description("向 9000 发 OPEN com.example.dsipad，守护进程日志必须记一条 -> ok。"
+@pytest.mark.epic("真机联调")
+@pytest.mark.feature("设备应答")
+@pytest.mark.suite("真机场景")
+@pytest.mark.title("OPEN 包由守护进程执行")
+@pytest.mark.description("向 9000 发 OPEN com.example.dsipad，守护进程日志必须记一条 -> ok。"
                     "PS / Xbox 键开关 RetroArch 走的就是这条路，这是它能用的下限。")
 def test_OPEN包由守护进程执行():
     """PS / Xbox 键靠守护进程拉前台，先把这条路钉住。"""

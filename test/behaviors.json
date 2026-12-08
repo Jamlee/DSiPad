@@ -1,0 +1,370 @@
+{
+  "_comment": "Test-suite registry. name is the fixed title and never composed at render time. Tests mount here by carrying one of keys as epic/feature/story/sub_suite, or a behavior label equal to the id; keys are mounting points, not titles. level is a human decision (this draft is a first cut, edit freely). decision: test = must have a case, accept = decided not to, blocked = waiting on hardware. stage: optional, the first gate that can run it; a lower gate reports 本档未执行, not a gap.",
+  "id_rule": "id = 前缀-两位序号。前缀对应一组测试套件；序号只是组内顺序，不是优先级、不是测试层。优先级看 level，执行阶段看 stage。",
+  "prefixes": {
+    "BIND": {
+      "family": "连接",
+      "title": "扫描绑定",
+      "definition": "扫描、选中、记住地址、重设后认回"
+    },
+    "HELLO": {
+      "family": "连接",
+      "title": "探活",
+      "definition": "手机定时报到，iPad 维护在线表"
+    },
+    "PORT": {
+      "family": "连接",
+      "title": "端口归属",
+      "definition": "P1–P4 分配、自己优先、抢占、换位与回收"
+    },
+    "PROTO": {
+      "family": "协议与发送",
+      "title": "协议报文",
+      "definition": "9000 端口行格式、键值编码、解析、黄金帧"
+    },
+    "SEND": {
+      "family": "协议与发送",
+      "title": "发送调度",
+      "definition": "200ms 节拍、按键立即发、状态帧、双路去重"
+    },
+    "STICK": {
+      "family": "输入",
+      "title": "摇杆",
+      "definition": "八方向、22.5° 边界、0.35 死区、不出模拟量"
+    },
+    "KEY": {
+      "family": "输入",
+      "title": "按键",
+      "definition": "位图 0..11、面键符号、40ms 去重、连发"
+    },
+    "MACRO": {
+      "family": "输入",
+      "title": "连招",
+      "definition": "串解析、新旧写法、展开回显、128 步上限、按端口保存"
+    },
+    "UI": {
+      "family": "界面",
+      "title": "手机界面",
+      "definition": "跨页面交互与 instrumented 界面断言：位号弹窗、黑幕、皮肤页、虚拟手柄、映射页、卡片收起"
+    },
+    "THEME": {
+      "family": "界面",
+      "title": "主题",
+      "definition": "13 个主题本机切换、跨端同步、重启保留"
+    },
+    "SETTINGS": {
+      "family": "界面",
+      "title": "设置与落盘",
+      "definition": "开关、语言、清空、手填地址清洗、杀掉重进还在"
+    },
+    "CARDS": {
+      "family": "界面",
+      "title": "主卡与列表",
+      "definition": "选中换主卡、离线变灰、✕ 只扔离线卡、P空停发"
+    },
+    "HUD": {
+      "family": "界面",
+      "title": "状态显示",
+      "definition": "延迟配色、槽位文字、数值对齐"
+    },
+    "PULL": {
+      "family": "界面",
+      "title": "下拉刷新",
+      "definition": "阈值、提示文案、松手重扫"
+    },
+    "BARS": {
+      "family": "界面",
+      "title": "窗口与系统栏",
+      "definition": "沉浸式、刘海避让、返回键"
+    },
+    "CONTRACT": {
+      "family": "系统验证",
+      "title": "两端契约",
+      "definition": "端口、协议字、版本号、主题图、探针字段的一致性"
+    },
+    "LOOP": {
+      "family": "系统验证",
+      "title": "环回",
+      "definition": "守护进程收包、探针应答、弱网与并发"
+    },
+    "DEV": {
+      "family": "系统验证",
+      "title": "真机 smoke",
+      "definition": "iPad 守护存活、9000 应答、PING/PONG、OPEN 执行、手机版本"
+    },
+    "E2E": {
+      "family": "系统验证",
+      "title": "端到端",
+      "definition": "Android→UDP→越狱 iPad→RetroArch 的黄金路径：首次配对、连发、切回追平、断网 3 秒恢复、槽位切换"
+    },
+    "IPAD": {
+      "family": "平台",
+      "title": "iPad 纯逻辑",
+      "definition": "主题下标、语言档位、探针字段、收件人"
+    },
+    "APK": {
+      "family": "交付",
+      "title": "安装包",
+      "definition": "包名、版本、可调试标记、装得上"
+    }
+  },
+  "spec_hash": "4f92036f1a71",
+  "behaviors": [
+    {
+      "id": "BIND-01",
+      "name": "扫描并绑定 iPad：选中一台、记住地址、重设后还能认回",
+      "level": "P0",
+      "keys": [
+        "扫描、连接、重设",
+        "手机上重设，再把 iPad 找回来"
+      ],
+      "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "HELLO-01",
+      "name": "探活：手机每隔几秒报到，iPad 认得出谁还在",
+      "level": "P0",
+      "keys": [
+        "探活",
+        "手机与平板互相认出对方"
+      ],
+      "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "PROTO-01",
+      "name": "文本协议与报文：9000 端口的行格式、键值编码、解析不吞包",
+      "level": "P0",
+      "keys": [
+        "9000 端口文本协议",
+        "报文",
+        "iPad 报文",
+        "iPad packets"
+      ],
+      "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "SEND-01",
+      "name": "发送时机与状态帧：什么时候发、发什么、两路投递不重不漏",
+      "level": "P0",
+      "keys": [
+        "手柄数据的发送时机",
+        "状态帧正文",
+        "双路投递"
+      ],
+      "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "STICK-01",
+      "name": "摇杆八向：方向判定、死区、无模拟量",
+      "level": "P0",
+      "keys": [
+        "摇杆"
+      ],
+      "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "KEY-01",
+      "name": "按键：位图编码、长按去重、面键符号与连发",
+      "level": "P0",
+      "keys": [
+        "按键位图",
+        "按键去重",
+        "面键符号"
+      ],
+      "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "MACRO-01",
+      "name": "连招：串解析、新旧写法、保存后还原",
+      "level": "P0",
+      "keys": [
+        "连招"
+      ],
+      "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "CONTRACT-01",
+      "name": "两端常量一致：端口、协议字、版本号、主题图、探针字段",
+      "level": "P0",
+      "keys": [
+        "test_contract"
+      ],
+      "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "LOOP-01",
+      "name": "守护进程收包与探针应答：真 UDP 发过去，回的字节对得上",
+      "level": "P0",
+      "keys": [
+        "环回 · 守护进程收包（medium）",
+        "环回 · 探针应答（medium）"
+      ],
+      "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "LOOP-02",
+      "name": "弱网与并发：丢包、乱序、重复、两路同时发、端口被占",
+      "level": "P0",
+      "keys": [
+        "环回 · 弱网（medium）",
+        "环回 · 异常与并发（medium）"
+      ],
+      "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "DEV-01",
+      "name": "真机应答：iPad 守护活着、端口回话、手机跑的是这次构建",
+      "level": "P0",
+      "keys": [
+        "test_device"
+      ],
+      "decision": "test",
+      "why": "",
+      "stage": "pre-release"
+    },
+    {
+      "id": "E2E-01",
+      "name": "真机黄金路径：首次配对 / 连发 / 切回追平 / 断网 3 秒恢复 / 槽位切换",
+      "level": "P0",
+      "keys": [],
+      "decision": "blocked",
+      "why": "rdmfi 探针没做、新 iOS 包没构建；两件都要 Mac，而 Mac 整机不通"
+    },
+    {
+      "id": "PORT-01",
+      "name": "端口分配与归属：P1–P4 谁占哪一路、换位与回收",
+      "level": "P1",
+      "keys": [
+        "端口分配",
+        "端口归属"
+      ],
+      "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "THEME-01",
+      "name": "换肤：13 个主题本机切换、跨端同步、重启后还在",
+      "level": "P1",
+      "keys": [
+        "主题同步",
+        "跨端换肤",
+        "本机换肤",
+        "换肤能到手机"
+      ],
+      "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "APK-01",
+      "name": "构建产物：包名、版本、可调试标记、装得上",
+      "level": "P1",
+      "keys": [
+        "test_apk"
+      ],
+      "decision": "test",
+      "why": "",
+      "stage": "pre-release"
+    },
+    {
+      "id": "SETTINGS-01",
+      "name": "设置与落盘：开关、语言、清空、手填地址清洗、杀掉重进还在",
+      "level": "P1",
+      "keys": [
+        "设置落盘规则",
+        "手填地址清洗",
+        "设置页",
+        "设置页里除了语言以外的两件事"
+      ],
+      "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "CARDS-01",
+      "name": "主卡与列表：选中换主卡、离线变灰、✕ 只扔离线的卡、P空停发",
+      "level": "P1",
+      "keys": [
+        "主卡与列表",
+        "手柄卡片跟着手机走"
+      ],
+      "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "HUD-01",
+      "name": "手柄状态显示：延迟配色、槽位文字、数值对齐",
+      "level": "P1",
+      "keys": [
+        "手柄状态显示"
+      ],
+      "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "IPAD-01",
+      "name": "iPad 纯逻辑：主题下标、语言档位、探针字段、收件人",
+      "level": "P1",
+      "keys": [
+        "test_ipad_small"
+      ],
+      "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "UI-01",
+      "name": "手机屏幕交互：位号弹窗、熄屏黑幕、皮肤页、虚拟手柄、映射页、卡片收起",
+      "level": "P1",
+      "keys": [
+        "手机首页上的位号和熄屏"
+      ],
+      "decision": "test",
+      "why": "",
+      "stage": "pre-release"
+    },
+    {
+      "id": "UI-02",
+      "name": "手机界面断言（instrumented）：首页 / 配置 / 屏幕手柄 / 安装入口 / 系统栏",
+      "level": "P1",
+      "keys": [
+        "Home and settings",
+        "Key mapping",
+        "On-screen pad",
+        "Theme picker",
+        "Install and entry",
+        "Window and system bars"
+      ],
+      "decision": "test",
+      "why": "",
+      "stage": "pre-release"
+    },
+    {
+      "id": "PULL-01",
+      "name": "下拉刷新：阈值、提示文案、松手重扫",
+      "level": "P2",
+      "keys": [
+        "下拉刷新"
+      ],
+      "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "BARS-01",
+      "name": "窗口与系统栏：沉浸式、刘海避让、返回键",
+      "level": "P2",
+      "keys": [
+        "窗口与系统栏"
+      ],
+      "decision": "test",
+      "why": ""
+    }
+  ]
+}

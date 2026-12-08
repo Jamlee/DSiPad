@@ -63,10 +63,30 @@ public class FullscreenTest {
         return last == landscape;
     }
 
+    /**
+     * The window really is as wide as it is tall or the other way round.
+     *
+     * Checking the display's rotation is not enough: this ROM reports landscape while the activity
+     * window is still portrait for a beat, and the case then read a 1080×2340 decor and called a
+     * working fullscreen broken. Both have to agree before the insets are worth reading.
+     */
+    private boolean windowLandscape() {
+        final boolean[] wide = new boolean[1];
+        sc.onActivity(a -> {
+            View d = a.getWindow().getDecorView();
+            wide[0] = d.getWidth() > d.getHeight();
+        });
+        return wide[0];
+    }
+
     private int awaitTopInset(boolean wantZero, long timeoutMs) {
         long end = SystemClock.uptimeMillis() + timeoutMs;
         int last = -1;
         while (SystemClock.uptimeMillis() < end) {
+            if (windowLandscape() != wantZero) {
+                SystemClock.sleep(300);
+                continue;
+            }
             final int[] got = new int[1];
             sc.onActivity(a -> got[0] = topInset(a));
             last = got[0];

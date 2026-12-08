@@ -1,0 +1,1194 @@
+# Makes `import paddev` work no matter which directory pytest is started from.
+#
+# Also stamps every scenario with the labels the report filters on: the size as the parent suite,
+# the machine it ran against as the suite, the feature as the sub-suite. Without them a device run
+# and a unit run sit side by side with nothing saying which is which.
+#
+# The stamping happens in `pytest_bdd_after_scenario` because that is where the scenario name is
+# known; the result writer reads the markers when the test ends, so they are present by then.
+
+import sys
+import time
+import re
+from pathlib import Path
+
+import pytest
+from pytest_bdd import given, when, then, parsers
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import paddev as D  # noqa: E402
+from domain import Pad, Phone  # noqa: E402
+
+# Positions measured on this phone (1080 px wide): the slot chip on a home card, and the five rows
+# of the「指到哪一位」dialog. Clicking by position, not by text, because `uiautomator dump` on this
+# ROM often hands back the previous hierarchy — coordinates read off it miss, and the tap looks like
+# "it did nothing", which is the hardest kind of red to read.
+SLOT_CHIP = (175, 1578)
+SLOT_ROW = [(156, 1287), (156, 1455), (156, 1623), (156, 1791), (156, 1959)]   # P1 P2 P3 P4 P空
+SLOT_ROW_OF = {"P1": 0, "P2": 1, "P3": 2, "P4": 3, "P空": 4}
+
+
+def pytest_configure(config):
+    """Two sizes, two meanings. small runs on this iPad alone; medium needs the phone as well, so a
+    red one has two ends to blame. The marker is what lets a person run `-m small` while the phone
+    is out of reach instead of watching every cross-machine scenario skip."""
+    config.addinivalue_line("markers", "small: one machine (the iPad alone) settles the verdict")
+    config.addinivalue_line("markers", "medium: needs the phone too; the verdict spans two processes")
+    config.addinivalue_line("markers",
+                            "phone: drives the phone's own screen; the iPad is not involved, so the "
+                            "report files it under the handset instead of the iPad")
+
+
+def _phone_name():
+    """The phone as the report should call it ("PBDM00 / Android 10")."""
+    try:
+        return D.phone_label(D.phone_serial())
+    except Exception:                              # noqa: BLE001
+        return "手机"
+
+
+def _ipad_name():
+    """The iPad as the report should call it. A missing iPad must not break the run: the scenario
+    itself skips with the reason, and that is where a person looks for it."""
+    try:
+        return D.ipad_label()
+    except Exception:                              # noqa: BLE001
+        return "iPad"
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_bdd_after_scenario(request, feature, scenario):
+    # Which machine settles this scenario: a phone-only one has nothing to do with the iPad, and
+    # filing it under "iPad 12.5.8" would send a reader looking at the wrong device.
+    name = _phone_name() if request.node.get_closest_marker("phone") else _ipad_name()
+    # Size is the first dimension in the report: "BDD · 单机（small）" holds scenarios this iPad
+    # settles alone, "BDD · 跨端（medium）" the ones that need the phone too. A red medium says
+    # "look at both ends"; a red small says "the iPad broke" — that difference is the point.
+    size = "跨端（medium）" if request.node.get_closest_marker("medium") else "单机（small）"
+    # The report must read like a sentence, not like a function name: "a picked theme survives an
+    # app restart", not `test_a_picked_theme_survives_an_app_restart`.
+    request.node.add_marker(pytest.mark.title(scenario.name))
+    request.node.add_marker(pytest.mark.parent_suite("BDD · %s" % size))
+    request.node.add_marker(pytest.mark.suite(name))
+    # The epic is the product area a person would name ("换肤", "设置"); without one the
+    # suite ledger has no home for the scenario.
+    low = feature.name.lower()
+    epic = ("换肤" if low.startswith("theme") else
+            "设置" if low.startswith("setting") else "界面")
+    request.node.add_marker(pytest.mark.epic(epic))
+    request.node.add_marker(pytest.mark.feature(feature.name))
+    request.node.add_marker(pytest.mark.sub_suite(feature.name))
+    request.node.add_marker(pytest.mark.story(scenario.name))
+    request.node.add_marker(pytest.mark.parameter("device", name))
+    if (scenario.description or "").strip():
+        request.node.add_marker(pytest.mark.description(scenario.description.strip()))
+
+
+# ---------------------------------------------------------------------------
+# Step definitions live here, not in one test module: two modules (small / medium) share the same
+# vocabulary, and copying the steps into both is how the two halves drift apart.
+# ---------------------------------------------------------------------------
+
+@given("iPad 已就绪", target_fixture="pad")
+def ipad_up():
+    return Pad().ready()
+
+
+@given("手机已就绪，App 停在前台", target_fixture="phone")
+def phone_up():
+    phone = Phone().ready()
+    # The phone is a second machine in the same scenario; keep its label in the record so
+    # "which android was that" needs no guesswork.
+    return phone
+
+
+@when("手机退到后台")
+def phone_background(phone):
+    phone.to_background()
+    if phone.in_front():
+        pytest.fail("按了 HOME，App 还在前台：这一条要验「不在前台时收不到」，前台状态等于没验")
+
+
+@when("手机回到前台")
+def phone_foreground(phone):
+    phone.to_front()
+
+
+@when("手机上的 App 重启")
+def phone_restart(phone):
+    phone.restart()
+
+
+@when("手机上的 App 被关掉")
+def phone_stop(phone):
+    phone.stop()
+
+
+@when("手机上的 App 重新打开")
+def phone_start(phone):
+    phone.to_front()
+
+
+@then("iPad 上原本有手柄卡片")
+def ipad_has_cards(pad):
+    """前置，不是结论，也不跳过：手机没连实体手柄就自己开一张虚拟手柄（它一样在发包），
+    卡片照样会长出来。等 20 秒还是没有才算失败——说明手机那头根本没在发。"""
+    if pad.wait_cards(True, timeout=20):
+        return
+    phone = Phone().ready()
+    texts = [t for t, _, _ in phone.screen()]
+    if not any(t in ("实体手柄", "虚拟手柄") for t in texts):
+        phone_tap(phone, "＋ 虚拟手柄")
+        phone.added_pad = True
+        if not phone.wait(*_names("虚拟手柄"), timeout=8):
+            pytest.fail("手机上一支手柄都没有，开虚拟手柄也没成功：现在有 %r"
+                        % [t for t, _, _ in phone.screen()])
+    phone.to_front()
+    if not pad.wait_cards(True, timeout=25):
+        pytest.fail("手机开着、也有手柄在发包，iPad 上 45 秒都没长出卡片 %r（收包断了，或者这条没绑对）"
+                    % pad.cards())
+
+
+@then("iPad 上的手柄卡片标成了离线")
+def ipad_cards_offline(pad):
+    if not pad.wait_online(False):
+        pytest.fail("手机 App 关了 15 秒，iPad 上的卡片还显示在线 %r（离线判定没跑，或探针没更新）"
+                    % pad.cards())
+
+
+@then("iPad 上的手柄卡片回到在线")
+def ipad_cards_online(pad):
+    if not pad.wait_online(True, timeout=20):
+        pytest.fail("手机 App 回来了，iPad 上的卡片还是离线 %r（PROBE 没恢复）" % pad.cards())
+
+
+@when(parsers.parse('在 iPad 上选主题「{key}」'))
+def pick_on_ipad(pad, key):
+    pad.pick(key)
+
+
+@when("iPad 上的 App 重启")
+def restart_ipad(pad):
+    pad.restart()
+
+
+@when(parsers.parse('在 iPad 上点「{ident}」'))
+def tap_on_ipad(pad, ident):
+    pad.tap(ident)
+
+
+@when(parsers.parse('在 iPad 上把语言选成「{label}」'))
+def choose_language(pad, label):
+    pad.choose_language(label)
+
+
+@then("弹出设置页")
+def settings_page_opens(pad):
+    r = pad.tapped()
+    assert r.get("modal") == "SettingsVC", (
+        "点了齿轮，弹出来的是 %r，不是 SettingsVC（handler 连错，或者根本没弹）"
+        % r.get("modal"))
+
+
+@then(parsers.parse('iPad 记下语言档位「{mode}」'))
+def ipad_remembers_language(pad, mode):
+    got, zh = pad.wait_language(mode)
+    assert got == mode, (
+        "语言档位还是 %r，不是 %r（选了没落盘，或者落盘了没重建界面）。state.json=%s"
+        % (got, mode, pad.language()))
+
+
+@then("iPad 说的是英文")
+def ipad_speaks_english(pad):
+    mode, zh = pad.language()
+    assert zh is False, "档位是 %r，但界面还在说中文（zh=%r）" % (mode, zh)
+
+
+@then("iPad 说的是中文")
+def ipad_speaks_chinese(pad):
+    mode, zh = pad.language()
+    assert zh is True, "档位是 %r，但界面没说中文（zh=%r）" % (mode, zh)
+
+
+@then("点击落在控件本身上")
+def tap_lands(pad):
+    r = pad.tapped()
+    assert r.get("found"), "界面上找不到 accessibilityIdentifier=%s 的控件（改名或没建出来）" % r.get("id")
+    assert r.get("landed"), (
+        "点 %s 的位置，hitTest 回来的是 %s —— 有别的东西盖在按钮上，用户点下去到不了这里"
+        % (r.get("id"), r.get("topmost")))
+    assert r.get("sent"), "%s 不是 UIControl 或者根本没派发动作：按钮没接 handler" % r.get("id")
+
+
+@then("弹出主题页")
+def theme_sheet_opens(pad):
+    r = pad.tapped()
+    assert r.get("modal") == "ThemePickVC", (
+        "点了主题按钮，弹出来的是 %r，不是 ThemePickVC（handler 连错，或者根本没弹）"
+        % r.get("modal"))
+
+
+@then(parsers.parse('iPad 记下主题「{key}」'))
+def ipad_remembers(pad, key):
+    ok, got = pad.remembers(key)
+    assert ok, "iPad 记下的下标是 %r，%s 应该是 %s（重启后读回旧值就是这条挂）" % (
+        got, key, pad.theme_keys().index(key))
+
+
+@then(parsers.parse('iPad 把背景换成「{key}」的插画'))
+def ipad_repaints(pad, key):
+    art = pad.art_for(key)
+    pad.waiting_for_theme(key)
+    seen = pad.repainted()
+    assert seen, "App 没写出 state.json（探针没跑到：界面没重建，或装的是旧包）：\n%s" % pad.log()[-800:]
+    theme, got_art = seen
+    assert theme == key, "屏幕上还是 %s，不是 %s（选了没重建界面）：\n%s" % (theme, key, pad.log()[-600:])
+    assert got_art == art, "背景没换成 %s 的插画 %s，实际是 %s" % (key, art, got_art)
+
+
+@then("装上的 App 带着这次构建的全部背景图")
+def app_ships_art(pad):
+    """The log line only proves which file the app *asked* for. This checks the file itself: an
+    install that copied the binary alone leaves last month's art in the bundle, the log stays
+    truthful and the user still sees the old painting (the 2026-12-06 report)."""
+    want = pad.shipped_art()
+    got = pad.installed_art()
+    assert want, "仓库里一张皮肤插画都没有，构建也就没得装"
+    missing = sorted(set(want) - set(got))
+    stale = sorted(n for n in want if n in got and got[n] != want[n])
+    assert not missing and not stale, (
+        "iPad 的插画不是这次构建带的：缺 %s，还是旧图 %s。装包只拷了二进制没带 assets，"
+        "换肤就只换颜色不换画；用 ios/DsiPad/build.sh 重装一次，它会同步 assets/*.jpg"
+        % (missing, stale))
+
+
+@then(parsers.parse('手机报告收到主题「{key}」'))
+def phone_reports(phone, key):
+    if not phone.got(key):
+        pytest.fail("手机没收到 THEME %s（state.json: %s，logcat 末尾：%s）"
+                    % (key, phone.state(), phone.events()[-600:]))
+
+
+@then(parsers.parse('手机真的切到「{key}」'))
+def phone_switches(phone, key):
+    if not phone.applied(key):
+        pytest.fail("手机收到 THEME %s 但没切过去（只收到不应用，界面就不会变）：state.json=%s"
+                    % (key, phone.state()))
+
+
+@then(parsers.parse('手机最后落在「{key}」'))
+def phone_ends_up(pad, phone, key):
+    """Late arrival is allowed: after either end restarts, the phone is a stranger until its next
+    HELLO (5s) and the skin is re-sent then. Twenty-five seconds is three ticks plus a round trip."""
+    if not phone.applied(key, timeout=25):
+        pytest.fail("手机最后没落到 %s（没报到、没收到补发，或者收到了没应用）："
+                    "state.json=%s，iPad 记下的手机地址=%s"
+                    % (key, phone.state(), (D.ipad_state(pad.docs) or {}).get("phoneIps")))
+
+
+
+# ---------------------------------------------------------------------------
+# 手机首页：按屏幕上的字点。中文/English 两套文案都在这里对一遍，App 跟系统语言走，
+# 用例不该假定用户选了哪一种。
+# ---------------------------------------------------------------------------
+
+EN = {
+    "手动填写地址": "Enter address manually",
+    "← 返回扫描": "← Back to scan",
+    "扫描局域网里的 iPad": "Scan for iPad",
+    "重设": "Reset",
+    "连接": "Connect",
+    "主题": "Themes",
+    "运行日志": "Logs",
+    "＋ 虚拟手柄": "+ Virtual pad",
+    "－ 虚拟手柄": "- Virtual pad",
+    "默认": "Default",
+    "水墨": "Ink",
+    "关闭": "Close",
+    "恢复": "Restore",
+    "已关闭": "Closed",
+    "虚拟手柄": "Virtual pad",
+    "保存": "Save",
+    "语言": "Language",
+    "界面语言": "Language",
+    "跟随系统": "Follow system",
+}
+
+
+def _names(label):
+    return (label,) + ((EN[label],) if label in EN else ())
+
+
+@when(parsers.parse('在手机上点「{label}」'))
+def phone_tap(phone, label):
+    if not phone.tap(*_names(label)):
+        pytest.fail("手机首页上找不到「%s」（界面没切到这一步，或者文案改了）：屏幕上现在有 %r"
+                    % (label, [t for t, _, _ in phone.screen()]))
+
+
+@then(parsers.parse('手机上出现「{label}」'))
+def phone_shows(phone, label):
+    if not phone.wait(*_names(label), timeout=10):
+        pytest.fail("等了 10 秒，屏幕上还是没出现「%s」：现在有 %r"
+                    % (label, [t for t, _, _ in phone.screen()]))
+
+
+@then(parsers.parse('手机上不再有「{label}」'))
+def phone_hides(phone, label):
+    time.sleep(1.5)          # 让上一步的界面切换画完，别在动画中间下结论
+    if phone.has(*_names(label)):
+        pytest.fail("「%s」还在屏幕上：这一步该把它收起来" % label)
+
+
+@then("手机上正绑着这台 iPad")
+def phone_is_bound(phone):
+    """前置，不是结论，但也不许跳过：没绑就先扫一遍绑上，扫不到才算失败。
+    跳过只会让「这台机器没绑」这种真问题长期藏起来，而后面每条用例都依赖绑定。"""
+    if not phone.home():
+        pytest.fail("手机退不回首页（现在这一页是 %r）：绑定状态看不出来" % phone.page())
+    if phone.wait(*_names("重设"), timeout=6):
+        return
+    if not phone.has(*_names("扫描局域网里的 iPad")):
+        phone.front()
+    for t, x, y in phone.screen():
+        if t.startswith("扫描局域网里的 iPad") or t.startswith("Scan for iPad"):
+            D.adb(phone.serial, "shell", "input tap %d %d" % (x, y))
+            break
+    else:
+        pytest.fail("首页既没有「重设」也没有「扫描局域网里的 iPad」：界面不在预期的两种状态里，"
+                    "现在有 %r" % [t for t, _, _ in phone.screen()])
+    phone_dialog(phone, "找到这些设备")
+    phone_tap_device(phone)
+    if not phone.wait(*_names("重设"), timeout=15):
+        pytest.fail("扫到了 iPad、点了设备名，首页还是没出现「重设」：这次绑定没成，"
+                    "现在有 %r" % [t for t, _, _ in phone.screen()])
+
+
+@when("在手机上清掉 iPad 绑定")
+def phone_unbind(phone):
+    """退到「没绑 iPad」那一屏：绑着就点「重设」，本来就在扫描界面就什么都不做。
+
+    扫描那条路（点「重设」再扫回来）已经有场景；这里是给「手填地址」当起点用的。
+    收尾交给场景自己——退出时手机必须是绑着的，否则后面的真机用例没有目标。"""
+    # 上一次手工尝试可能把「手动填写地址」那层留在屏幕上：那一层没有「重设」，
+    # 直接找「重设」只会失败，而它其实已经在「没绑 iPad」这一屏了。先退回扫描列表。
+    if phone.has("← 返回扫描"):
+        phone_tap(phone, "← 返回扫描")
+        phone.wait(*_names("手动填写地址"), timeout=6)
+    if phone.unbind():
+        return
+    pytest.fail("点掉「重设」之后没回到扫描界面：现在有 %r" % [t for t, _, _ in phone.screen()])
+
+
+@when(parsers.parse('在地址框里填「{text}」'))
+@then(parsers.parse('在地址框里填「{text}」'))
+def phone_fill_address(phone, text):
+    """点开「手动填写地址」，往第一格（iPad 地址）里逐字打进去。
+
+    这台 ROM 上 `input text` 打出来的点号是全角「。」，跟中文输入法用户手填时遇到的是同一个坑：
+    地址会变成 192。168。31。123，包永远发不出去，界面只回一句「没有回应，确认同网」。
+    所以这一步不修输入，要的是 App 自己把点号清回来。"""
+    if not phone.fill_address(text):
+        pytest.fail("填不进地址框：没找到「手动填写地址」，或者地址格不在屏幕上（现在有 %r）"
+                    % [t for t, _, _ in phone.screen()])
+    got = phone.address_field()
+    # 输入框里那串字允许是这台 ROM 打出来的全角「。」：这正是要交给 App 去清的样子，
+    # 清不清是「点连接之后」那步的事。这里只确认字落进了第一格，没被键盘吞掉。
+    if got.replace("。", ".").replace("．", ".").strip() != text:
+        pytest.fail("地址格里现在写着 %r，不是刚敲进去的 %r：输入没落进这一格（点错了框，或者键盘把字吞了）"
+                    % (got, text))
+
+
+@then(parsers.parse('手机记下的 iPad 地址是「{ip}」'))
+def phone_bound_address(phone, ip):
+    """看 App 自己写到 prefs 里的地址，不看输入框：输入框里可能还留着全角句号，
+    真正拿去发包的是 prefs 里那一份。等一会儿是给 WHOAMI 往返留时间（本地网内通常几十毫秒）。"""
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        if phone.bound_addr() == ip:
+            return
+        time.sleep(0.5)
+    pytest.fail("手机记下的地址是 %r，不是 %r：全角句号没被清掉，或者压根没走手填这条路"
+                % (phone.bound_addr(), ip))
+
+
+@then("手机上出现这台 iPad 的名字")
+def phone_shows_ipad_name(phone):
+    """身份卡上的名字来自 iPad 回的 WHOAMI，不是用户填的那个地址——
+    它出现才说明「手填地址 → 问一句是谁 → 认下这台机」整条路走通了。
+
+    判据是卡上写着这台 iPad 真正在跑的系统版本（比如「iPad mini 2 · iOS 12.5.8」）：
+    版本号只能来自对面自己的回报，抄不进来，所以它证明的是「认下了这一台」。
+    """
+    ver = D.ipad_label().split()[-1]                     # "iPad 12.5.8" -> "12.5.8"
+    pat = re.compile(r"iPad.*iOS\s*%s" % re.escape(ver))
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        for text, _, _ in phone.screen():
+            if pat.search(text):
+                return
+        time.sleep(0.5)
+    pytest.fail("首页没出现这台 iPad 的名字（应含「iOS %s」）：现在有 %r（地址填对了但对面没应答，"
+                "或者应答了却没认下来）" % (ver, [t for t, _, _ in phone.screen()]))
+
+
+def _dialog_within(phone, title, timeout=10.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if phone.has(title, contains=True):
+            return True
+        time.sleep(0.5)
+    return False
+
+
+@then(parsers.parse('手机上弹出「{title}」'))
+def phone_dialog(phone, title):
+    """按「包含」认对话框标题：位号那框的标题带着设备名（「Wireless Controller」指到哪一位），
+    扫描那框是「找到这些设备」，按开头匹配只认得出后者。
+
+    扫描这一下允许再点一次：它是 254 个一次性 UDP 包加 1.2 秒的收包窗口，路由器丢一个回包，
+    App 就只弹一句「没有回应」。人在手机上也是再点一遍，不是换手机。"""
+    if _dialog_within(phone, title):
+        return
+    if title == "找到这些设备" and phone.tap(*_names("扫描局域网里的 iPad")):
+        if _dialog_within(phone, title):
+            return
+    pytest.fail("等了 10 秒没等到含「%s」的界面：现在有 %r（没弹出来，或者一台都没应答）"
+                % (title, [t for t, _, _ in phone.screen()]))
+
+
+@when("在设备列表里点这台 iPad")
+def phone_tap_device(phone):
+    """对话框里列的是设备名，点第一条「iPad …」。卡片标题「iPad 地址」不算，别点成它。"""
+    for t, x, y in phone.screen():
+        if t.startswith("iPad") and t != "iPad 地址":
+            D.adb(phone.serial, "shell", "input tap %d %d" % (x, y))
+            time.sleep(3)
+            return
+    pytest.fail("设备列表里没有一条 iPad：现在有 %r" % [t for t, _, _ in phone.screen()])
+
+
+
+
+# ---------------------------------------------------------------------------
+# 位号对话框与熄屏：都只动手机，判据是屏幕上的字。
+# ---------------------------------------------------------------------------
+
+_PORT = {"was": None}
+
+
+def _chip(phone):
+    """卡片上那个位号小方块：两三个字，P1–P4（选了空位时是 P空）。"""
+    for t, _, _ in phone.screen():
+        if t and t[0] == "P" and t[1:] in ("1", "2", "3", "4", "空"):
+            return t
+    return None
+
+
+def phone_chip_exists(phone):
+    got = _chip(phone)
+    if not got:
+        pytest.fail("卡片上没有位号：现在有 %r" % [t for t, _, _ in phone.screen()])
+
+
+@when("记下卡片现在的位号")
+def phone_chip_remember(phone):
+    _PORT["was"] = _chip(phone)
+    if not _PORT["was"]:
+        pytest.fail("记不下位号：卡片上没找到 P1–P4")
+
+
+def phone_chip_restore(phone):
+    if not phone.tap(_PORT["was"]):
+        pytest.fail("对话框里点不到 %s（要改回原样，别把用户的位号留成测试用的那个）"
+                    % _PORT["was"])
+
+
+@then(parsers.parse('卡片上写着位号「{port}」'))
+def phone_card_port(phone, port):
+    """只认卡片上那个小方块，不认屏幕上的字。
+
+    对话框一开，里面四行也写着 P1–P4，按文字等「P1」会在对话框还开着的时候立刻为真——
+    那是假绿：卡片其实还停在 P2。所以先等对话框关掉，再读小方块。
+    """
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        if phone.has("指到哪一位", contains=True):
+            time.sleep(0.5)
+            continue
+        got = _chip(phone)
+        if got == port:
+            return
+        time.sleep(0.5)
+    pytest.fail("卡片上的位号还是 %r，不是 %s：现在有 %r"
+                % (_chip(phone), port, [t for t, _, _ in phone.screen()]))
+
+
+def phone_card_port_back(phone):
+    phone_card_port(phone, _PORT["was"])
+
+
+@then("对话框里列着 P1 到 P4 和「P空」")
+def phone_dialog_options(phone):
+    texts = [t for t, _, _ in phone.screen()]
+    missing = [w for w in ("P1", "P2", "P3", "P4", "P空") if w not in texts]
+    assert not missing, "对话框里缺 %s（位号选不全就没法把这一路挪走）：现在有 %r" % (missing, texts)
+
+
+@then("手机首页上绑着一台 iPad")
+def phone_home_bound(phone):
+    """前提：首页是「已连接」那张身份卡。没绑就先绑上（和「手机上正绑着这台 iPad」同一套做法），
+    绑不上算失败——这一条不能跳过，它后面每一条都靠这张卡。"""
+    phone_is_bound(phone)
+
+
+@when("记下「重设」按钮的位置")
+def phone_note_reset(phone):
+    xy = phone.point_of("重设")
+    if not xy:
+        pytest.fail("找不到「重设」：现在有 %r" % [t for t, _, _ in phone.screen()])
+    _PORT["reset"] = xy
+
+
+@when("点刚才记下的位置")
+def phone_tap_saved(phone):
+    xy = _PORT.get("reset")
+    if not xy:
+        pytest.fail("没有记下位置（上一步没跑到）")
+    phone.tap_at(xy)
+
+
+@then("手机上还写着「重设」")
+def phone_reset_survives(phone):
+    time.sleep(1.0)
+    if not phone.has(*_names("重设")):
+        pytest.fail("黑幕下的「重设」被点到了：绑定已经没了，说明这层没挡住输入")
+
+
+@when("把卡片位号归到「P1」")
+@then("把卡片位号归到「P1」")
+def phone_slot_to_p1(phone):
+    """前置归一，不是结论：上一次手工点试或上一轮用例可能把这一路留在「P空」，
+    那时手机一条包都不发，iPad 上自然长不出卡——那是上一轮留下的状态，不是这一轮的结论。
+    已经在 P1 就什么都不做。
+
+    这里按位置点，不按文字找：这台 ROM 的 uiautomator dump 时常返回上一次的层级，
+    靠它的坐标点「位号方块」会点到别处，人看到的就是「明明点了却没反应」。
+    """
+    if "P1" in [t for t, _, _ in phone.screen()]:
+        return
+    phone.tap_xy(*SLOT_CHIP)
+    time.sleep(1.6)
+    phone.tap_xy(*SLOT_ROW[0])
+    deadline = time.time() + 8
+    while time.time() < deadline:
+        texts = [t for t, _, _ in phone.screen()]
+        # 对话框里也写着「P1」：等它关掉再看卡片，否则「对话框还开着、卡片没改」
+        # 会被当成改成功了，下一步又找不到位号可点
+        if not any("指到哪一位" in t for t in texts) and "P1" in texts:
+            return
+        time.sleep(0.5)
+    pytest.fail("点了 P1 卡片上还是没写 P1：现在有 %r"
+                % [t for t, _, _ in phone.screen()])
+
+
+@when("点卡片上的位号")
+def phone_tap_port_chip(phone):
+    """位号是卡片上那个 P1–P4 的小方块，点它才弹对话框。
+
+    先确认卡片上真有一位号（文字判据），再按固定位置点：这台 ROM 的 dump 会过期，
+    坐标只用来点，不用来断言。"""
+    texts = [t for t, _, _ in phone.screen()]
+    if not any(len(t) == 2 and t[0] == "P" and (t[1] in "1234" or t[1] == "空") for t in texts):
+        pytest.fail("卡片上没有位号可点：现在有 %r" % texts)
+    phone.tap_xy(*SLOT_CHIP)
+    time.sleep(1.8)
+
+
+@when(parsers.parse('在对话框里点「{label}」'))
+def phone_tap_in_dialog(phone, label):
+    """One definition only. pytest-bdd silently lets the last one win instead of raising the way
+    Cucumber's AmbiguousStepDefinitionsException does, so a second copy here would quietly turn the
+    coordinate branch into dead code — and this ROM's `uiautomator dump` is exactly what the
+    coordinates exist for. `test_contract.py` fails the build if a pattern appears twice."""
+    if label in SLOT_ROW_OF:
+        phone.tap_xy(*SLOT_ROW[SLOT_ROW_OF[label]])
+        return
+    if not phone.tap(label):
+        pytest.fail("对话框里没有「%s」：现在有 %r" % (label, [t for t, _, _ in phone.screen()]))
+
+
+@when(parsers.parse('在屏幕中间按住 {ms:d} 毫秒'))
+def phone_long_press(phone, ms):
+    phone.press_center(ms)
+
+
+
+
+
+# ---------------------------------------------------------------------------
+# 主题页 13 格逐个点：判据是每一格换完之后，屏幕上真的是它自己那张插画。
+# ---------------------------------------------------------------------------
+
+_TILES = {}
+
+
+@when("把 13 套皮肤挨个换一遍")
+def swap_every_theme(pad):
+    """13 套逐套换、逐套看屏幕上是哪一套。不按名字抽查——抽查过的正是没人验的地方。
+
+    这里走 picktheme 那条口子，不走主题页的格子：点一格主题页就自己关掉（pick: 里 dismiss），
+    要 13 格就得开关 13 次，每次都在 present/dismiss 动画里抢点，hitTest 会命中底下的卡片。
+    「按钮 → 格子 → handler」那一截由上一条场景单独盯，这条只管「13 套各自对不对」。
+    """
+    keys = pad.theme_keys()
+    before = pad.repainted()
+    _TILES.clear()
+    _TILES["_restore"] = before[0] if before else None
+    for key in keys:
+        pad.pick(key)
+        pad.waiting_for_theme(key, timeout=8)
+        seen = pad.repainted()
+        _TILES[key] = (seen[0] if seen else None,
+                       None if seen else "没写出 state.json（界面没重建）")
+
+
+@then("每一格都换成了它自己的插画")
+def every_tile_paints(pad):
+    keys = pad.theme_keys()
+    bad = []
+    for key in keys:
+        theme, why = _TILES.get(key, (None, "没点到"))
+        if why:
+            bad.append("%s：%s" % (key, why))
+        elif theme != key:
+            bad.append("%s：屏幕上还是 %s" % (key, theme))
+    restore = _TILES.get("_restore")
+    if restore in keys:
+        pad.pick(restore)                   # 换回原样，别把用户停在最后一格
+    assert not bad, "13 格里有 %d 格没换到位：\n  %s" % (len(bad), "\n  ".join(bad))
+
+
+
+
+
+
+
+
+# ---------------------------------------------------------------------------
+# 设置页：转发开关与清空事件流。判据读探针（relay / logCount），不读「点得动」。
+# ---------------------------------------------------------------------------
+
+def _probe(pad, field, want, timeout=10.0):
+    deadline = time.time() + timeout
+    got = None
+    while time.time() < deadline:
+        st = D.ipad_state(pad.docs) or {}
+        got = st.get(field)
+        if got == want:
+            return True, got
+        time.sleep(0.7)
+    return False, got
+
+
+@then(parsers.parse('iPad 报的转发状态是「{want}」'))
+def ipad_relay(pad, want):
+    ok, got = _probe(pad, "relay", want == "开")
+    assert ok, "探针里的 relay 还是 %r，不是 %s（开关没接上回调，或者状态没落进探针）" % (got, want)
+
+
+@then("记下事件流现在有多少条")
+def ipad_log_not_empty(pad):
+    """前置：条数不能靠假设。一条都没有就自己造两条（拨一下转发开关本来就会记一行，
+    拨回来再记一行）——「清空」有没有清到数据，只能靠真实条数说话，不许跳过。"""
+    st = D.ipad_state(pad.docs) or {}
+    n = st.get("logCount") or 0
+    if not n:
+        pad.tap("relaySwitch")
+        time.sleep(1.5)
+        pad.tap("relaySwitch")
+        time.sleep(1.5)
+        st = D.ipad_state(pad.docs) or {}
+        n = st.get("logCount") or 0
+        assert n, "拨了两次转发开关，事件流还是空的：这一页根本没在记日志"
+    pad.log_before = n
+
+
+@then("iPad 报的事件流条数比刚才少很多")
+def ipad_log_cleared(pad):
+    """清完不可能只剩 0：App 一秒内又会记几条（这一下「已清空」本身也算一条）。
+    所以判据是「比清空前少得多」，而不是「一定是 0」。"""
+    before = getattr(pad, "log_before", 0)
+    deadline = time.time() + 6
+    got = None
+    while time.time() < deadline:
+        st = D.ipad_state(pad.docs) or {}
+        got = st.get("logCount")
+        if got is not None and got <= 3 and got < before:
+            return
+        time.sleep(0.7)
+    pytest.fail("点了清空，条数从 %d 只降到 %r（清空没清到数据，或者清完马上又灌回来了）"
+                % (before, got))
+
+
+@then("设置页关上了")
+def ipad_settings_closed(pad):
+    """关没关不能只看「点了没报错」：再从齿轮打开一次，能重新弹出才算真关上了；
+    最后再关一次，别把 iPad 留在设置页上。"""
+    assert pad.tapped().get("sent"), "点「关闭」没派发动作：按钮没接 handler"
+    time.sleep(1.2)
+    again = pad.tap("gear")
+    assert again.get("modal") == "SettingsVC", (
+        "关掉之后再点齿轮，弹出来的不是设置页（modal=%r）：上一次关闭其实没生效" % again.get("modal"))
+    time.sleep(0.8)
+    pad.tap("closeSettings")
+
+
+
+
+@when("手机按一下返回键")
+def phone_back(phone):
+    phone.back()
+
+
+def phone_theme_footer(phone, name):
+    """页脚长这样：「当前「水墨」· 点其它套件立即换肤，主界面同步」，只认「当前「X」」这一截。"""
+    want = "当前「%s」" % name
+    if not phone.wait(want, contains=True, timeout=8):
+        pytest.fail("页脚没写 %s：现在有 %r" % (want, [t for t, _, _ in phone.screen()][:12]))
+
+
+@then("手机首页上已经有一支手柄")
+def phone_has_one_pad(phone):
+    """前置：一支都没有的时候「多出来一张」无从比较。也不跳过——自己开一张虚拟手柄，
+    记下来，场景末尾再收回去，不让测试给用户留下一个多出来的手柄。"""
+    texts = [t for t, _, _ in phone.screen()]
+    if any(t in ("实体手柄", "虚拟手柄") for t in texts):
+        phone.added_pad = False
+        return
+    phone_tap(phone, "＋ 虚拟手柄")
+    if not phone.wait(*_names("虚拟手柄"), timeout=8):
+        pytest.fail("点了「＋ 虚拟手柄」，列表里还是没出现虚拟手柄：现在有 %r"
+                    % [t for t, _, _ in phone.screen()])
+    phone.added_pad = True
+
+
+@then("把测试时加的虚拟手柄收回去")
+def phone_drop_added_pad(phone):
+    """收尾：只收测试自己加的那张。原来就有的那张不许动。"""
+    if not getattr(phone, "added_pad", False):
+        return
+    phone_tap(phone, "－ 虚拟手柄")
+    if not phone.wait(*_names("＋ 虚拟手柄"), timeout=8):
+        pytest.fail("点了「－ 虚拟手柄」，按钮没变回「＋」：虚拟手柄没收掉")
+
+
+@when("点卡片右上角的「✕」")
+def pad_forget(pad):
+    """记下是哪一张卡，再按名字点它的 ✕。名字是 forget:<设备键>，一张卡一个。"""
+    st = D.ipad_state(pad.docs) or {}
+    devs = st.get("devices") or []
+    assert devs, "iPad 上现在没有卡片，没得点"
+    key = devs[0]["key"]
+    pad.forgot_key = key
+    r = pad.tap("forget:" + key)
+    assert r.get("found"), "按名字找不到这张卡的 ✕（标识没挂上，或者这张卡不是它）"
+    assert r.get("landed"), "✕ 被别的东西盖住了：最上层是 %r" % r.get("topmost")
+
+
+@then("那张卡片从 iPad 上消失，等三秒也不回来")
+def pad_forgot_gone(pad):
+    key = getattr(pad, "forgot_key", None)
+    assert key, "上一步没记下是哪一张卡"
+    deadline = time.time() + 3.0
+    while time.time() < deadline:
+        st = D.ipad_state(pad.docs) or {}
+        keys = [d["key"] for d in (st.get("devices") or [])]
+        if key in keys:
+            time.sleep(0.5)
+            continue
+        time.sleep(1.0)
+        st = D.ipad_state(pad.docs) or {}
+        keys = [d["key"] for d in (st.get("devices") or [])]
+        assert key not in keys, "卡片删掉又自己回来了：手机那头还在发包（这条要先关掉手机 App）"
+        return
+    pytest.fail("点了 ✕，卡片还在名单里：%r" % keys)
+
+
+
+@when("手机回到首页")
+def phone_home(phone):
+    """从哪里来都退到首页。首页的文字可能被上一页的残影遮住，所以按窗口名判。
+    退到桌面（App 都被退掉了）就先拉回前台再继续。"""
+    for _ in range(5):
+        got = phone.page()
+        if got == "MainActivity":
+            return
+        if not got:
+            phone.front()
+            continue
+        phone.back()
+    if phone.page() != "MainActivity":
+        pytest.fail("退了几次，手机还在 %r，没回到首页" % phone.page())
+
+
+@then(parsers.parse('手机当前这一页是「{name}」'))
+def phone_page_is(phone, name):
+    want = phone.PAGE.get(name)
+    assert want, "用例写了一个认不出来的页面名：%s" % name
+    deadline = time.time() + 8
+    while time.time() < deadline:
+        if phone.page() == want:
+            return
+        time.sleep(0.5)
+    pytest.fail("现在这一页是 %r，不是%s（%s）" % (phone.page(), name, want))
+
+
+# ---------------------------------------------------------------------------
+# 映射页：整页是画出来的，uiautomator 拿回来的是上一页的树，所以这一页的判断只认 App 自己
+# 写下的 files/page.json（标签页、十二格、保存过没有）。点击只能给坐标——坐标按这一页的
+# 布局算（1080×2340）：第一个标签在 y=420，第 n 行在 665+153×(n-1)，弹层里四个一列、
+# 三个一行，第一格在 (148, 1567)、横竖各隔 257 / 124，「保存」在 (540, 1672)。
+# ---------------------------------------------------------------------------
+
+MAP_TAB_XY = {"按钮映射": (287, 420), "连招": (838, 420)}
+MAP_TAB_NO = {"按钮映射": 0, "连招": 1}
+MAP_SAVE_XY = (540, 1656)
+MAP_KEYS = ["✕", "○", "△", "□", "L1", "R1", "L2", "R2",
+            "L3", "R3", "START", "SELECT"]
+_MAP = {}
+
+
+def _map_row_xy(n):
+    return 540, 680 + 157 * (n - 1)
+
+
+def _map_key_xy(i):
+    return 177 + 248 * (i % 4), 1613 + 156 * (i // 4)
+
+
+def _map_cells(phone):
+    """手机上这一页报的十二格，切成列表。没报过就返回 None。"""
+    raw = (phone.page_state() or {}).get("map")
+    if not raw:
+        return None
+    try:
+        return [int(v) for v in raw.split(",")]
+    except ValueError:
+        return None
+
+
+@when("记下映射页现在报的那十二格")
+def map_remember(phone):
+    got = _map_cells(phone)
+    if not got or len(got) != 12:
+        pytest.fail("映射页没报出十二格（自检文件没写或页面没起来）：page.json=%s"
+                    % (phone.page_state(),))
+    _MAP["was"] = got
+
+
+@when(parsers.parse('在映射页点第 {n:d} 行'))
+def map_tap_row(phone, n):
+    """只有前六行在一屏里；后面几行要滚动，滚动的坐标没实测过，用例就别写第七行。"""
+    assert 1 <= n <= 6, "映射页一屏只露六行，用例只写 1–6 行"
+    x, y = _map_row_xy(n)
+    phone.tap_xy(x, y, settle=1.2)
+    if phone.page() != "MapActivity":
+        pytest.fail("点第 %d 行之后不在映射页了（这一下点到了别的东西）：现在是 %r"
+                    % (n, phone.page()))
+
+
+@when(parsers.parse('在弹出的按钮表里点「{key}」'))
+def map_pick_key(phone, key):
+    assert key in MAP_KEYS, "按钮表里没有这一格：%s" % key
+    x, y = _map_key_xy(MAP_KEYS.index(key))
+    phone.tap_xy(x, y, settle=1.2)
+
+
+@then(parsers.parse('手机报的映射第 {n:d} 格是「{key}」'))
+def map_cell_is(phone, n, key):
+    want = MAP_KEYS.index(key)
+    deadline = time.time() + 6
+    got = None
+    while time.time() < deadline:
+        cells = _map_cells(phone)
+        got = cells[n - 1] if cells else None
+        if got == want:
+            return
+        time.sleep(0.4)
+    pytest.fail("第 %d 格是 %r，不是「%s」(%d)：page.json=%s"
+                % (n, got, key, want, phone.page_state()))
+
+
+@then("手机报的映射和刚才记下的一模一样")
+def map_unchanged(phone):
+    was = _MAP.get("was")
+    assert was, "上一步没记下十二格"
+    deadline = time.time() + 6
+    got = None
+    while time.time() < deadline:
+        got = _map_cells(phone)
+        if got == was:
+            return
+        time.sleep(0.4)
+    pytest.fail("十二格变成了 %r，原来记下的是 %r：没保存的改动不该留下来" % (got, was))
+
+
+def map_switch_tab(phone, tab):
+    xy = MAP_TAB_XY.get(tab)
+    assert xy, "映射页没有这个标签：%s" % tab
+    phone.tap_xy(*xy, settle=1.0)
+
+
+def map_tab_is(phone, tab):
+    want = MAP_TAB_NO[tab]
+    deadline = time.time() + 6
+    got = None
+    while time.time() < deadline:
+        got = (phone.page_state() or {}).get("tab")
+        if got == want:
+            return
+        time.sleep(0.4)
+    pytest.fail("映射页报的标签是 %r，不是「%s」(%d)：page.json=%s"
+                % (got, tab, want, phone.page_state()))
+
+
+@when("在映射页点「保存」")
+def map_tap_save(phone):
+    phone.tap_xy(*MAP_SAVE_XY, settle=0.4)
+
+
+@then("手机报的保存标记亮过")
+def map_saved(phone):
+    deadline = time.time() + 6
+    while time.time() < deadline:
+        if (phone.page_state() or {}).get("saved"):
+            return
+        time.sleep(0.3)
+    pytest.fail("点了「保存」，App 没报保存过：page.json=%s" % (phone.page_state(),))
+
+
+# ---------------------------------------------------------------------------
+# 手机首页的另外两件事：卡片上的「关闭 / 恢复」，和点卡片换主卡。
+# ---------------------------------------------------------------------------
+
+@then("手机上出现「已关闭」，卡片上的按钮变成「恢复」")
+def phone_card_closed(phone):
+    if not phone.wait(*_names("已关闭"), timeout=8):
+        pytest.fail("点「关闭」之后卡片没显示「已关闭」：现在有 %r"
+                    % [t for t, _, _ in phone.screen()])
+    if not phone.has(*_names("恢复")):
+        pytest.fail("卡片关了却没有「恢复」按钮，用户没法把它弄回来：现在有 %r"
+                    % [t for t, _, _ in phone.screen()])
+
+
+@then("卡片上的「已关闭」又没了，「关闭」回来")
+def phone_card_restored(phone):
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        if not phone.has(*_names("已关闭")) and phone.has(*_names("关闭")):
+            return
+        time.sleep(0.5)
+    pytest.fail("点了「恢复」，卡片还是关着的（或者没有「关闭」按钮）：现在有 %r"
+                % [t for t, _, _ in phone.screen()])
+
+
+@when("关掉正在用的那支手柄")
+def phone_close_card(phone):
+    """结论要能自己收尾：关的是用户正在用的手柄，恢复不回来就是真问题，所以这里失败比跳过好。"""
+    if not phone.tap(*_names("关闭")):
+        pytest.fail("卡片上没有「关闭」：现在有 %r" % [t for t, _, _ in phone.screen()])
+
+
+def _virt_card_y(phone):
+    """「虚拟手柄」这张卡的纵坐标。按钮「＋/－ 虚拟手柄」是另一段文字，按开头筛掉。"""
+    ys = [y for t, _, y in phone.screen() if t == "虚拟手柄"]
+    return max(ys) if ys else None
+
+
+@when("记下「虚拟手柄」这张卡的位置")
+def phone_note_virt(phone):
+    y = _virt_card_y(phone)
+    if y is None:
+        pytest.fail("列表里没有「虚拟手柄」这张卡：现在有 %r" % [t for t, _, _ in phone.screen()])
+    _MAP["virt_y"] = y
+
+
+@when("点「虚拟手柄」这张卡")
+def phone_tap_virt_card(phone):
+    y = _virt_card_y(phone)
+    if y is None:
+        pytest.fail("列表里没有「虚拟手柄」这张卡")
+    phone.tap_xy(540, y, settle=1.2)
+
+
+@then("「虚拟手柄」这张卡跑到最前面去了")
+def phone_virt_on_top(phone):
+    was = _MAP.get("virt_y")
+    assert was, "上一步没记下这张卡的位置"
+    deadline = time.time() + 6
+    y = None
+    while time.time() < deadline:
+        y = _virt_card_y(phone)
+        if y is not None and y < was - 60:
+            return
+        time.sleep(0.4)
+    pytest.fail("点完卡片它还在 y=%r（原来是 %r）：没有挪到最前面，说明点击没换成主卡"
+                % (y, was))
+
+
+
+
+# ---------------------------------------------------------------------------
+# 手机设置页：界面语言三档在轮转，只有点「保存」才落盘。这一页在手机上，不需要 iPad。
+# ---------------------------------------------------------------------------
+
+@when("打开手机设置页")
+def phone_open_settings(phone):
+    if not phone.open_settings():
+        pytest.fail("点齿轮没进设置页：现在这一页是 %r，屏幕上有 %r"
+                    % (phone.page(), [t for t, _, _ in phone.screen()]))
+
+
+@when(parsers.parse('把手机界面语言切成「{want}」'))
+def phone_set_language(phone, want):
+    key = phone.LY.get(want)
+    assert key, "用例写了一个认不出来的档位：%s" % want
+    if not phone.set_language(key):
+        pytest.fail("点了「界面语言」也切不到「%s」：现在写着 %r"
+                    % (want, phone.settings_language()))
+
+
+@then(parsers.parse('手机设置页的语言档位写着「{want}」'))
+def phone_language_shown(phone, want):
+    key = phone.LY.get(want)
+    assert key, "用例写了一个认不出来的档位：%s" % want
+    cur = phone.settings_language()
+    if cur != key:
+        pytest.fail("设置页上写着 %r，不是「%s」" % (cur, want))
+
+
+@when("在设置页点「保存」")
+def phone_settings_save(phone):
+    if not phone.tap(*_names("保存")):
+        pytest.fail("设置页上找不到「保存」：现在有 %r" % [t for t, _, _ in phone.screen()])
+
+
+@then(parsers.parse('手机记下的语言档位是「{want}」'))
+def phone_language_saved(phone, want):
+    """看 prefs，不看界面：界面这一刻是什么样子由当前进程决定，落没落盘由这里决定。"""
+    deadline = time.time() + 8
+    while time.time() < deadline:
+        if phone.prefs("lang") == want:
+            return
+        time.sleep(0.4)
+    pytest.fail("prefs 里记的语言档位是 %r，不是 %r：保存没写进去"
+                % (phone.prefs("lang"), want))
+
+
+@then("手机首页说的是英文")
+def phone_home_english(phone):
+    """首页切到英文的判据是那句只有英文版才有的分区标题，不是「有没有英文单词」。
+    同时要求中文那几处（开屏就画好的静态标签）一个都不在——半中半英是最容易蒙过关的坏法：
+    正文重建了、静态标签留在旧语言，人看到的是「Theme」和「手柄源」同屏。"""
+    if not phone.wait("Controllers", "Physical pad", "On-screen pad", timeout=8):
+        pytest.fail("首页还是中文：现在有 %r" % [t for t, _, _ in phone.screen()])
+    leftover = [t for t, _, _ in phone.screen()
+                if t in ("手柄源", "熄屏", "已连接", "重设", "主题", "虚拟手柄")]
+    if leftover:
+        pytest.fail("首页半数还写着中文 %r：语言换了但界面没整页重建，静态标签留在旧语言"
+                    % leftover)
+
+
+@then("手机首页说的是中文")
+def phone_home_chinese(phone):
+    if not phone.wait("手柄源", "实体手柄", "虚拟手柄", timeout=8):
+        pytest.fail("首页还是英文：现在有 %r" % [t for t, _, _ in phone.screen()])
+    leftover = [t for t, _, _ in phone.screen()
+                if t in ("Controllers", "Dim", "Connected", "Reset", "Theme", "On-screen pad")]
+    if leftover:
+        pytest.fail("首页半数还写着英文 %r：语言换了但界面没整页重建，静态标签留在旧语言"
+                    % leftover)
+
+
+@then("手机首页说的还是英文")
+def phone_home_still_english(phone):
+    """重启之后再验一次：这一条才是「落盘」的意思，第一次切过去只说明内存里改了。"""
+    if not phone.wait("Controllers", "Physical pad", "On-screen pad", timeout=10):
+        pytest.fail("重启之后首页变回中文了：语言没落盘，只有这一次会话里生效。现在有 %r"
+                    % [t for t, _, _ in phone.screen()])
+
+# ---------------------------------------------------------------------------
+# 「P空」：卡片上指到空位，这一路就一条包都不发；iPad 那头必须把卡片收掉，不能留个幽灵。
+# 判据两端各一份——手机看小方块上写着 P空，iPad 看 devices 名单少了一条。
+# ---------------------------------------------------------------------------
+
+@when("记下 iPad 上现在有哪几张卡片")
+def ipad_note_cards(pad):
+    keys = [c["key"] for c in pad.cards()]
+    if not keys:
+        pytest.fail("iPad 上一张卡都没有，无从比较：先确认手机那头在发包")
+    _PORT["cards"] = keys
+
+
+@then("iPad 上少了一张卡片，等三秒也不回来")
+def ipad_one_card_gone(pad):
+    """少了一张，而且「少」是稳的：手机不再发那一路，卡片就不该自己长回来。"""
+    was = _PORT.get("cards")
+    assert was, "上一步没记下 iPad 上原来的卡片"
+    deadline = time.time() + 15
+    left = was
+    while time.time() < deadline:
+        left = [c["key"] for c in pad.cards()]
+        if len(left) == len(was) - 1:
+            break
+        time.sleep(1)
+    if len(left) != len(was) - 1:
+        pytest.fail("iPad 上的卡片是 %r，应该比原来的 %r 少一张（P空 那一路没被收掉）"
+                    % (left, was))
+    gone = [k for k in was if k not in left]
+    _PORT["gone"] = gone
+    time.sleep(3)
+    still = [c["key"] for c in pad.cards()]
+    if any(k in still for k in gone):
+        pytest.fail("收掉的那张 %r 三秒后又回来了：手机还在往这个位号发" % gone)
+
+
+@then("iPad 上又多回一张卡片，就是刚才收掉的那张")
+def ipad_card_back(pad):
+    """改回原来的位号，iPad 要按老编号长回来——编号变了用户会以为多了一支手柄。"""
+    gone = _PORT.get("gone") or []
+    assert gone, "上一步没记下被收掉的是哪张"
+    deadline = time.time() + 20
+    left = []
+    while time.time() < deadline:
+        left = [c["key"] for c in pad.cards()]
+        if all(k in left for k in gone):
+            return
+        time.sleep(1)
+    pytest.fail("改回原来的位号之后，iPad 上没有长回 %r：现在有 %r" % (gone, left))
+
+@then("手机上插着一支实体手柄")
+def phone_has_physical(phone):
+    """前置，不是结论。没插实体手柄就没有那张带「关闭」的卡，这一条在这里没有可看的东西。
+    按「环境不在场」跳过并说清缺什么：跳过的用例在报告里是灰的，不算通过。"""
+    if phone.wait(*_names("实体手柄"), timeout=4):
+        return
+    pytest.skip("这台机器上没插实体手柄（屏幕上没有「实体手柄」那张卡），"
+                "先在手机上接一支手柄再跑这一条")
+
+
+@when("确保首页没有虚拟手柄")
+@then("确保首页没有虚拟手柄")
+def phone_no_virtual(phone):
+    """加一张之前先收掉残留的那张。上一次手工操作或上一轮用例可能留着一张虚拟手柄卡，
+    按钮那时已经是「－ 虚拟手柄」，点「＋」无从谈起——那是上一轮的状态，不是这一轮的结论。"""
+    if not phone.has(*_names("－ 虚拟手柄")):
+        return
+    phone_tap(phone, "－ 虚拟手柄")
+    if not phone.wait(*_names("＋ 虚拟手柄"), timeout=8):
+        pytest.fail("收残留的虚拟手柄失败，按钮没变回「＋」：现在有 %r"
+                    % [t for t, _, _ in phone.screen()])

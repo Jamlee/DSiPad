@@ -3,6 +3,7 @@ package com.jamlee.ds4ipad;
 import com.jamlee.ds4ipad.core.CardPick;
 import com.jamlee.ds4ipad.core.Cards;
 import com.jamlee.ds4ipad.core.Proto;
+import com.jamlee.ds4ipad.core.SlotPort;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -56,11 +57,6 @@ public class MainActivity extends Activity {
     /* 整屏插画背景：把人物图淡淡铺在底下，卡片浮在上面；关掉则用纯渐变 + 顶部横幅 */
     private static final boolean PHOTO_BG = true;
 
-    private static final String[] SRC_NAMES = {
-            "✕", "○", "△", "□", "L1", "R1", "L2", "R2",
-            "L3", "R3", "START", "SELECT"
-    };
-
     private Cfg cfg;
     private EditText ipField, portField;
     private LinearLayout padsBox, ipRow, scanBox, bindBox;
@@ -89,6 +85,8 @@ public class MainActivity extends Activity {
                 }
             };
     private PullRefresh pull;
+    /** 下拉刷新第几次；迟到的收尾拿它和自己那次对号，别把下一次的手势收掉 */
+    private int refreshSeq;
     private PadBus.ScanDone scanDoneCb;
     private boolean refreshing;
     private boolean accChecked;
@@ -98,8 +96,6 @@ public class MainActivity extends Activity {
 
     /** 刚点过「恢复」的设备 → 宽限期截止时间。总线还没重新抓到它时，靠这条先按在显示 */
     private final Map<String, Long> pendingUntil = new HashMap<>();
-    /** 记着「本地说已关闭、原生端却一直在线」多久了，超过宽限期就清掉这条脏记录 */
-    private final Map<String, Long> offOnlineSince = new HashMap<>();
     /** 卡片状态文字，key = "phys:<名>" / "virt:<port>" */
     private final Map<String, TextView> stateViews = new HashMap<>();
     /** 卡片左下角那个「P1 / P空」小按钮：静音时它自己变成 P空，状态位只管在不在线 */
@@ -187,11 +183,19 @@ public class MainActivity extends Activity {
         final MainActivity a = cur;
         if (a == null) return;
         final int i = Ui.indexOfKey(key);
+        /* 收到的这一刻先记一笔：即使本机已经是这套皮肤、不重建界面，测试也能看见「收到了」 */
+        Probe.theme(a, key, i, "ipad-recv");
         if (i < 0) return;
         a.runOnUiThread(new Runnable() {
             public void run() {
-                if (i == Ui.index(a)) return;
+                if (i == Ui.index(a)) {
+                    /* 本机已经是这套：不重建界面，但状态确实到位了，探针要跟着说一声 */
+                    Probe.theme(a, key, i, "ipad");
+                    return;
+                }
                 Ui.setIndex(a, i);
+                android.util.Log.i("DSiPad", "theme applied " + key);
+                Probe.theme(a, key, i, "ipad");
                 a.recreate();
             }
         });
@@ -206,6 +210,7 @@ public class MainActivity extends Activity {
         cur = this;
         Ui.load(this);          /* 皮肤：颜色全部由它带进来，必须在任何 Ui.XXX 之前 */
         themeShown = Ui.index(this);
+        Probe.theme(this, Ui.THEMES[themeShown].key, themeShown, "start");
         PadBus.get().start(this);
         cfg = new Cfg(this);
         L.init(cfg.lang());
@@ -610,6 +615,9 @@ public class MainActivity extends Activity {
         }
         /* 设置页换了语言：整个界面重建一遍 */
         if (!cfg.lang().equals(L.mode())) { recreate(); return; }
+        /* 回前台就问一次 iPad 当前皮肤：换肤那一下本机若在后台，那条 THEME 就丢了，
+           不问的话界面会一直停在旧皮肤上 */
+        PadBus.get().requestTheme();
         if (Ui.index(this) != themeShown) {
             /* 先把窗口底色换成新皮肤再重建：否则中间那一帧是旧窗口的空白，看着像黑屏闪一下 */
             Ui.load(this);
@@ -878,7 +886,9 @@ public class MainActivity extends Activity {
 
     /** 重设：忘掉这台机，退回原始的扫描界面 */
     private void unbind() {
+        /* 名字和地址一起清：只清名字的话，发包闸门看到地址还在，包会继续往旧 iPad 走 */
         cfg.setIpadName("");
+        cfg.setIp("");
         bindName.setText("");
         refreshBound();
         /* 地址解绑了，原生端立刻停止推送：界面上只剩扫描/手填，就不该再有手柄在往 iPad 走 */
@@ -888,14 +898,15 @@ public class MainActivity extends Activity {
 
     /** 手填地址后先问一句 WHOAMI，回了才认 */
     private void connectManual() {
-        final String ip = ipField.getText().toString().trim();
-        int p;
-        try { p = Integer.parseInt(portField.getText().toString().trim()); }
-        catch (Exception e) { p = Proto.PORT_DATA; }
+        /* 中文输入法下点号打出来是全角「。」，不清掉这一格永远连不上，界面却只会说「没有回应」 */
+        String ip = com.jamlee.ds4ipad.core.Addr.ip(ipField.getText().toString());
+        int p = com.jamlee.ds4ipad.core.Addr.port(portField.getText().toString(), Proto.PORT_DATA);
         if (ip.length() == 0) {
             Toast.makeText(this, L.s("先填地址", "Enter an address first"), Toast.LENGTH_SHORT).show();
             return;
         }
+        if (!ip.equals(ipField.getText().toString().trim())) ipField.setText(ip);
+        if (!String.valueOf(p).equals(portField.getText().toString().trim())) portField.setText(String.valueOf(p));
         cfg.setIp(ip);
         cfg.setPort(p);
         final int port = p;
@@ -921,11 +932,13 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** 发一个 WHOAMI 并等 HERE 回来，超时返回 null */
+    /** 发一个 WHOAMI 并等 HERE 回来，超时返回 null。
+        尾随空格不能少：dsipadd 的 d_starts 只认「前缀后面还有东西」，六个字节的 WHOAMI
+        会被当成杂包扔掉，扫描和手填都说「没有回应」。 */
     private static String askName(String ip, int port) {
         try (DatagramSocket s = new DatagramSocket()) {
             s.setSoTimeout(1200);
-            byte[] q = "WHOAMI".getBytes("UTF-8");
+            byte[] q = "WHOAMI ".getBytes("UTF-8");
             s.send(new DatagramPacket(q, q.length, InetAddress.getByName(ip), port));
             byte[] b = new byte[256];
             DatagramPacket p = new DatagramPacket(b, b.length);
@@ -960,19 +973,17 @@ public class MainActivity extends Activity {
 
     /** 按 WHOAMI / HERE 扫网段：254 个 7 字节小包，谁的 9000 上跑着 DSiPad 谁就回名字 */
     private void scanIpads() {
-        final String my = localIpv4();
-        if (my == null) {
+        final String prefix = com.jamlee.ds4ipad.core.Discover.prefix(localIpv4());
+        if (prefix == null) {
             Toast.makeText(this, L.s("没拿到本机 IP，先连上 Wi-Fi", "No local IP. Connect to Wi-Fi first."), Toast.LENGTH_SHORT).show();
             return;
         }
-        final String prefix = my.substring(0, my.lastIndexOf('.') + 1);
         Toast.makeText(this, L.s("正在扫描局域网…", "Scanning your network…"), Toast.LENGTH_SHORT).show();
         new Thread(new Runnable() {
             public void run() {
-                final List<String> ips = new ArrayList<>();
-                final Map<String, String> names = new HashMap<>();
+                final com.jamlee.ds4ipad.core.Discover.Found found = new com.jamlee.ds4ipad.core.Discover.Found();
                 try (DatagramSocket s = new DatagramSocket()) {
-                    byte[] q = "WHOAMI".getBytes("UTF-8");
+                    byte[] q = "WHOAMI ".getBytes("UTF-8");
                     for (int i = 1; i <= 254; i++) {
                         try {
                             s.send(new DatagramPacket(q, q.length,
@@ -987,40 +998,37 @@ public class MainActivity extends Activity {
                             DatagramPacket p = new DatagramPacket(b, b.length);
                             s.receive(p);
                             String r = new String(p.getData(), 0, p.getLength(), "UTF-8").trim();
-                            if (!r.startsWith("HERE")) continue;
-                            String ip = p.getAddress().getHostAddress();
-                            if (!ips.contains(ip)) ips.add(ip);
-                            names.put(ip, r.length() > 5 ? r.substring(5).trim() : "iPad");
+                            String nm = com.jamlee.ds4ipad.core.Discover.nameFromReply(r);
+                            if (nm == null) continue;
+                            found.add(p.getAddress().getHostAddress(), nm);
                         } catch (java.net.SocketTimeoutException te) {
                             /* 还没到窗口结束就继续等 */
                         } catch (Exception ignored) { break; }
                     }
                 } catch (Exception ignored) { }
                 runOnUiThread(new Runnable() {
-                    public void run() { showIpChoices(ips, names); }
+                    public void run() { showIpChoices(found); }
                 });
             }
         }).start();
     }
 
-    private void showIpChoices(final List<String> ips, final Map<String, String> names) {
-        if (ips.isEmpty()) {
+    private void showIpChoices(final com.jamlee.ds4ipad.core.Discover.Found found) {
+        if (found.isEmpty()) {
             Toast.makeText(this, L.s("没有回应：确认 iPad 连着同一个 Wi-Fi、DSiPad 在跑",
                             "No reply: make sure the iPad is on the same Wi-Fi and DSiPad is running"),
                     Toast.LENGTH_LONG).show();
             return;
         }
-        final String[] items = new String[ips.size()];
+        final int n = found.ips().size();
+        final String[] items = new String[n];
         /* 只给人看设备名，IP 是给程序用的，别摆在界面上 */
-        for (int i = 0; i < ips.size(); i++) {
-            String nm = names.get(ips.get(i));
-            items[i] = (nm == null || nm.length() == 0) ? "iPad" : nm;
-        }
+        for (int i = 0; i < n; i++) items[i] = found.nameAt(i);
         new AlertDialog.Builder(this, R.style.AppDialog)
                 .setTitle(L.s("找到这些设备", "Devices found"))
                 .setItems(items, new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int which) {
-                        String ip = ips.get(which);
+                        String ip = found.ips().get(which);
                         ipField.setText(ip);
                         cfg.setIp(ip);
                         cfg.setIpadName(items[which]);   /* 选完就认这一台，界面切到身份卡 */
@@ -1079,7 +1087,10 @@ public class MainActivity extends Activity {
             HardwarePad.Slot s = PadBus.get().slot(i);
             if (!s.occupied || s.name == null || s.name.length() == 0) continue;
             if (VirtualPadActivity.open.containsKey(i)) continue;
-            bus.add(new Cards.Row("hw:" + s.deviceId, s.name, i + 1, false));
+            /* 卡片上的位号跟着用户指的那一路走，不是槽号：手柄插在槽 0、被指到 P3 之后，
+               以前卡片还写 P1，点了等于没点 */
+            bus.add(new Cards.Row("hw:" + s.deviceId, s.name,
+                    SlotPort.card(i, cfg.portOf("hw:" + s.deviceId)), false));
         }
         /* 被关掉的手柄也留一条，否则关了以后没地方再打开 */
         Map<String, String> closed = new LinkedHashMap<>();
@@ -1619,16 +1630,18 @@ public class MainActivity extends Activity {
      */
     private void refreshPads() {
         refreshing = false;
+        final int my = ++refreshSeq;
         if (!PadBus.get().rescan()) {
             settlePull();   /* 总线没跑，没人会回调，就地收尾 */
             return;
         }
         /* 兜底：扫描回调万一没来（总线卡住、回调被别的页面抢走），1.5 秒后照样收。
            宁可早收一点，也不能让「重新扫描手柄…」一直压着——它一压着，之后每一次下拉都被挡掉，
-           人看到的就是「松开重新扫描失效」。 */
+           人看到的就是「松开重新扫描失效」。带的序号是让这一下只收自己那一次：
+           连着拉两次时，前一次的兜底到点会正好落在第二次的拖动中间。 */
         if (pull != null) {
             pull.postDelayed(new Runnable() {
-                public void run() { settlePull(); }
+                public void run() { settlePull(my); }
             }, 1500);
         }
     }
@@ -1640,7 +1653,12 @@ public class MainActivity extends Activity {
      * 不能因为签名没变就什么都不做，否则松手以后界面一动不动，看起来还是没反应。
      */
     private void settlePull() {
-        if (isDestroyed()) return;
+        settlePull(refreshSeq);
+    }
+
+    /** @param seq 发起这次刷新的序号；不是当前那一次就什么都不做（迟到的兜底/回调） */
+    private void settlePull(int seq) {
+        if (isDestroyed() || seq != refreshSeq) return;
         lastSig = "";
         render();
         if (pull != null) pull.done();

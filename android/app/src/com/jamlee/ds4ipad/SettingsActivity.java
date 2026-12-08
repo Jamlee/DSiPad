@@ -106,8 +106,10 @@ public class SettingsActivity extends Activity {
         TextView save = Ui.button(this, L.s("保存", "Save"), true);
         save.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
+                /* 只写盘，不动 L：首页靠「cfg.lang() 和 L.mode() 不一样」来决定要不要整页重建，
+                   这里顺手 L.init 就等于把那个判据抹平了——首页不重建，静态标签留在旧语言，
+                   界面上就变成半中半英（"Theme" 和「手柄源」同屏）。 */
                 cfg.setLang(KEYS[lang]);
-                L.init(KEYS[lang]);
                 finish();
             }
         });

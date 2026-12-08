@@ -58,7 +58,8 @@ public final class Cards {
         }
         if (closed != null) {
             for (Map.Entry<String, String> e : closed.entrySet()) {
-                if (hasId(out, e.getKey())) continue;
+                /* No hasId guard here: a row whose id is in this map was already dropped by the
+                   isClosed check in the two loops above, so the guard could never fire. */
                 out.add(new Row(e.getKey(), e.getValue(), 0, true));
             }
         }
@@ -66,7 +67,7 @@ public final class Cards {
     }
 
     private static boolean isClosed(Row r, Map<String, String> closed) {
-        if (closed == null || closed.isEmpty() || r == null) return false;
+        if (closed == null || closed.isEmpty()) return false;
         if (r.id != null && closed.containsKey(r.id)) return true;
         /* Old records were keyed by the display name, and a pad can be renamed after the fact:
            matching the name as well keeps one closed record from spawning a second card. */

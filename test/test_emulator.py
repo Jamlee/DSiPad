@@ -1,6 +1,6 @@
 # Emulator lab: the same device the phone is, but one the API can boot.
 #
-#   python -m pytest test\test_emulator.py --alluredir android\out\allure-results
+#   python -m pytest test\test_emulator.py
 #
 # The lab machine runs one JSON service that owns the AVDs (Android8 .. Android11) and hands out
 # their adb endpoints over the LAN; test/emutray.py is the client. The address lives in
@@ -21,7 +21,6 @@ import subprocess
 import time
 from pathlib import Path
 
-import allure
 import pytest
 
 import emutray
@@ -72,7 +71,7 @@ def lab():
 
 @pytest.fixture(scope="module")
 def installed(lab):
-    """Install android/out/DSiPad.apk when the package is absent.
+    """Install out/DSiPad.apk when the package is absent.
 
     connectedDebugAndroidTest uninstalls both APKs when it finishes, so a lab device is routinely
     empty right after the instrumentation run. An emulator takes a plain `adb install` (no ROM
@@ -80,7 +79,7 @@ def installed(lab):
     """
     if PACKAGE in (sh(lab["serial"], "pm", "list", "packages", PACKAGE).stdout or ""):
         return lab
-    apk = ROOT / "android" / "out" / "DSiPad.apk"
+    apk = ROOT / "out" / "DSiPad.apk"
     if not apk.exists():
         pytest.skip("no %s (build it first: python test\\gate.py --level pre-push)" % apk)
     r = subprocess.run([emutray.adb_exe(), "-s", lab["serial"], "install", "-r", str(apk)],
@@ -116,11 +115,11 @@ def foreground(installed):
     pytest.skip("could not bring %s to the foreground on %s" % (PACKAGE, lab["id"]))
 
 
-@allure.epic("模拟器联调")
-@allure.feature("环境自检")
-@allure.suite("模拟器场景")
-@allure.title("实验机服务在应答")
-@allure.description("GET /api/v1/health 要回 status=ok。服务不通时后面全部 SKIP，"
+@pytest.mark.epic("模拟器联调")
+@pytest.mark.feature("环境自检")
+@pytest.mark.suite("模拟器场景")
+@pytest.mark.title("实验机服务在应答")
+@pytest.mark.description("GET /api/v1/health 要回 status=ok。服务不通时后面全部 SKIP，"
                     "因为那是环境不在场，不是 App 出错。")
 def test_实验机服务在应答():
     """服务不通就没有设备可借，必须 SKIP 并写明，不能算通过。"""
@@ -133,11 +132,11 @@ def test_实验机服务在应答():
     assert body.get("status") == "ok", "health 返回 %s" % body
 
 
-@allure.epic("模拟器联调")
-@allure.feature("环境自检")
-@allure.suite("模拟器场景")
-@allure.title("目标设备能开机并连上 adb")
-@allure.description("按 emulator.url 起一台设备，等到 booted，再 adb connect 它的 LAN 端口。"
+@pytest.mark.epic("模拟器联调")
+@pytest.mark.feature("环境自检")
+@pytest.mark.suite("模拟器场景")
+@pytest.mark.title("目标设备能开机并连上 adb")
+@pytest.mark.description("按 emulator.url 起一台设备，等到 booted，再 adb connect 它的 LAN 端口。"
                     "这步过了，后面的 adb 用例才有意义。")
 def test_目标设备能开机并连上adb(lab):
     """开机 + adb 连接是本套件的地基，它失败后面每条都是假红。"""
@@ -148,11 +147,11 @@ def test_目标设备能开机并连上adb(lab):
     assert got == want, "%s 登记 API %s，实际 %s" % (lab["id"], want, got)
 
 
-@allure.epic("模拟器联调")
-@allure.feature("环境自检")
-@allure.suite("模拟器场景")
-@allure.title("系统语言是中文")
-@allure.description("界面用例断言的是中文文案。en-US 的 AVD 会让 18 条界面用例一起变红，"
+@pytest.mark.epic("模拟器联调")
+@pytest.mark.feature("环境自检")
+@pytest.mark.suite("模拟器场景")
+@pytest.mark.title("系统语言是中文")
+@pytest.mark.description("界面用例断言的是中文文案。en-US 的 AVD 会让 18 条界面用例一起变红，"
                     "原因却和代码无关，所以这条单独钉住，失败信息里直接给修法。")
 def test_系统语言是中文(lab):
     """界面用例按中文文案断言；语言不对，红灯指的是环境而不是代码。"""
@@ -163,11 +162,11 @@ def test_系统语言是中文(lab):
         % (loc or "未设置", lab["serial"], lab["serial"], lab["serial"]))
 
 
-@allure.epic("模拟器联调")
-@allure.feature("设备应答")
-@allure.suite("模拟器场景")
-@allure.title("模拟器上装的就是这一版")
-@allure.description("读设备上的 versionName，和 test/contract.json 比。包不在位会先被 installed 夹具装上；"
+@pytest.mark.epic("模拟器联调")
+@pytest.mark.feature("设备应答")
+@pytest.mark.suite("模拟器场景")
+@pytest.mark.title("模拟器上装的就是这一版")
+@pytest.mark.description("读设备上的 versionName，和 test/contract.json 比。包不在位会先被 installed 夹具装上；"
                     "装完版本还对不上，说明产物过期，界面用例会指向错的代码。")
 def test_模拟器上装的就是这一版(installed):
     """装了旧包再跑界面用例，红灯会指向代码，其实只是没重装。"""
@@ -182,11 +181,11 @@ def test_模拟器上装的就是这一版(installed):
         "设备上是 %s，仓库是 %s" % (m.group(1), CONTRACT["version"]["name"])
 
 
-@allure.epic("模拟器联调")
-@allure.feature("设备应答")
-@allure.suite("模拟器场景")
-@allure.title("冷启动不崩")
-@allure.description("清空 crash 缓冲后冷启动 MainActivity：必须 ok，且 crash 缓冲里不出现本包。"
+@pytest.mark.epic("模拟器联调")
+@pytest.mark.feature("设备应答")
+@pytest.mark.suite("模拟器场景")
+@pytest.mark.title("冷启动不崩")
+@pytest.mark.description("清空 crash 缓冲后冷启动 MainActivity：必须 ok，且 crash 缓冲里不出现本包。"
                     "x86 镜像上的崩溃和真机不是一回事，所以这条单独看。")
 def test_冷启动不崩(installed):
     """模拟器是 x86 镜像，原生库和 JNI 的坑只在这里露头。"""
@@ -200,11 +199,11 @@ def test_冷启动不崩(installed):
     assert not hits, "crash 缓冲里有本包：%s" % hits[-1]
 
 
-@allure.epic("模拟器联调")
-@allure.feature("界面用例")
-@allure.suite("模拟器场景")
-@allure.title("首页该有的文案都在")
-@allure.description("前台时 uiautomator 里要能看到「iPad 地址」和「手柄源」。这条不比坐标，"
+@pytest.mark.epic("模拟器联调")
+@pytest.mark.feature("界面用例")
+@pytest.mark.suite("模拟器场景")
+@pytest.mark.title("首页该有的文案都在")
+@pytest.mark.description("前台时 uiautomator 里要能看到「iPad 地址」和「手柄源」。这条不比坐标，"
                     "只比文案在不在：坐标是 R17 Pro 的事，文案是代码的事。")
 def test_首页文案在位(foreground):
     """界面文案来自资源，和 ROM 无关，所以模拟器上也能断言。"""

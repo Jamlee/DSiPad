@@ -1,8 +1,8 @@
 import com.jamlee.ds4ipad.core.PullGesture;
 
-import io.qameta.allure.Description;
-import io.qameta.allure.Epic;
-import io.qameta.allure.Feature;
+import com.jamlee.ds4ipad.test.Description;
+import com.jamlee.ds4ipad.test.Epic;
+import com.jamlee.ds4ipad.test.Feature;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 只能靠手指试；判定挪进 core 以后，PC 上就能先挡住。
  */
 @DisplayName("下拉刷新手势")
-@Epic("输入")
+@Epic("单元 · 纯计算（small）")
 @Feature("下拉刷新")
 class PullGestureTest {
 

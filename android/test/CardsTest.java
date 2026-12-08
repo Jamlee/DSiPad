@@ -1,8 +1,9 @@
 import com.jamlee.ds4ipad.core.Cards;
+import com.jamlee.ds4ipad.core.Cards.Row;
 
-import io.qameta.allure.Description;
-import io.qameta.allure.Epic;
-import io.qameta.allure.Feature;
+import com.jamlee.ds4ipad.test.Description;
+import com.jamlee.ds4ipad.test.Epic;
+import com.jamlee.ds4ipad.test.Feature;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -25,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * restore made the card disappear until the next scan came round.
  */
 @DisplayName("卡片列表合并")
-@Epic("界面")
+@Epic("单元 · 纯计算（small）")
 @Feature("主卡与列表")
 class CardsTest {
 
@@ -138,5 +139,83 @@ class CardsTest {
         assertTrue(Cards.compose(Collections.<Cards.Row>emptyList(),
                 Collections.<Cards.Row>emptyList(),
                 Collections.<String, String>emptyMap()).isEmpty());
+    }
+
+    @Test
+    @DisplayName("已关闭的卡只认名字也要认得出")
+    @Description("旧记录按显示名存，名字改过之后 id 对不上；只认 id 的话，那张已关闭的卡会以新 id 重新"
+            + "长出来，用户看到自己刚关的手柄又回来了。")
+    void closedRecordKeyedByNameStillWins() {
+        List<Row> owned = List.of(new Row("hw:1", "8BitDo", 1, false));
+        Map<String, String> closed = Map.of("hw:old", "8BitDo");
+        List<Row> out = Cards.compose(owned, null, closed);
+        assertEquals(1, out.size());
+        assertTrue(out.get(0).off);
+    }
+
+    @Test
+    @DisplayName("总线上多出来的卡撞了位号就不重复长")
+    @Description("上一秒的总线表里还有刚关掉的那只，位号却已经给了新手柄；不去重就会在新卡旁边"
+            + "再长一张同号的卡，然后又消失。")
+    void busRowWithTakenPortIsDropped() {
+        List<Row> owned = List.of(new Row("hw:2", "New", 2, false));
+        List<Row> bus = List.of(new Row("hw:1", "Old", 2, false), new Row("hw:3", "Third", 3, false));
+        List<Row> out = Cards.compose(owned, bus, null);
+        assertEquals(2, out.size());
+        assertEquals("hw:2", out.get(0).id);
+        assertEquals("hw:3", out.get(1).id);
+    }
+
+    @Test
+    @DisplayName("已关闭名单里已经在画面上的那张不重复")
+    @Description("恢复之后，这台手柄既在已关闭名单里也在总线表里；两处都源会让屏幕上多一张死卡。")
+    void closedEntryAlreadyOnScreenIsSkipped() {
+        List<Row> owned = List.of(new Row("hw:1", "8BitDo", 1, false));
+        Map<String, String> closed = Map.of("hw:1", "8BitDo");
+        assertEquals(1, Cards.compose(owned, null, closed).size());
+    }
+
+    @Test
+    @DisplayName("没有任何一份数据时不崩，空字符串也不当 id")
+    @Description("首次启动三份数据可能全空；id 为 null 或空串的条目不能被当成「同一台」合并掉。")
+    void composeToleratesMissingSources() {
+        assertTrue(Cards.compose(null, null, null).isEmpty());
+        assertTrue(Cards.compose(List.of(), List.of(), Map.of()).isEmpty());
+        List<Row> bus = List.of(new Row(null, "A", 0, false), new Row(null, "B", 0, false));
+        assertEquals(2, Cards.compose(null, bus, null).size());
+        assertEquals(1, Cards.compose(null, List.of(), Map.of("x", "y")).size());
+    }
+    @Test
+    @DisplayName("同一张卡在已占表里出现两次，只有第一次算")
+    @Description("两处都读同一份 own 表时（迁移旧记录、手动改过 prefs）会出现重复的 id；"
+            + "屏幕上长两张同名卡片、点其中一张另一张不动，就是这里漏了去重。")
+    void duplicateIdInsideOwnedKeepsFirst() {
+        List<Row> owned = List.of(new Row("hw:1", "8BitDo", 1, false),
+                                  new Row("hw:1", "8BitDo", 3, false));
+        List<Row> out = Cards.compose(owned, null, null);
+        assertEquals(1, out.size());
+        assertEquals(1, out.get(0).port);
+    }
+
+    @Test
+    @DisplayName("已关闭名单里的 id 对上就算已关，不看名字")
+    @Description("关 → 改名 → 重开：名字已经不一样，id 还是那个 id。只比名字的话这张卡会以「新手柄」身份重新冒出来。")
+    void closedByIdIgnoresRename() {
+        List<Row> owned = List.of(new Row("hw:1", "Renamed", 2, false));
+        List<Row> out = Cards.compose(owned, null, Map.of("hw:1", "OldName"));
+        assertEquals(1, out.size());
+        assertTrue(out.get(0).off);
+        assertEquals(0, out.get(0).port);
+    }
+
+    @Test
+    @DisplayName("没有 id 的条目在非空的已关闭名单前不得被当成已关")
+    @Description("iPad 应答里可能没有 id；这时只能按名字比。名字也没有就是一张普通卡，不能被当成关掉的那张。")
+    void rowWithoutIdFallsBackToName() {
+        List<Row> bus = List.of(new Row(null, null, 1, false));
+        List<Row> out = Cards.compose(null, bus, Map.of("hw:x", "Other"));
+        assertEquals(2, out.size());
+        assertFalse(out.get(0).off);
+        assertTrue(out.get(1).off);
     }
 }

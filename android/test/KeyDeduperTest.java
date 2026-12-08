@@ -1,9 +1,9 @@
 import com.jamlee.ds4ipad.core.KeyBits;
 import com.jamlee.ds4ipad.core.KeyDeduper;
 
-import io.qameta.allure.Description;
-import io.qameta.allure.Epic;
-import io.qameta.allure.Feature;
+import com.jamlee.ds4ipad.test.Description;
+import com.jamlee.ds4ipad.test.Epic;
+import com.jamlee.ds4ipad.test.Feature;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 去重器是有状态的，所以每条用例自己 new 一个，不共享、不依赖执行顺序。
  */
 @DisplayName("按键去重")
-@Epic("输入")
+@Epic("单元 · 纯计算（small）")
 @Feature("按键去重")
 class KeyDeduperTest {
 

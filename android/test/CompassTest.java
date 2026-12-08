@@ -2,9 +2,9 @@ package com.jamlee.ds4ipad;
 
 import com.jamlee.ds4ipad.core.Compass;
 
-import io.qameta.allure.Description;
-import io.qameta.allure.Epic;
-import io.qameta.allure.Feature;
+import com.jamlee.ds4ipad.test.Description;
+import com.jamlee.ds4ipad.test.Epic;
+import com.jamlee.ds4ipad.test.Feature;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 失败会怎样：映射页的「方向」把上下说反，用户照着调反而调错。
  */
 @DisplayName("八向读数")
-@Epic("输入")
+@Epic("单元 · 纯计算（small）")
 @Feature("摇杆")
 class CompassTest {
 

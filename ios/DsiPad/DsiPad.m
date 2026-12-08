@@ -12,6 +12,7 @@
 #import <sys/utsname.h>
 #import "proto.h"
 #import "devices.h"
+#import "dslogic.h"
 
 /* 顶栏那行身份：市场名 + 系统版本（如「iPad mini 2 · iOS 12.5.8」）。
    标识符 iPad4,4 只有我们自己看得懂，用户认的是机型名。 */
@@ -58,10 +59,18 @@ static void openApp(NSString *bundleID) {
 
 /* ---------- shared state ---------- */
 static NSMutableDictionary *gDevices;
+/* 报到过的安卓手机 IP：设备表按手柄建卡，没有手柄时是空的，但换肤要知道往哪台手机发 */
+static NSMutableSet *gPhoneIPs;
+static void writeStateJSON(void);   /* 探针在收包线程里也要写，先给个前置声明 */
 /* 已经停推、卡片已消失的手柄：只留名字和端口，同一支再插回来时立刻显示真名，
    不用等下一轮 NAME 包，也绝不因此留一张离线卡 */
 static NSMutableDictionary *gGone;
 static NSMutableArray *gLog;
+/* 视图层探针：界面真的按哪套皮肤画完、有几张卡是灰的。
+   模型（theme/devices）说「该是什么」，这两个说「屏幕上现在是什么」——
+   两者不一致时，先红的是探针，不是用户的截图。 */
+static NSString *gPaintedTheme;
+static NSMutableSet *gGreyCards;
 static NSString *gLastHex;
 static BOOL gRelay;
 static int gRelayPort = 0;
@@ -72,10 +81,8 @@ static NSDate *gRALast = nil;
 static NSString *gLangMode = @"auto";
 static BOOL gZh = YES;
 static BOOL langIsZh(NSString *mode) {
-    if ([mode isEqualToString:@"zh"]) return YES;
-    if ([mode isEqualToString:@"en"]) return NO;
     NSString *l = [[NSLocale preferredLanguages] firstObject] ?: @"en";
-    return [l.lowercaseString hasPrefix:@"zh"];   /* zh-Hans / zh-Hant / zh 都算中文 */
+    return DSIZhForMode(mode, l);
 }
 /* 这台机器上 NSUserDefaults 不落盘（沙盒目录权限问题），语言档位同时写一份
    纯文本到 Documents，读的时候两边都看，文本优先，重装 App 也不会丢 */
@@ -87,8 +94,7 @@ static NSString *langLoad(void) {
     NSString *s = [NSString stringWithContentsOfFile:langCfgPath() encoding:NSUTF8StringEncoding error:NULL];
     s = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (s.length) return s;
-    s = [[NSUserDefaults standardUserDefaults] stringForKey:@"dsipad.lang"];
-    return s.length ? s : @"auto";
+    return DSILangOrDefault([[NSUserDefaults standardUserDefaults] stringForKey:@"dsipad.lang"]);
 }
 static void langSave(NSString *m) {
     [[NSUserDefaults standardUserDefaults] setObject:m forKey:@"dsipad.lang"];
@@ -195,8 +201,7 @@ static void snap_id(int padNo, char src, const char *id)
     s->seq++;
 }
 
-/* 只发不等：给安卓的 9000 口发一条一次性命令（目前只有 FORGET），不等回包 */
-static void udp_send_once(NSString *ip, int port, NSString *msg)
+/* 只发不等：给安卓的 9000 口发一条一次性命令（目前只有 FORGET），不等回包 */static void udp_send_once(NSString *ip, int port, NSString *msg)
 {
     if (!ip.length) return;
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -239,6 +244,26 @@ static NSString *gLogPath = nil;static void logLine(NSString *s) {
     });
 }
 
+/* 本机选了皮肤就把 THEME 甩给所有上报过 IP 的安卓端；一台没发出去也要说明原因，
+   否则表现成「iPad 换了、手机没动」，只能靠猜 */
+static void sendThemeToPhones(NSString *key) {
+    if (!key.length) return;
+    NSMutableArray *deviceIps = [NSMutableArray array];
+    for (NSString *k in gDevices) {
+        NSString *ip = gDevices[k][@"ip"];
+        if (ip.length) [deviceIps addObject:ip];
+    }
+    NSArray *ips = DSIMergeIps(deviceIps, [gPhoneIPs allObjects]);
+    if (!ips.count) {
+        logLine(T(@"THEME 没发出去：还没有设备上报过 IP", @"THEME not sent: no device IP yet"));
+        return;
+    }
+    for (NSString *ip in ips) {
+        udp_send_once(ip, PORT_DATA, [NSString stringWithFormat:@"%s%@", TOK_THEME, key]);
+        logLine([NSString stringWithFormat:T(@"THEME -> %@ · %@", @"THEME -> %@ · %@"), ip, key]);
+    }
+}
+
 static int allocSlot(NSMutableDictionary *devs) {
     for (int s = 1; s <= 8; s++) {
         BOOL used = NO;
@@ -251,6 +276,36 @@ static int allocSlot(NSMutableDictionary *devs) {
 /* 一包数据的分发：要么是 relay 状态报文，要么是手柄报文 */
 /* 安卓换了主题会发 "THEME <key>" 过来，实现对落在文件末尾（要用到 PadVC） */
 static void applyRemoteTheme(NSString *key);
+/* 安卓回到前台会问一次当前皮肤，实现在 RDTheme 之后 */
+static NSString *currentThemeKey(void);
+
+/* 安卓把一位置空（界面上的「P空」）或搬走时会说一句 `GONE <位号>`：这一位以后不再有包。
+   卡要跟着消失——否则界面上留着一只永远在动、其实没人控的幽灵手柄（老版本就是这样：
+   手机写着 P空，iPad 上那张卡还亮着，用户以为还有一只手柄连着）。
+   只删设备表的记录不够：8fps 的泵会拿收包快照把卡立刻建回来，所以快照也要清。
+   这里不碰 seq（收包线程与 UI 线程之间的奇偶锁），只把 lastSeenSeq 对齐当前值。 */
+static void dropPortNow(int port) {
+    if (port < 0 || port >= 16) return;
+    NSMutableArray *keys = [NSMutableArray array];
+    for (NSString *k in gDevices) {
+        if ([gDevices[k][@"padNo"] intValue] == port) [keys addObject:k];
+    }
+    for (NSString *k in keys) {
+        [gDevices removeObjectForKey:k];
+        [gGone removeObjectForKey:k];
+        logLine([NSString stringWithFormat:T(@"%@ 的位号 P%d 被置空，卡片移除",
+                                            @"%@ dropped: slot P%d released"), k, port + 1]);
+    }
+    for (int i = 0; i < 16; i++) {
+        DsSnap *s = &gSnap[i];
+        if (s->padNo != port) continue;
+        s->used = 0;
+        s->hasId = 0;
+        s->did[0] = 0;
+        s->lastSeenSeq = s->seq;
+    }
+    writeStateJSON();
+}
 
 static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, int port) {
     char ip[64]; inet_ntop(AF_INET, &from.sin_addr, ip, sizeof(ip));
@@ -379,6 +434,15 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         }
         return;
     }
+    /* 安卓把这一位置空了（「P空」）：这一位不再发包，卡也一起收掉。
+       位号 0 起，和 gDevices 里的 padNo 是同一套编号 */
+    if (strncmp(buf, "GONE ", 5) == 0) {
+        int gone = atoi(buf + 5);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            dropPortNow(gone);
+        });
+        return;
+    }
     /* 安卓那边删了这台设备的记录：iPad 这张卡也一并删掉，两边不留残影 */
     if (strncmp(buf, "FORGET ", 7) == 0) {
         char idb[64];
@@ -429,7 +493,41 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         });
         return;
     }
+    /* 安卓报个到：只为一件事——iPad 重启后设备表是空的，没人发过数据包就不知道手机在哪，
+       换肤就只剩一句「THEME 没发出去：还没有设备上报过 IP」。谁报到就记下它的 IP */
+    if (strncmp(buf, "HELLO", 5) == 0) {
+        NSString *ip = [NSString stringWithUTF8String:inet_ntoa(from.sin_addr)];
+        if (ip.length) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!gPhoneIPs) gPhoneIPs = [NSMutableSet set];
+                NSUInteger before = gPhoneIPs.count;
+                [gPhoneIPs addObject:ip];
+                if (gPhoneIPs.count != before) {
+                    logLine([NSString stringWithFormat:T(@"安卓报到 · %@", @"Android checked in · %@"), ip]);
+                    writeStateJSON();
+                }
+                /* 报到就补发当前皮肤：重启后那一下换肤可能赶在报到之前，发了没人收 */
+                NSString *k = currentThemeKey();
+                if (k.length) udp_send_once(ip, PORT_DATA, [NSString stringWithFormat:@"%s%@", TOK_THEME, k]);
+            });
+        }
+        return;
+    }
     /* 两端共用一套皮肤：对面换了主题就把 key 报过来 */
+    if (strncmp(buf, "THEME?", 6) == 0) {
+        /* 安卓刚从后台回来：它错过的那条 THEME 不会重发，这里把当前这套告诉它 */
+        NSString *k = currentThemeKey();
+        if (k.length) {
+            int fd = socket(AF_INET, SOCK_DGRAM, 0);
+            if (fd >= 0) {
+                char out[64];
+                snprintf(out, sizeof(out), "THEME %s", k.UTF8String);
+                sendto(fd, out, strlen(out), 0, (struct sockaddr *)&from, sizeof(from));
+                close(fd);
+            }
+        }
+        return;
+    }
     if (strncmp(buf, "THEME ", 6) == 0) {
         char kb[40];
         snprintf(kb, sizeof(kb), "%s", buf + 6);
@@ -875,8 +973,74 @@ static RDTheme *gTheme;
     return arr;
 }
 
+/* 这台机器上 NSUserDefaults 不落盘，主题下标也存一份文本文件：
+   只写 defaults 的话，换完皮肤重建界面又读回旧下标，表现就是「点了没换背景」 */
+static NSString *themeIdxPath(void) {
+    NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    return [docs stringByAppendingPathComponent:@"dsipad.theme"];
+}
+
+static NSInteger themeIdxLoad(void) {
+    NSString *s = [NSString stringWithContentsOfFile:themeIdxPath() encoding:NSUTF8StringEncoding error:NULL];
+    NSInteger fallback = [[NSUserDefaults standardUserDefaults] integerForKey:@"dsipad.theme"];
+    return DSIIndexFromText(s, fallback, [RDTheme all].count);
+}
+
+static void themeIdxSave(NSInteger i) {
+    [[NSUserDefaults standardUserDefaults] setInteger:i forKey:@"dsipad.theme"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    [[NSString stringWithFormat:@"%ld", (long)i] writeToFile:themeIdxPath() atomically:YES
+                                                 encoding:NSUTF8StringEncoding error:NULL];
+}
+
+/* 测试探针：当前状态写成一份固定格式的 state.json，测试读它，不读日志文案。
+   日志是给人看的，措辞一改不该让 BDD 变红；这份文件的字段是契约，改字段名要同步改
+   test/bdd/domain.py。设备表只在启动/换肤/换语言时刷新，避免每个数据包都落一次盘。 */
+static NSString *statePath(void) {
+    NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    return [docs stringByAppendingPathComponent:@"state.json"];
+}
+
+static void writeStateJSON(void) {
+    NSMutableArray *devs = [NSMutableArray array];
+    NSDate *now = [NSDate date];
+    for (NSString *k in gDevices) {
+        NSDictionary *d = gDevices[k];
+        /* 在线与否由「最后一次收到包」算出来，不另存状态位：卡片留着但标离线，
+           这才是用户看到的（卡不会凭空消失，只是变灰） */
+        NSDate *last = d[@"last"];
+        BOOL online = last ? [now timeIntervalSinceDate:last] < 3.0 : NO;
+        [devs addObject:@{@"key": k,
+                          @"name": d[@"name"] ?: @"",
+                          @"padNo": d[@"padNo"] ?: @(-1),
+                          @"ip": d[@"ip"] ?: @"",
+                          @"online": @(online)}];
+    }
+    NSDictionary *st = @{
+        @"theme": [RDTheme cur].key ?: @"",
+        @"themeIdx": @([RDTheme index]),
+        /* 视图层两个字段：theme 是「该画哪套」，renderedTheme 是「界面最后按哪套画完」。
+           换肤时两者短暂不同，正说明重建没走到；只读 theme 的用例会把这种失败看绿 */
+        @"renderedTheme": gPaintedTheme ?: @"",
+        @"cardGrey": @(gGreyCards.count > 0),
+        @"bg": DSIBgFor([RDTheme cur].bgName, [RDTheme cur].hideBg),
+        @"hideBg": @([RDTheme cur].hideBg),
+        @"langMode": gLangMode ?: @"auto",
+        /* 设置页两件事的探针：转发开关和事件流条数。用例要读的是「开关真的拨过去了」和
+           「清空真的清了」，不是「按钮点得动」 */
+        @"relay": @(gRelay),
+        @"logCount": @((long)gLog.count),
+        @"zh": @(gZh),
+        @"devices": devs,
+        @"phoneIps": [gPhoneIPs allObjects] ?: @[],
+        @"ts": @((long long)[[NSDate date] timeIntervalSince1970])
+    };
+    NSData *j = [NSJSONSerialization dataWithJSONObject:st options:0 error:NULL];
+    [j writeToFile:statePath() atomically:YES];
+}
+
 + (NSUInteger)index {
-    NSInteger i = [[NSUserDefaults standardUserDefaults] integerForKey:@"dsipad.theme"];
+    NSInteger i = themeIdxLoad();
     if (i < 0 || i >= (NSInteger)[self all].count) i = 0;
     return (NSUInteger)i;
 }
@@ -890,9 +1054,9 @@ static RDTheme *gTheme;
 + (void)cycle {
     NSUInteger n = [self all].count;
     NSUInteger i = ([self index] + 1) % n;
-    [[NSUserDefaults standardUserDefaults] setInteger:i forKey:@"dsipad.theme"];
-    [[NSUserDefaults standardUserDefaults] synchronize];
+    themeIdxSave((NSInteger)i);
     gTheme = nil;
+    writeStateJSON();
 }
 
 - (UIColor *)color:(NSString *)k alpha:(CGFloat)a {
@@ -926,36 +1090,46 @@ static UIColor *RDt(NSString *k, CGFloat a) {
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.5];
+    self.view.backgroundColor = RD_CARD;
 
-    /* 五列：设计稿是 13 格一页看全，三列要滚两层，选主题这种动作不该还要滑 */
-    CGFloat gap = 12, left = 22, top = 4;
+    /* 主题就是换整台机器的皮肤，本身该占满屏；做成小弹窗会让人以为只是改这一块 */
+    CGFloat gap = 16, left = 24, head = 58, footH = 24;
     NSInteger cols = 5;
     NSArray *allThemes = [RDTheme all];
     NSInteger nRows = ((NSInteger)allThemes.count + cols - 1) / cols;
-    CGFloat pw0 = MIN(960, self.view.bounds.size.width - 48);
-    CGFloat cw0 = (pw0 - left * 2 - gap * (cols - 1)) / cols, ch0 = cw0 * 0.72;
-    /* 面板高度按格子算：一页正好装下 13 格，下面不留一块空地板 */
-    CGFloat pw = pw0, ph = MIN(self.view.bounds.size.height - 48, 54 + 8 + nRows * (ch0 + gap) + 14);
+    CGFloat pw = self.view.bounds.size.width;
+    CGFloat ph = self.view.bounds.size.height;
+    CGFloat cw0 = (pw - left * 2 - gap * (cols - 1)) / cols, ch0 = cw0 * 0.62;
+    /* 屏幕矮的时候按高度反推格子，保证 13 格 + 底注一屏装下，不用滚 */
+    CGFloat needH = head + 8 + nRows * (ch0 + gap) - gap + footH;
+    if (needH > ph) {
+        ch0 = (ph - head - 16 + gap - footH - nRows * gap) / nRows;
+        cw0 = ch0 / 0.62;
+    }
+    /* 全屏以后格子按宽度算完只剩上半屏，剩下那片空地板要把网格压到垂直居中 */
+    CGFloat gridH = nRows * (ch0 + gap) - gap;
+    CGFloat top = MAX(8, (ph - head - footH - gridH) / 2);
     UIView *panel = [[UIView alloc] initWithFrame:CGRectMake(0, 0, pw, ph)];
-    panel.center = CGPointMake(self.view.bounds.size.width / 2, self.view.bounds.size.height / 2);
     panel.backgroundColor = RD_CARD;
-    panel.layer.cornerRadius = 18;
-    panel.layer.masksToBounds = YES;
     [self.view addSubview:panel];
 
-    UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(22, 14, 240, 32)];
+    /* 标题左边那枚小圆标：设计稿里主题、状态、设置三页都有同一颗标记，
+       认页面靠它，不靠读完标题 */
+    UILabel *ico = [[UILabel alloc] initWithFrame:CGRectMake(22, 15, 24, 24)];
+    ico.text = @"柄";
+    ico.textAlignment = NSTextAlignmentCenter;
+    ico.font = [UIFont boldSystemFontOfSize:12];
+    ico.textColor = RD_ACCENT;
+    ico.backgroundColor = RDt(@"accent", 0.14);
+    ico.layer.cornerRadius = 12;
+    ico.layer.masksToBounds = YES;
+    [panel addSubview:ico];
+
+    UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(54, 14, 240, 28)];
     t.text = T(@"主题", @"Theme");
     t.font = [UIFont boldSystemFontOfSize:19];
     t.textColor = RD_TEXT;
     [panel addSubview:t];
-
-    /* 一句话交代「点一下会发生什么」：两边共用同一份 token，换皮肤是同步动作 */
-    UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(96, 20, pw - 200, 20)];
-    sub.text = T(@"选中即同步 · THEME 也会推给安卓", @"tapping one syncs it to Android too");
-    sub.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
-    sub.textColor = RD_SUB;
-    [panel addSubview:sub];
 
     UIButton *x = [UIButton buttonWithType:UIButtonTypeSystem];
     x.frame = CGRectMake(pw - 56, 8, 44, 44);
@@ -965,7 +1139,7 @@ static UIColor *RDt(NSString *k, CGFloat a) {
     [x addTarget:self action:@selector(closeMe) forControlEvents:UIControlEventTouchUpInside];
     [panel addSubview:x];
 
-    UIScrollView *sc = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 54, pw, ph - 54)];
+    UIScrollView *sc = [[UIScrollView alloc] initWithFrame:CGRectMake(0, head, pw, ph - head)];
     sc.showsVerticalScrollIndicator = NO;
     sc.alwaysBounceVertical = YES;
     [panel addSubview:sc];
@@ -985,6 +1159,8 @@ static UIColor *RDt(NSString *k, CGFloat a) {
         b.layer.borderWidth = on ? 3 : 1;
         b.layer.borderColor = (on ? RD_ACCENT : RD_LINE).CGColor;
         [b addTarget:self action:@selector(pick:) forControlEvents:UIControlEventTouchUpInside];
+        /* 自检口子按名字找格子：tile:<皮肤 key>。坐标会随版式变，名字不变 */
+        b.accessibilityIdentifier = [@"tile:" stringByAppendingString:th.key ?: @""];
 
         UIImage *img = [UIImage imageNamed:th.bgName];
         BOOL hasImg = (img != nil);
@@ -995,10 +1171,6 @@ static UIColor *RDt(NSString *k, CGFloat a) {
             iv.clipsToBounds = YES;
             iv.userInteractionEnabled = NO;
             [b addSubview:iv];
-            UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, ch - 34, cw, 34)];
-            bar.backgroundColor = [UIColor colorWithWhite:0 alpha:0.46];
-            bar.userInteractionEnabled = NO;
-            [b addSubview:bar];
         } else {
             UIView *bgv = [[UIView alloc] initWithFrame:b.bounds];
             bgv.backgroundColor = [th color:@"bg2" alpha:1];
@@ -1006,20 +1178,21 @@ static UIColor *RDt(NSString *k, CGFloat a) {
             [b addSubview:bgv];
         }
 
-        UILabel *nm = [[UILabel alloc] initWithFrame:CGRectMake(12, ch - 33, cw - 58, 28)];
+        /* 设计稿里名字是直接压在画上的，没有那条黑底：深色画用白字，浅色画用深字 */
+        UILabel *nm = [[UILabel alloc] initWithFrame:CGRectMake(12, ch - 26, cw - 24, 20)];
         nm.text = th.label;
         nm.font = [UIFont boldSystemFontOfSize:13];
-        nm.textColor = hasImg ? [UIColor whiteColor] : RD_TEXT;
+        nm.textColor = hasImg ? (th.dark ? [UIColor whiteColor]
+                                        : [UIColor colorWithWhite:0.10 alpha:1]) : RD_TEXT;
         nm.userInteractionEnabled = NO;
+        if (hasImg) {
+            CGFloat sc2 = th.dark ? 0.55 : 0.75;
+            nm.layer.shadowColor = [UIColor colorWithWhite:(th.dark ? 0 : 1) alpha:sc2].CGColor;
+            nm.layer.shadowRadius = 3;
+            nm.layer.shadowOpacity = 1;
+            nm.layer.shadowOffset = CGSizeZero;
+        }
         [b addSubview:nm];
-
-        UILabel *kd = [[UILabel alloc] initWithFrame:CGRectMake(cw - 46, ch - 31, 36, 22)];
-        kd.text = th.dark ? T(@"暗", @"DRK") : T(@"浅", @"LGT");
-        kd.textAlignment = NSTextAlignmentRight;
-        kd.font = [UIFont systemFontOfSize:11];
-        kd.textColor = hasImg ? [UIColor colorWithWhite:1 alpha:0.7] : RD_SUB;
-        kd.userInteractionEnabled = NO;
-        [b addSubview:kd];
 
         if (on) {
             UILabel *badge = [[UILabel alloc] initWithFrame:CGRectMake(9, 9, 38, 20)];
@@ -1035,29 +1208,53 @@ static UIColor *RDt(NSString *k, CGFloat a) {
         }
         [sc addSubview:b];
     }
+
+    /* 13 格铺完第三行还剩两格，设计稿把这块空位写成一张说明卡，
+       而不是留一块空地板 —— 顺手把「为什么两边会一起变」讲在这里 */
+    NSInteger ni = (NSInteger)all.count;
+    NSInteger nCol = ni % cols;
+    if (nCol > 0 && nCol < cols) {
+        CGFloat nx = left + nCol * (cw + gap);
+        CGFloat nw = (cols - nCol) * cw + (cols - nCol - 1) * gap;
+        UIView *note = [[UIView alloc] initWithFrame:CGRectMake(nx, top + (ni / cols) * (ch + gap), nw, ch)];
+        note.backgroundColor = RD_CARD2;
+        note.layer.cornerRadius = 12;
+        note.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
+        note.layer.borderColor = RD_LINE.CGColor;
+        [sc addSubview:note];
+
+        UILabel *nh = [[UILabel alloc] initWithFrame:CGRectMake(16, 14, nw - 32, 20)];
+        nh.text = T(@"两边一起换", @"both sides switch");
+        nh.font = [UIFont boldSystemFontOfSize:13];
+        nh.textColor = RD_TEXT;
+        [note addSubview:nh];
+
+        UILabel *nb = [[UILabel alloc] initWithFrame:CGRectMake(16, 38, nw - 32, ch - 48)];
+        nb.numberOfLines = 0;
+        nb.text = T(@"在这里点一套，安卓端也换成同一套，不用两边各选一遍。",
+                    @"pick one here and Android switches to it too.");
+        nb.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
+        nb.textColor = RD_SUB;
+        [note addSubview:nb];
+    }
+
+    /* 右下角一行小字：一共几格、当前这格是活的 */
     NSInteger rows = nRows;
-    sc.contentSize = CGSizeMake(pw, top + rows * (ch + gap) + 8);
+    UILabel *foot = [[UILabel alloc] initWithFrame:CGRectMake(left, top + rows * (ch + gap) - gap + 6, pw - left * 2, 16)];
+    foot.text = T([NSString stringWithFormat:@"%ld 格 · 当前已接入", (long)all.count],
+                  [NSString stringWithFormat:@"%ld tiles · current one is live", (long)all.count]);
+    foot.textAlignment = NSTextAlignmentRight;
+    foot.font = [UIFont fontWithName:@"Menlo" size:10] ?: [UIFont systemFontOfSize:10];
+    foot.textColor = RD_SUB;
+    [sc addSubview:foot];
+
+    sc.contentSize = CGSizeMake(pw, top + rows * (ch + gap) + footH);
 }
 
 - (void)pick:(UIButton *)b {
-    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    [d setInteger:(NSInteger)b.tag forKey:@"dsipad.theme"];
-    [d synchronize];
-    gTheme = nil;
-    /* 本机换皮，顺手告诉安卓换同一套 */
-    NSArray *all = [RDTheme all];
-    if ((NSInteger)b.tag >= 0 && (NSInteger)b.tag < (NSInteger)all.count) {
-        NSString *key = [all[(NSUInteger)b.tag] key];
-        NSMutableSet *ips = [NSMutableSet set];
-        for (NSString *k in gDevices) {
-            NSString *ip = gDevices[k][@"ip"];
-            if (ip.length) [ips addObject:ip];
-        }
-        for (NSString *ip in ips) {
-            udp_send_once(ip, PORT_DATA, [NSString stringWithFormat:@"%s%@", TOK_THEME, key]);
-        }
-    }
-    if (self.onPick) self.onPick(b.tag);
+    /* 这里只负责「哪一格」：换成哪套皮肤由 PadVC 的 applyThemeAtIndex: 做，
+       点格子和 picktheme 那条口子共用那一份代码 */
+    if (self.onPick) self.onPick((NSUInteger)b.tag);
     [self dismissViewControllerAnimated:NO completion:nil];
 }
 
@@ -1519,6 +1716,13 @@ static BOOL isXboxName(NSString *nm)
     self.guideTip.alpha = online ? 0.85 : 0.45;
     self.chart.flat = !online;
     self.alpha = 1.0;
+    /* 灰态不靠读模型算：卡片真按离线画了，这里才记账。ipKey 是这张卡的身份证，
+       重建时整张表会清空，旧 key 不会赖在集合里 */
+    if (self.ipKey.length) {
+        if (!gGreyCards) gGreyCards = [NSMutableSet set];
+        if (online) [gGreyCards removeObject:self.ipKey];
+        else [gGreyCards addObject:self.ipKey];
+    }
 }
 - (void)setHexText:(NSString *)hex pulse:(BOOL)pulse {
     if (!pulse) return;
@@ -1573,6 +1777,7 @@ static BOOL isXboxName(NSString *nm)
     close.titleLabel.font = [UIFont boldSystemFontOfSize:14];
     close.backgroundColor = RD_ACCENT;
     close.layer.cornerRadius = 14;
+    close.accessibilityIdentifier = @"closeSettings";
     [close addTarget:self action:@selector(done) forControlEvents:UIControlEventTouchUpInside];
     [self.header addSubview:close];
 
@@ -1585,6 +1790,7 @@ static BOOL isXboxName(NSString *nm)
     clr.titleLabel.font = [UIFont boldSystemFontOfSize:14];
     clr.backgroundColor = RDt(@"card2", 1);
     clr.layer.cornerRadius = 14;
+    clr.accessibilityIdentifier = @"clearLog";
     [clr addTarget:self action:@selector(clearLog) forControlEvents:UIControlEventTouchUpInside];
     [self.header addSubview:clr];
 
@@ -1613,6 +1819,8 @@ static BOOL isXboxName(NSString *nm)
     self.relaySwitch = [[UISwitch alloc] initWithFrame:CGRectMake(w - 32 - 66, 24, 60, 30)];
     self.relaySwitch.on = gRelay;
     self.relaySwitch.onTintColor = RD_ACCENT;
+    /* 自检口子按名字找开关：UISwitch 没有文字，坐标又会随版式变 */
+    self.relaySwitch.accessibilityIdentifier = @"relaySwitch";
     [self.relaySwitch addTarget:self action:@selector(toggleRelay) forControlEvents:UIControlEventValueChanged];
     [self.relayCard addSubview:self.relaySwitch];
 
@@ -1641,6 +1849,8 @@ static BOOL isXboxName(NSString *nm)
                                       : ([gLangMode isEqualToString:@"en"] ? 2 : 0);
     self.langPick.tintColor = RD_ACCENT;
     [self.langPick addTarget:self action:@selector(pickLang) forControlEvents:UIControlEventValueChanged];
+    /* 自检口子按名字找它，再按段号选：语言控件没有可点的"某一段"视图 */
+    self.langPick.accessibilityIdentifier = @"langPick";
     [self.langCard addSubview:self.langPick];
 
     self.logHead = [[UILabel alloc] initWithFrame:CGRectMake(20, 270, w - 40, 18)];
@@ -1793,8 +2003,8 @@ static BOOL isXboxName(NSString *nm)
 @property (nonatomic, strong) NSMutableArray *radars;
 @property (nonatomic, strong) UIScrollView *listWrap;
 @property (nonatomic, strong) NSMutableDictionary *cards;
-/* 固定四格里没人占的格子：虚线「未接」，一直摆着 */
-@property (nonatomic, strong) NSMutableArray *empties;
+/* 固定四格里没人占的格子：虚线「未接」，一直摆着。键是位号（0..3），不是创建顺序 */
+@property (nonatomic, strong) NSMutableDictionary *empties;
 @property (nonatomic, strong) NSTimer *timer;
 /* 底部那条不是按钮：PS / Xbox 键自己就是开关，这里只写清楚这个键干什么 */
 @property (nonatomic, strong) UILabel *raHint;
@@ -1810,29 +2020,64 @@ static BOOL isXboxName(NSString *nm)
 @property (nonatomic, strong) NSTimer *snapTimer;
 /* 自检截图：/tmp/dsipad_shot 存在时每 3 秒吐一张 Documents/ui.png */
 @property (nonatomic, strong) NSTimer *shotTimer;
+/* 每秒落一次 state.json：在线/离线是"时间过去了"算出来的，只在收包时写盘就永远停在最后一包 */
+@property (nonatomic, strong) NSTimer *stateTimer;
+/* 换肤要整页重来（颜色、插画、字体全在 viewDidLoad 里定）。
+   重建走类方法而不是 self.view.window：旧控制器的定时器还会跳一轮，
+   那一轮拿到的窗口常已被换掉，于是下标存了、界面没重建 —— 用户看到的就是「换了没换背景」 */
++ (void)rebuildRoot;
 @end
 
 @implementation PadVC
 - (BOOL)prefersStatusBarHidden { return YES; }
 
++ (void)rebuildRoot {
+    UIWindow *win = nil;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.isKeyWindow) { win = w; break; }
+    }
+    if (!win) win = [UIApplication sharedApplication].windows.firstObject;
+    if (!win) win = [[UIApplication sharedApplication].delegate window];
+    if (!win) {
+        logLine(@"换肤：没有可用窗口，界面没重建");
+        return;
+    }
+    win.rootViewController = [[PadVC alloc] init];
+}
+
+- (void)dealloc {
+    [_snapTimer invalidate];
+    [_timer invalidate];
+    [_shotTimer invalidate];
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     /* 开机不重建任何卡：没推送就是没设备。历史只当名字字典用，
-       手柄真插回来时第一张卡就能顶着正确的名字出现 */
-    gDevices = [NSMutableDictionary dictionary];
-    gGone = [NSMutableDictionary dictionary];
-    for (NSDictionary *d in [[NSUserDefaults standardUserDefaults] arrayForKey:@"dsipad.devices.v2"]) {
-        NSString *k = d[@"key"];
-        if (!k) continue;
-        if ([k hasPrefix:@"pad"] && [k hasSuffix:@"V"]) k = @"virtV";
-        else if ([d[@"did"] length]) k = [NSString stringWithFormat:@"K:%@", d[@"did"]];
-        gGone[k] = @{@"name": d[@"name"] ?: @"",
-                     @"padNo": d[@"padNo"] ?: @0,
-                     @"srcTag": d[@"srcTag"] ?: @""};
+       手柄真插回来时第一张卡就能顶着正确的名字出现。
+       换肤/换语言是进程内重建根控制器，这时设备表必须留着 ——
+       清掉的话下一拨换肤就找不到手机 IP，表现成「iPad 换了、手机没动」 */
+    static BOOL booted = NO;
+    if (!booted) {
+        booted = YES;
+        gDevices = [NSMutableDictionary dictionary];
+        gGone = [NSMutableDictionary dictionary];
+        for (NSDictionary *d in [[NSUserDefaults standardUserDefaults] arrayForKey:@"dsipad.devices.v2"]) {
+            NSString *k = d[@"key"];
+            if (!k) continue;
+            if ([k hasPrefix:@"pad"] && [k hasSuffix:@"V"]) k = @"virtV";
+            else if ([d[@"did"] length]) k = [NSString stringWithFormat:@"K:%@", d[@"did"]];
+            gGone[k] = @{@"name": d[@"name"] ?: @"",
+                         @"padNo": d[@"padNo"] ?: @0,
+                         @"srcTag": d[@"srcTag"] ?: @""};
+        }
     }
     gLog = [NSMutableArray array];
     gRelay = YES;
     self.cards = [NSMutableDictionary dictionary];
+    /* 新一版界面还没画过任何卡，旧的灰卡记账在这里作废；下一拍 setOnline 会重新记 */
+    gGreyCards = [NSMutableSet set];
     self.view.backgroundColor = RD_BG;
 
     self.bg = [CAGradientLayer layer];
@@ -1843,6 +2088,9 @@ static BOOL isXboxName(NSString *nm)
     /* 背景插画：和安卓那张同一份，上面压一层纱，卡片和文字才清楚。
        水墨主题直接不铺插画（宣纸留白才像纸），星河主题把插画压暗当星云 */
     UIImage *bgImg = [UIImage imageNamed:[RDTheme cur].bgName ?: @"bg.jpg"];
+    logLine([NSString stringWithFormat:@"皮肤 %@ · 背景 %@", [RDTheme cur].key,
+             [RDTheme cur].hideBg ? @"(不铺插画)" : ([RDTheme cur].bgName ?: @"bg.jpg")]);
+    writeStateJSON();   /* 每次重建都落一次：界面用的皮肤和设备表就是这份文件里的 */
     if (bgImg && ![RDTheme cur].hideBg) {
         self.bgImg = [[UIImageView alloc] initWithFrame:self.view.bounds];
         self.bgImg.image = bgImg;
@@ -1861,9 +2109,9 @@ static BOOL isXboxName(NSString *nm)
 
     CGFloat w = self.view.bounds.size.width;
 
-    self.titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(24, 24, 240, 40)];
+    self.titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(24, 14, 240, 38)];
     self.titleLabel.text = @"DsiPad";
-    self.titleLabel.font = [UIFont fontWithName:@"AvenirNext-Heavy" size:30] ?: [UIFont boldSystemFontOfSize:30];
+    self.titleLabel.font = [UIFont fontWithName:@"AvenirNext-Heavy" size:28] ?: [UIFont boldSystemFontOfSize:28];
     self.titleLabel.textColor = RD_ACCENT;
     [self.view addSubview:self.titleLabel];
 
@@ -1881,6 +2129,8 @@ static BOOL isXboxName(NSString *nm)
     self.gear.titleLabel.font = [UIFont systemFontOfSize:20];
     [self.gear setTitleColor:RDt(@"ink", 1) forState:UIControlStateNormal];
     [self.gear addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
+    /* 自检口子按名字找控件：坐标会随版式变，名字不会 */
+    self.gear.accessibilityIdentifier = @"gear";
     [self.view addSubview:self.gear];
 
     /* 主题：点一下换下一套，选中的记在 NSUserDefaults，重启还是这套 */
@@ -1890,6 +2140,7 @@ static BOOL isXboxName(NSString *nm)
     self.themeBtn.titleLabel.font = [UIFont boldSystemFontOfSize:12];
     [self.themeBtn setTitleColor:RDt(@"accent", 1) forState:UIControlStateNormal];
     [self.themeBtn addTarget:self action:@selector(tapTheme) forControlEvents:UIControlEventTouchUpInside];
+    self.themeBtn.accessibilityIdentifier = @"themeBtn";
     [self.view addSubview:self.themeBtn];
 
     /* 顶栏按设计稿：链路 · 主题名 · 齿轮，三样贴着右边排 */
@@ -1898,7 +2149,7 @@ static BOOL isXboxName(NSString *nm)
     [self.view addSubview:self.pLink];
     [self.pLink setOn:NO color:RD_SUB text:T(@"链路 —", @"— ")];
 
-    CGFloat top = 158;
+    CGFloat top = 108;
     self.emptyWrap = [[UIView alloc] initWithFrame:CGRectMake(0, top, w, 300)];
     [self.view addSubview:self.emptyWrap];
 
@@ -2010,6 +2261,9 @@ static BOOL isXboxName(NSString *nm)
     self.snapTimer = [NSTimer scheduledTimerWithTimeInterval:0.12 target:self selector:@selector(pumpSnapshots) userInfo:nil repeats:YES];
     [self refreshPills];
     self.timer = [NSTimer scheduledTimerWithTimeInterval:1.5 target:self selector:@selector(refreshPills) userInfo:nil repeats:YES];
+    /* 探针文件也要按时间自己走：卡片变灰是"时间过去了"，不是"又收到了包"。
+       只在收包时落盘的话，手机关掉之后 state.json 会永远停在最后一包，看着像永远在线 */
+    self.stateTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(tickState) userInfo:nil repeats:YES];
     /* 自检用：设备上 touch /tmp/dsipad_shot，App 每 3 秒把当前画面写成 Documents/ui.png。
        越狱 iPad 没有截图工具，改版式时只能靠它自己吐一张图给人核对 */
     self.shotTimer = [NSTimer scheduledTimerWithTimeInterval:3.0 target:self selector:@selector(maybeShoot) userInfo:nil repeats:YES];
@@ -2023,8 +2277,29 @@ static BOOL isXboxName(NSString *nm)
     }
 }
 
+/* 每秒重写一次探针：设备卡片的在线标记按"距今多久"算，不重写就永远不会变成离线 */
+- (void)tickState {
+    writeStateJSON();
+}
+
 - (void)maybeShoot {
     NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+
+    /* 自检用：放一个 picktheme 文件（内容写皮肤 key），3 秒内走一遍真实的选皮肤流程。
+       越狱机上没法点屏幕，验「iPad 换肤手机跟不跟」只能靠这条口子 */
+    NSString *pickFlag = [docs stringByAppendingPathComponent:@"picktheme"];
+    if ([[NSFileManager defaultManager] fileExistsAtPath:pickFlag]) {
+        NSString *key = [[NSString stringWithContentsOfFile:pickFlag encoding:NSUTF8StringEncoding error:NULL]
+                         stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        [[NSFileManager defaultManager] removeItemAtPath:pickFlag error:nil];
+        if (key.length) [self pickThemeByKey:key];
+    }
+
+    /* 自检用：放一个 tap.json（{"id":"themeBtn"}），按名字找控件、按它自己的位置 hitTest，
+       再走 sendActions 触发真正的 target-action。越狱机点不了屏幕，但「按钮连着 handler」
+       这一截不该只靠人看截图：落点错了（被别的视图盖住）和连线断了，是两种不同的红。 */
+    [self runTapRequest:docs];
+
     /* 标志文件必须放在 App 自己的沙盒里：/tmp 在沙盒外，App 看不见 */
     NSString *flag = [docs stringByAppendingPathComponent:@"shot.on"];
     if (![[NSFileManager defaultManager] fileExistsAtPath:flag]) return;
@@ -2038,32 +2313,166 @@ static BOOL isXboxName(NSString *nm)
     [d writeToFile:[docs stringByAppendingPathComponent:@"ui.png"] atomically:YES];
 }
 
+/* 按 accessibilityIdentifier 找控件：坐标随版式变，名字不变 */
+- (UIView *)viewWithIdentifier:(NSString *)ident in:(UIView *)root {
+    if (!root || ident.length == 0) return nil;
+    if ([root.accessibilityIdentifier isEqualToString:ident]) return root;
+    for (UIView *v in root.subviews) {
+        UIView *f = [self viewWithIdentifier:ident in:v];
+        if (f) return f;
+    }
+    return nil;
+}
+
+/* 按名字点一下：命中测试走真实布局，触发走真实 target-action，结果写 tap.out.json。
+   两个结论分开报：
+   - landed：按钮自己那块区域的落点，hitTest 回来的确实是它（或它的子视图）。false 意味着
+     有东西盖在它上面，用户点下去到不了这里。
+   - sent：它是个 UIControl 并且确实派发了 TouchUpInside。false 意味着控件没接 handler。
+   之后 0.8 秒再补一拍，看这一下到底弹出了什么（modal）和当前皮肤。 */
+- (void)runTapRequest:(NSString *)docs {
+    NSString *reqPath = [docs stringByAppendingPathComponent:@"tap.json"];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:reqPath]) return;
+    NSData *raw = [NSData dataWithContentsOfFile:reqPath];
+    [[NSFileManager defaultManager] removeItemAtPath:reqPath error:nil];
+    NSDictionary *req = raw ? [NSJSONSerialization JSONObjectWithData:raw options:0 error:NULL] : nil;
+    NSString *ident = [req isKindOfClass:[NSDictionary class]] ? req[@"id"] : nil;
+
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    out[@"id"] = ident ?: @"";
+    out[@"at"] = @([[NSDate date] timeIntervalSince1970]);
+
+    /* 找控件的根要挑最上面那一层：主题页是全屏 present 的，PadVC 的 view 此时已经不在 window 里，
+       拿 self.view.window 当根就永远找不到格子按钮（found=false，看着像"按钮不存在"） */
+    UIViewController *topVC = self;
+    while (topVC.presentedViewController) topVC = topVC.presentedViewController;
+    UIView *root = topVC.view.window ?: topVC.view;
+    UIWindow *win = [root isKindOfClass:[UIWindow class]] ? (UIWindow *)root
+                                                          : (root.window ?: self.view.window);
+    UIView *target = [self viewWithIdentifier:ident in:root];
+    out[@"found"] = @(target != nil);
+    out[@"root"] = NSStringFromClass([root class]);
+    if (!target || !win) {
+        out[@"landed"] = @NO;
+        out[@"sent"] = @NO;
+    } else {
+        CGPoint c = [win convertPoint:CGPointMake(CGRectGetMidX(target.bounds),
+                                                  CGRectGetMidY(target.bounds))
+                              fromView:target];
+        UIView *top = [win hitTest:c withEvent:nil];
+        out[@"point"] = @[@((int)c.x), @((int)c.y)];
+        out[@"topmost"] = top.accessibilityIdentifier.length ? top.accessibilityIdentifier
+                                                             : NSStringFromClass([top class]);
+        /* 命中在谁身上要能一眼看懂：类名不够时看 frame 和父视图，才知道是哪一层盖住了按钮 */
+        out[@"topFrame"] = NSStringFromCGRect(CGRectOffset(top.frame, 0, 0));
+        out[@"topParent"] = top.superview ? NSStringFromClass([top.superview class]) : @"";
+        out[@"topUserInteraction"] = @(top.userInteractionEnabled);
+        out[@"landed"] = @(top == target || [top isDescendantOfView:target]);
+
+        BOOL sent = NO;
+        if ([target isKindOfClass:[UISegmentedControl class]] && req[@"segment"] != nil) {
+            /* A segmented control has no per-segment view to tap, and a person's tap is "select
+               this segment, then report a change" — that is exactly these two lines. */
+            UISegmentedControl *seg = (UISegmentedControl *)target;
+            NSInteger want = [req[@"segment"] integerValue];
+            if (want >= 0 && want < (NSInteger)seg.numberOfSegments) {
+                seg.selectedSegmentIndex = want;
+                [seg sendActionsForControlEvents:UIControlEventValueChanged];
+                sent = YES;
+            }
+            out[@"segment"] = @(want);
+        } else if ([target isKindOfClass:[UISwitch class]]) {
+            /* A finger flips the switch and the switch then reports the change. Firing only the
+               change on a switch that was never flipped leaves isOn as it was, so the handler
+               reads the old value and nothing happens. Flip first, then report. */
+            UISwitch *sw = (UISwitch *)target;
+            [sw setOn:!sw.isOn animated:NO];
+            [sw sendActionsForControlEvents:UIControlEventValueChanged];
+            out[@"on"] = @(sw.isOn);
+            sent = YES;
+        } else if ([target isKindOfClass:[UIControl class]]) {
+            [(UIControl *)target sendActionsForControlEvents:UIControlEventTouchUpInside];
+            sent = YES;
+        }
+        out[@"sent"] = @(sent);
+    }
+
+    __weak typeof(self) ws = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        typeof(self) ss = ws;
+        if (!ss) return;
+        NSMutableDictionary *post = [out mutableCopy];
+        UIViewController *pres = ss.presentedViewController;
+        post[@"modal"] = pres ? NSStringFromClass([pres class]) : @"";
+        post[@"theme"] = [[RDTheme cur] key] ?: @"";
+        post[@"lang"] = gLangMode ?: @"auto";
+        post[@"zh"] = @(gZh);
+        [ss writeTapOut:docs body:post];
+    });
+}
+
+- (void)writeTapOut:(NSString *)docs body:(NSDictionary *)body {
+    NSData *d = [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
+    [d writeToFile:[docs stringByAppendingPathComponent:@"tap.out.json"] atomically:YES];
+}
+
+/* 按键名走一遍和点格子完全相同的路径：换本机皮肤 + 把 THEME 发给安卓 */
+- (void)pickThemeByKey:(NSString *)key {
+    NSArray *all = [RDTheme all];
+    NSInteger idx = -1;
+    for (NSUInteger i = 0; i < all.count; i++) {
+        if ([[all[i] key] isEqualToString:key]) { idx = (NSInteger)i; break; }
+    }
+    if (idx < 0) {
+        logLine([NSString stringWithFormat:T(@"picktheme：没有 %@ 这套皮肤", @"picktheme: no such theme %@"), key]);
+        return;
+    }
+    [self applyThemeAtIndex:idx];
+}
+
+/* 换一套皮肤唯一的实现：点格子（ThemePickVC 的 onPick）和 picktheme 文件入口都走这里。
+   以前这两条路各抄了一份，抄出来的第二份少了停定时器那一步——重建之后旧 controller 的
+   定时器还活着，还在一遍遍写探针，报告里看到的「背景换了」可能来自那个幽灵。 */
+- (void)applyThemeAtIndex:(NSInteger)idx {
+    NSArray *all = [RDTheme all];
+    if (idx < 0 || idx >= (NSInteger)all.count) return;
+    themeIdxSave(idx);
+    gTheme = nil;
+    writeStateJSON();
+    /* 本机换皮，顺手告诉安卓换同一套 */
+    sendThemeToPhones([all[(NSUInteger)idx] key]);
+    [self stopTimersForRebuild];
+    [PadVC rebuildRoot];
+}
+
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    self.bg.frame = self.view.bounds;
-    self.bgImg.frame = self.view.bounds;
+    self.bg.frame = self.view.bounds;    self.bgImg.frame = self.view.bounds;
     self.bgVeil.frame = self.view.bounds;
     [self layoutUI];
 }
 
 - (void)layoutUI {
     CGFloat w = self.view.bounds.size.width, h = self.view.bounds.size.height;
-    self.titleLabel.frame = CGRectMake(24, 20, 240, 40);
-    self.subLabel.frame = CGRectMake(24, 58, 300, 16);
-    self.gear.frame = CGRectMake(w - 62, 22, 44, 44);
-    self.themeBtn.frame = CGRectMake(w - 116, 22, 52, 44);
+    self.titleLabel.frame = CGRectMake(24, 14, 240, 38);
+    self.subLabel.frame = CGRectMake(24, 50, 300, 16);
+    self.gear.frame = CGRectMake(w - 62, 16, 44, 44);
+    self.themeBtn.frame = CGRectMake(w - 116, 18, 52, 40);
 
     {
         /* 链路胶囊右边紧挨主题胶囊、左边留出标题的长度：标题再长也不许压上去 */
         CGRect lf = self.pLink.frame;
-        lf.origin.y = 24;
+        lf.origin.y = 18;
         CGFloat right = (w - 116) - 8 - 8;
         lf.size.width = MAX(66, MIN(110, right - 24));
         lf.origin.x = right - lf.size.width;
         self.pLink.frame = lf;
     }
 
-    CGFloat top = 132;
+    /* 卡片从标题栏下面 30 点开始：以前写 132，标题栏 74 就结束，中间空掉 58 点，
+       看着像顶栏特别高。数字跟着标题栏走，不是独立常量 */
+    CGFloat top = 96;
     CGFloat bottomBar = 92;
     self.emptyWrap.frame = CGRectMake(0, top, w, h - top - bottomBar);
     CGPoint center = CGPointMake(w / 2, MIN(140, (h - top - bottomBar) / 2 - 30));
@@ -2088,6 +2497,10 @@ static BOOL isXboxName(NSString *nm)
     }
     self.lastRender = 0;
     [self render];
+    /* 布局跑完、render 也跑完，此刻屏幕上的皮肤才算数。写在这里而不是 applyThemeAtIndex：
+       那个函数只改模型，重建失败（没有窗口）时界面还停在旧皮肤，探针必须能看出这件事 */
+    gPaintedTheme = [RDTheme cur].key;
+    writeStateJSON();
 }
 
 - (void)forgetDevice:(NSString *)key {
@@ -2097,6 +2510,7 @@ static BOOL isXboxName(NSString *nm)
     NSString *ip = info[@"ip"];
     [self.cards[key] removeFromSuperview];
     [self.cards removeObjectForKey:key];
+    if (key.length) [gGreyCards removeObject:key];
     [gDevices removeObjectForKey:key];
     [gGone removeObjectForKey:key];   /* 名字缓存一起忘掉，别下次插上又冒旧名 */
     /* 连同收包快照一起清掉，否则 8fps 的 pump 会马上把卡片建回来 */
@@ -2111,7 +2525,11 @@ static BOOL isXboxName(NSString *nm)
             snprintf(ib, sizeof(ib), "K:%s", s->did);
             hit = !strcmp(ib, ks);
         }
-        if (hit) { s->used = 0; s->hasId = 0; s->did[0] = 0; s->seq++; }
+        /* 清掉这一格的数据，让 8fps 的泵别马上把卡建回来。
+           这里不能动 seq：seq 是收包线程和 UI 线程之间的奇偶锁，主线程加一下就把它拨反，
+           之后这一格的包全被当成「读到写一半」扔掉，卡片再也回不来。
+           对的办法是把 lastSeenSeq 对齐当前值——数据没变，泵就不会重画。 */
+        if (hit) { s->used = 0; s->hasId = 0; s->did[0] = 0; s->lastSeenSeq = s->seq; }
     }
     /* 安卓那边也存着这台设备的端口绑定和按键映射：一起删掉，
        否则下次接上还是老配置，等于没忘 */
@@ -2177,6 +2595,17 @@ static BOOL isXboxName(NSString *nm)
                      c.padNo + 1,
                      (c.src == 'V') ? T(@"屏幕手柄", @"on-screen") : T(@"实体手柄", @"physical"),
                      c.name[0] ? [NSString stringWithFormat:@" · %@", [NSString stringWithUTF8String:c.name] ?: @""] : @""]);
+            /* 新设备上线先补发一次当前皮肤：换肤时手机可能正睡着，醒来只记得旧档。
+               手机侧收到 THEME 只应用不回发，所以这里不会来回打架 */
+            {
+                NSString *newIp = [NSString stringWithUTF8String:c.ip];
+                NSInteger ci = [RDTheme index];
+                NSArray *allTh = [RDTheme all];
+                if (newIp.length && ci >= 0 && ci < (NSInteger)allTh.count) {
+                    udp_send_once(newIp, PORT_DATA, [NSString stringWithFormat:@"%s%@", TOK_THEME,
+                                                     [allTh[(NSUInteger)ci] key]]);
+                }
+            }
         }
         /* 老面孔刚回来：名字/来源先按上次的填上，NAME 包晚到也不会先闪一个空名 */
         NSDictionary *was = gGone[key];
@@ -2287,18 +2716,21 @@ static BOOL isXboxName(NSString *nm)
     }
 }
 
+/* 重建之前先把这一份定时器与通知断掉：rebuildRoot 之后旧 controller 还活着的话，
+   它会继续轮询、继续写探针，报告里就分不清看到的是新界面还是幽灵写的 */
+- (void)stopTimersForRebuild {
+    [self.snapTimer invalidate]; self.snapTimer = nil;
+    [self.timer invalidate]; self.timer = nil;
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
 /* 换主题：弹网格选。颜色散在各个 view 里，选完重建成一个新 VC 最干净 */
 - (void)tapTheme {
     ThemePickVC *p = [[ThemePickVC alloc] init];
-    p.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    p.modalPresentationStyle = UIModalPresentationFullScreen;
     __weak typeof(self) ws = self;
     p.onPick = ^(NSUInteger idx) {
-        [ws.snapTimer invalidate]; ws.snapTimer = nil;
-        [ws.timer invalidate]; ws.timer = nil;
-        [[NSNotificationCenter defaultCenter] removeObserver:ws];
-        UIWindow *win = ws.view.window;
-        PadVC *vc = [[PadVC alloc] init];
-        win.rootViewController = vc;
+        [ws applyThemeAtIndex:(NSInteger)idx];
     };
     [self presentViewController:p animated:NO completion:nil];
 }
@@ -2416,7 +2848,10 @@ static BOOL isXboxName(NSString *nm)
     }
     [extraKeys sortUsingComparator:^(id a, id b) { return [(NSString *)a compare:(NSString *)b]; }];
 
-    if (!self.empties) self.empties = [NSMutableArray array];
+    if (!self.empties) self.empties = [NSMutableDictionary dictionary];
+    /* 先把上一轮的虚线卡全部收起来，下面谁被排到哪位再放出来。按位号存，不按创建顺序存：
+       以前存进数组又拿槽号当下标，第二轮回填时下标对不上，同一个格子里叠了两张「未接」 */
+    for (NSNumber *k in self.empties) ((EmptyCard *)self.empties[k]).hidden = YES;
     CGFloat cwid = RDCardW(w);
     double best = -1;   /* 全场只报一个延时：取活着的手柄里最小的那个 */
     NSInteger idx = 0;
@@ -2435,14 +2870,12 @@ static BOOL isXboxName(NSString *nm)
         idx++;
 
         if (!ip) {
-            /* 未接位：固定四格里的虚线卡，用缓存的实例，不重建 */
-            EmptyCard *e = nil;
-            NSUInteger slotIdx = (NSUInteger)slot;
-            if (slotIdx < self.empties.count) e = self.empties[slotIdx];
+            /* 未接位：固定四格里的虚线卡，按位号缓存，不重建 */
+            EmptyCard *e = self.empties[@(slot)];
             if (!e) {
                 e = [[EmptyCard alloc] initWithFrame:fr];
                 [self.listWrap addSubview:e];
-                [self.empties addObject:e];
+                self.empties[@(slot)] = e;
             }
             e.frame = fr;
             e.hidden = NO;
@@ -2506,15 +2939,11 @@ static BOOL isXboxName(NSString *nm)
         [c setLatency:rtt online:online];
         NSString *kkey = ip;
         c.onForget = ^{ [self forgetDevice:kkey]; };
+        /* 卡上那个 ✕ 按设备临时给个名字：每张卡都不一样，自检口子要能精确点到某一张 */
+        c.forget.accessibilityIdentifier = [@"forget:" stringByAppendingString:kkey];
     }
-    /* 剩余未接位：没被用到的虚线卡收起来（隐藏不销毁，下一轮可能又用上） */
-    for (NSUInteger i = 0; i < self.empties.count; i++) {
-        EmptyCard *e = self.empties[i];
-        if (i >= (NSUInteger)SLOTS) continue;
-        /* 上面 slot 循环里已经给占用位上的卡设过 hidden=NO 并排好 frame；
-           这里只把多出来的第 5、6 格（超出四路时不会有）藏掉 */
-        if (i >= MIN((NSUInteger)SLOTS, (NSUInteger)idx)) e.hidden = YES;
-    }
+    /* 虚线卡的收尾在上面统一做过了：进这个循环之前全收起来，排到谁再放出来。
+       以前这里按数组下标补一刀，位号一挪就藏错卡，同一格叠两张「未接」 */
 
     /* 卡片总高即内容高；手柄增减时 contentSize 跟着变，否则多出来的卡片滚不到 */
     NSInteger rowsN = (idx + 1) / 2;
@@ -2606,23 +3035,24 @@ static BOOL isXboxName(NSString *nm)
 
 /* 安卓端换了主题：落到 NSUserDefaults、清缓存、整页重建。
    这里刻意不再回发 THEME，否则两端会互相触发来回换 */
+static NSString *currentThemeKey(void) {
+    NSArray *all = [RDTheme all];
+    NSUInteger i = [RDTheme index];
+    return i < all.count ? [all[i] key] : nil;
+}
+
 static void applyRemoteTheme(NSString *key) {
     if (![key length]) return;
     NSArray *all = [RDTheme all];
-    NSUInteger idx = NSNotFound;
-    for (NSUInteger i = 0; i < all.count; i++) {
-        if ([[all[i] key] isEqualToString:key]) { idx = i; break; }
-    }
+    NSMutableArray *keys = [NSMutableArray array];
+    for (RDTheme *th in all) [keys addObject:th.key ?: @""];
+    NSInteger idx = DSIIndexOfKey(key, keys);
     if (idx == NSNotFound) return;
-    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    if ([d integerForKey:@"dsipad.theme"] == (NSInteger)idx) return;
-    [d setInteger:(NSInteger)idx forKey:@"dsipad.theme"];
-    [d synchronize];
+    if (themeIdxLoad() == idx) return;
+    themeIdxSave(idx);
     gTheme = nil;
-    Class pc = NSClassFromString(@"PadVC");
-    UIWindow *win = [UIApplication sharedApplication].keyWindow;
-    if (!pc || !win) return;
-    win.rootViewController = [[pc alloc] init];
+    writeStateJSON();
+    [PadVC rebuildRoot];
     logLine([NSString stringWithFormat:T(@"主题跟随安卓 · %@", @"theme synced from Android · %@"), key]);
 }
 
@@ -2631,10 +3061,8 @@ static void setLangMode(NSString *m) {
     gLangMode = (m.length ? m : @"auto");
     langSave(gLangMode);
     gZh = langIsZh(gLangMode);
-    Class pc = NSClassFromString(@"PadVC");
-    UIWindow *win = [UIApplication sharedApplication].keyWindow;
-    if (!pc || !win) return;
-    win.rootViewController = [[pc alloc] init];
+    writeStateJSON();
+    [PadVC rebuildRoot];
 }
 
 int main(int argc, char *argv[]) {
@@ -2644,6 +3072,7 @@ int main(int argc, char *argv[]) {
         return UIApplicationMain(argc, argv, nil, NSStringFromClass([AppDelegate class]));
     }
 }
+
 
 
 

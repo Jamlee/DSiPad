@@ -27,7 +27,8 @@ DS4 (蓝牙)     ─┐
 Xbox 360 (USB) ─┘                     (守护进程)            └─▶ 9009 DsiPad 界面
 ```
 
-报文格式：[docs/protocol.md](docs/protocol.md)。
+报文格式：`protocol.json`（协议字与端口）、`test/golden/pad_frame.txt`（逐字节样本）、
+`test/spec/proto.md`（必须成立的行为）。
 
 ## 要求
 

@@ -1,7 +1,8 @@
 package com.jamlee.ds4ipad;
 
 import android.content.Context;
-import android.content.SharedPreferences;
+
+import com.jamlee.ds4ipad.core.Prefs;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -59,72 +60,96 @@ public class MacroStore {
             {"三国战纪", "反向冲刺 44A", "4@2|·|·|4@2|·|·|4+A@2"},
     };
 
-    private static SharedPreferences sp(Context c) {
-        return c.getSharedPreferences("macros", Context.MODE_PRIVATE);
+    private static Prefs sp(Context c) {
+        return new SpPrefs(c, "macros");
     }
 
-    /** 换到「肩键+面键」这套槽位后，老的按单键存的 n0/s0 不再读，留给用户自己清 */
-    private static void migrate(Context c) {
+    /** 端口号收进 0..PADS-1：越界的调用当成最近的那个端口，别写出第 5 份表 */
+    private static int padOf(int pad) {
+        return Math.max(0, Math.min(PADS - 1, pad));
     }
 
-    public static String name(Context c, int pad, int bit) {
+    public static String name(Context c, int pad, int bit) { return name(sp(c), pad, bit); }
+
+    public static String name(Prefs p, int pad, int bit) {
         if (bit < 0 || bit >= N) return "";
-        migrate(c);
-        return sp(c).getString("p" + Math.max(0, Math.min(PADS - 1, pad)) + "cn" + bit, "");
+        return p.getString("p" + padOf(pad) + "cn" + bit, "");
     }
 
-    public static String seq(Context c, int pad, int bit) {
+    public static String seq(Context c, int pad, int bit) { return seq(sp(c), pad, bit); }
+
+    public static String seq(Prefs p, int pad, int bit) {
         if (bit < 0 || bit >= N) return "";
-        migrate(c);
         /* 早先存进去的串里可能还有 _2 这种续帧写法，读出来就摊成空格子，界面与播放都只有一种写法 */
-        return expand(sp(c).getString("p" + Math.max(0, Math.min(PADS - 1, pad)) + "c" + bit, ""));
+        return expand(p.getString("p" + padOf(pad) + "c" + bit, ""));
     }
 
-    public static boolean has(Context c, int pad, int bit) {
-        return seq(c, pad, bit).trim().length() > 0;
-    }
+    public static boolean has(Context c, int pad, int bit) { return has(sp(c), pad, bit); }
+
+    public static boolean has(Prefs p, int pad, int bit) { return seq(p, pad, bit).trim().length() > 0; }
 
     public static void set(Context c, int pad, int bit, String name, String seq) {
+        set(sp(c), pad, bit, name, seq);
+    }
+
+    public static void set(Prefs p, int pad, int bit, String name, String seq) {
         if (bit < 0 || bit >= N) return;
-        migrate(c);
-        int p = Math.max(0, Math.min(PADS - 1, pad));
-        sp(c).edit()
-                .putString("p" + p + "cn" + bit, name == null ? "" : name)
-                .putString("p" + p + "c" + bit, seq == null ? "" : seq)
+        int n = padOf(pad);
+        p.edit()
+                .putString("p" + n + "cn" + bit, name == null ? "" : name)
+                .putString("p" + n + "c" + bit, seq == null ? "" : seq)
                 .apply();
     }
 
-    public static void clear(Context c, int pad, int bit) {
-        set(c, pad, bit, "", "");
-    }
+    public static void clear(Context c, int pad, int bit) { clear(sp(c), pad, bit); }
+
+    public static void clear(Prefs p, int pad, int bit) { set(p, pad, bit, "", ""); }
 
     /** 整张连招表归零；老数据搬家残留的键也一并清掉，只动 macros 这份设置 */
-    public static void clearAll(Context c) {
-        sp(c).edit().clear().apply();
+    public static void clearAll(Context c) { clearAll(sp(c)); }
+
+    public static void clearAll(Prefs p) {
+        Prefs.Batch e = p.edit();
+        for (int pad = 0; pad < PADS; pad++) {
+            for (int bit = 0; bit < N; bit++) e.remove("p" + pad + "cn" + bit).remove("p" + pad + "c" + bit);
+        }
+        /* 没有 pad 前缀的老键（换到肩键槽位之前存的），一并清掉 */
+        for (int bit = 0; bit < N; bit++) e.remove("n" + bit).remove("s" + bit);
+        e.remove("lastGame");
+        e.apply();
     }
 
     /** 这个端口绑了几条 */
-    public static int count(Context c, int pad) {
+    public static int count(Context c, int pad) { return count(sp(c), pad); }
+
+    public static int count(Prefs p, int pad) {
         int n = 0;
-        for (int i = 0; i < N; i++) if (has(c, pad, i)) n++;
+        for (int i = 0; i < N; i++) if (seq(p, pad, i).trim().length() > 0) n++;
         return n;
     }
 
     /** 任意端口绑过任何一条，决定原生端要不要带 MACRO 字段 */
-    public static boolean any(Context c) {
-        for (int p = 0; p < PADS; p++) if (count(c, p) > 0) return true;
+    public static boolean any(Context c) { return any(sp(c)); }
+
+    public static boolean any(Prefs p) {
+        for (int pad = 0; pad < PADS; pad++) if (count(p, pad) > 0) return true;
         return false;
     }
 
     /** 上次在弹层里翻到哪一组，下次打开还站这一组，不用每次都从「通用」找起 */
-    public static int lastGame(Context c) {
-        int g = sp(c).getInt("lastGame", 0);
+    public static int lastGame(Context c) { return lastGame(sp(c)); }
+
+    public static int lastGame(Prefs p) {
+        int g = p.getInt("lastGame", 0);
         return g < 0 || g >= GAMES.length ? 0 : g;
     }
 
-    public static void setLastGame(Context c, int g) {
-        if (g < 0 || g >= GAMES.length) return;
-        sp(c).edit().putInt("lastGame", g).apply();
+    public static void setLastGame(Context c, int g) { setLastGame(sp(c), g); }
+
+    public static void setLastGame(Prefs p, int g) {
+        if (g < 0) return;
+        if (g >= GAMES.length) return;
+        p.edit().putInt("lastGame", g).apply();
     }
 
     public static List<String[]> presetsOf(String game) {
@@ -290,18 +315,21 @@ public class MacroStore {
         List<Step> out = new ArrayList<>();
         if (seq == null) return out;
         if (seq.indexOf('|') >= 0) return parseFrames(seq);
-        String s = seq.replace(" +", "+").replace("+ ", "+").trim();
+        /* "A + B" 与 "A+B" 是一个意思：手写时常在 + 两边带空格，
+           不折叠就会被拆成两步（A 一步、B 一步），同一帧同时按变成了先后按 */
+        String s = seq.replaceAll("\\s*\\+\\s*", "+").trim();
         if (s.length() == 0) return out;
         String[] parts = s.split("[\\s,，、;；]+");
         boolean anyExplicit = false;
         for (String p : parts) {
-            if (p.length() == 0 || p.equals("+")) continue;
             /* 这一步按多久：写在符号后面，比如 ↑+✕@25（420 毫秒后才吃下一段） */
             int explicit = -1;
             int at = p.lastIndexOf('@');
             if (at > 0) {
                 try { explicit = Integer.parseInt(p.substring(at + 1).trim()); } catch (Exception ignored) { }
-                if (explicit > 0) p = p.substring(0, at);
+                /* @ 后面不管读没读出数字，这一段都要切掉：@0 只是没写节奏，
+                   留着 "@0" 会让这一步认不出符号，动作被静默丢掉 */
+                p = p.substring(0, at);
             }
             int hx = 0, hy = 0, bits = 0;
             String[] sub = p.split("\\+");
@@ -341,7 +369,7 @@ public class MacroStore {
             char c = s.charAt(i);
             if (c == '_') {
                 int j = i + 1, n = 0;
-                while (j < s.length() && s.charAt(j) >= '0' && s.charAt(j) <= '9') {
+                while (j < s.length() && Character.isDigit(s.charAt(j))) {
                     n = n * 10 + (s.charAt(j) - '0');
                     j++;
                 }

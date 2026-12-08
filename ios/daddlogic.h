@@ -1,0 +1,102 @@
+/* What a received datagram is, and whether it goes on to rdmfi + DsiPad.
+   Shared by the device daemon (ios/dsipadd/dsipadd.c) and the desktop harness
+   (ios/test/fakeipad.c), so the whitelist has exactly one definition: a token the
+   daemon drops is dropped by the harness too, and the loopback suite sees it.
+
+   Pure: no sockets, no time, no logging. Both hosts compile this file. */
+#ifndef DADDLOGIC_H
+#define DADDLOGIC_H
+
+#include <stdio.h>
+#include <string.h>
+
+enum {
+    D_IGNORE = 0,   /* PING, STATUS, WHOAMI answers: never forwarded */
+    D_DS4P,
+    D_NAME,
+    D_ID,
+    D_MOVED,
+    D_FORGET,
+    D_GONE,         /* the phone muted a slot: the card has to leave the screen */
+    D_MTRIG,
+    D_OPEN,         /* control packet, stops at the daemon */
+    D_WHOAMI        /* the phone scans the subnet and asks "who is this" */
+};
+
+typedef struct {
+    int kind;
+    int port;       /* D_DS4P only: slot on the wire, -1 when unreadable or not 0..3 */
+} d_msg;
+
+static inline const char *d_kind_name(int kind) {
+    switch (kind) {
+        case D_DS4P:   return "DS4P";
+        case D_NAME:   return "NAME";
+        case D_ID:     return "ID";
+        case D_MOVED:  return "MOVED";
+        case D_FORGET: return "FORGET";
+        case D_GONE:   return "GONE";
+        case D_MTRIG:  return "MTRIG";
+        case D_OPEN:   return "OPEN";
+        case D_WHOAMI: return "WHOAMI";
+        default:       return "IGNORE";
+    }
+}
+
+/* A prefix matches only when something follows it: a bare "ID " carries no payload. */
+static inline int d_starts(const char *b, size_t n, const char *lit) {
+    size_t l = strlen(lit);
+    return n > l && memcmp(b, lit, l) == 0;
+}
+
+static inline d_msg d_classify(const char *b, size_t n) {
+    d_msg m;
+    m.kind = D_IGNORE;
+    m.port = -1;
+    if (d_starts(b, n, "WHOAMI")) { m.kind = D_WHOAMI; return m; }
+    if (d_starts(b, n, "OPEN "))  { m.kind = D_OPEN;   return m; }
+    if (d_starts(b, n, "DS4P "))       m.kind = D_DS4P;
+    else if (d_starts(b, n, "NAME "))  m.kind = D_NAME;
+    else if (d_starts(b, n, "MOVED ")) m.kind = D_MOVED;
+    else if (d_starts(b, n, "ID "))    m.kind = D_ID;
+    else if (d_starts(b, n, "FORGET "))m.kind = D_FORGET;
+    else if (d_starts(b, n, "GONE "))  m.kind = D_GONE;
+    else if (d_starts(b, n, "MTRIG ")) m.kind = D_MTRIG;
+    else return m;
+    if (m.kind == D_DS4P) {
+        int p = -1;
+        if (sscanf(b, "DS4P %d", &p) == 1 && p >= 0 && p < 4) m.port = p;
+    }
+    return m;
+}
+
+/* Everything except the two control packets and IGNORE reaches both local ports. */
+static inline int d_forward(int kind) {
+    return kind == D_DS4P || kind == D_NAME || kind == D_ID || kind == D_MOVED
+        || kind == D_FORGET || kind == D_GONE || kind == D_MTRIG;
+}
+
+/* The daemon asks each pad "are you there" every 500 ms and expects "PONG <slot>".
+   A PONG that names another slot is a late answer from a pad that moved ports, and
+   using it would paint the HUD with the wrong pad's latency. */
+static inline int d_pong_port(const char *b, size_t n) {
+    if (!d_starts(b, n, "PONG ")) return -1;
+    int p = -1;
+    return sscanf(b, "PONG %d", &p) == 1 ? p : -1;
+}
+
+/* One number for a human to read, not a distribution: the newest sample gets 30%. */
+static inline double d_rtt_update(double prev, double ms) {
+    return prev > 0 ? prev * 0.7 + ms * 0.3 : ms;
+}
+
+/* The UI needs the real source address: by the time a packet reaches DsiPad it has
+   come from 127.0.0.1 and the latency figure would be meaningless. */
+static inline int d_mirror(char *out, size_t cap, const char *ip, const char *b, size_t n) {
+    int hl = snprintf(out, cap, "@%s#", ip);
+    if (hl <= 0 || (size_t)hl + n > cap) return -1;
+    memcpy(out + hl, b, n);
+    return hl + (int)n;
+}
+
+#endif

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Device UI suite: install what changed, run the androidTest cases with `am instrument`,
-merge the results into Allure.
+and write the same `test-results/v1` records the other suites write.
 
 Real phone only — OPPO R17 Pro, model PBDM00, ColorOS V7.1 (Android 10). Emulators use
 `gradlew :app:connectedDebugAndroidTest` instead.
@@ -38,18 +38,23 @@ import shutil
 import subprocess
 import sys
 import time
-import uuid
 from pathlib import Path
+
+import testresults
 
 ROOT = Path(__file__).resolve().parent.parent      # repository root
 ANDROID = ROOT / "android"
-ALLURE_OUT = ANDROID / "out" / "allure-results"
+RESULTS_OUT = ROOT / "out" / "test-results"
 SRC = ANDROID / "app" / "appTest" / "java" / "com" / "jamlee" / "ds4ipad" / "ui"
 
 # What `am instrument` starts; the package halves are the test APK and its runner.
 RUNNER = "com.jamlee.ds4ipad.test/androidx.test.runner.AndroidJUnitRunner"
 
-# Class name -> Allure feature label, kept in step with the @Feature values in the Java cases.
+# Which machine the cases run on, written into every record as a label. Filled in by main() once
+# the device is known; the fallback only keeps a malformed run from crashing the report.
+HOST = "android"
+
+# Class name -> feature label, kept in step with the @Feature values in the Java cases.
 FEATURES = {
     "MainScreenTest": "Home and settings",
     "MapScreenTest": "Key mapping",
@@ -140,13 +145,55 @@ def adb(sdk, *args, timeout=60):
     # Pushing a 1.4 MB APK over wireless adb measured 3 minutes on this phone, so callers
     # that install must pass a generous timeout.
     exe = sdk / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb")
-    return subprocess.run([str(exe)] + list(args), capture_output=True, text=True, timeout=timeout)
+    # ANDROID_SERIAL: this suite shares the adb server with the emulator lab, and once an AVD is
+    # left connected every bare `adb shell` fails with "more than one device" — which used to show
+    # up as "phone model unknown". Pick the target once, then let adb use it everywhere.
+    env = dict(os.environ)
+    if TARGET.get("serial"):
+        env["ANDROID_SERIAL"] = TARGET["serial"]
+    return subprocess.run([str(exe)] + list(args), capture_output=True, text=True, timeout=timeout,
+                          env=env)
+
+
+# Serial of the phone under test, filled by pick_target(). Empty means "whatever adb defaults to".
+TARGET = {}
 
 
 def devices(sdk):
     r = adb(sdk, "devices")
     return [ln.split("\t")[0] for ln in (r.stdout or "").splitlines()[1:]
             if ln.strip().endswith("device")]
+
+
+def _getprop(sdk, dev, key):
+    r = subprocess.run([str(sdk / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb")),
+                        "-s", dev, "shell", "getprop", key],
+                       capture_output=True, text=True, timeout=60)
+    return (r.stdout or "").strip()
+
+
+def pick_target(sdk):
+    """Choose the phone among however many transports adb has, and return "" or a skip message.
+
+    A lab AVD stays connected after `test_emulator.py` runs; an explicit `ANDROID_SERIAL` wins,
+    then any transport whose model is not an AVD, then a lone device. Two real candidates is an
+    ask for a human, not a guess.
+    """
+    want = (os.environ.get("ANDROID_SERIAL") or "").strip()
+    have = devices(sdk)
+    if want and want in have:
+        TARGET["serial"] = want
+        return ""
+    phones = [d for d in have
+              if not (_getprop(sdk, d, "ro.product.model").startswith("sdk_")
+                      or "emulator" in _getprop(sdk, d, "ro.product.model").lower())]
+    if len(phones) == 1:
+        TARGET["serial"] = phones[0]
+        return ""
+    if not phones:
+        return "device environment absent: no phone on adb (%d transport(s), none of them a phone)" % len(have)
+    return ("device environment absent: %d phones on adb (%s); set ANDROID_SERIAL to choose one"
+            % (len(phones), ", ".join(phones)))
 
 
 # The only build the install automation knows: its labels, its component names and its button
@@ -165,6 +212,30 @@ def rom(sdk):
     """`ro.build.version.opporom` of the attached phone, or "" when it cannot be read."""
     r = adb(sdk, "shell", "getprop", "ro.build.version.opporom")
     return (r.stdout or "").strip()
+
+
+def serial(sdk):
+    """adb serial of the device in use: the LAN address on a wireless link, else USB id."""
+    return (adb(sdk, "get-serialno").stdout or "").strip()
+
+
+def android_release(sdk):
+    """Android release of the attached device, e.g. "10 (API 29)", or "" when unreadable.
+
+    Read off the device, not off a config line: the same suite runs against 10, 12, 13, 14 and the
+    lab AVDs, and a report that only says "the phone" cannot be compared with the one before it.
+    """
+    rel = (adb(sdk, "shell", "getprop", "ro.build.version.release").stdout or "").strip()
+    api = (adb(sdk, "shell", "getprop", "ro.build.version.sdk").stdout or "").strip()
+    if not rel:
+        return ""
+    return "%s (API %s)" % (rel, api) if api else rel
+
+
+def host_label(sdk):
+    """One line naming the machine a case ran on; used as the host label and the environment row."""
+    m, rel, ser = model(sdk), android_release(sdk), serial(sdk)
+    return " / ".join(x for x in (m or "android", rel, ser) if x)
 
 
 def unsupported(sdk):
@@ -243,14 +314,6 @@ def locked(sdk):
     r = adb(sdk, "shell", "dumpsys", "window")
     txt = r.stdout or ""
     return "isStatusBarKeyguard=true" in txt or "mDreamingLockscreen=true" in txt
-
-
-def top_activity(sdk):
-    r = adb(sdk, "shell", "dumpsys", "activity", "activities")
-    for ln in (r.stdout or "").splitlines():
-        if "mResumedActivity" in ln:
-            return ln.strip()
-    return ""
 
 
 def screen_text(sdk):
@@ -557,62 +620,29 @@ def doc_of(class_name, method_name):
     return "".join(parts).replace('\\"', '"').replace("\\n", "\n")
 
 
-def write_allure(cases, run_start):
-    ALLURE_OUT.mkdir(parents=True, exist_ok=True)
-    # The uuid comes from "class.method", so re-running the same suite overwrites its own
-    # result files instead of piling up copies.
-    ids = {}
+def write_results(cases):
+    """One JSONL record per instrumentation case, in the shared result model."""
+    rows = []
     for c in cases:
-        rid = str(uuid.uuid5(uuid.NAMESPACE_URL, "ds4ipad.ui/%s.%s" % (c["class"], c["name"])))
-        ids[rid] = c
-    # Drop device results left over from a previous run (renamed case, deleted class).
-    for old in ALLURE_OUT.glob("*-result.json"):
-        if old.stem[:-len("-result")] in ids:
-            continue
-        try:
-            body = json.loads(old.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-        if any(l.get("name") == "epic" and l.get("value") == "Device UI"
-               for l in body.get("labels") or []):
-            old.unlink(missing_ok=True)
-
-    for i, (rid, c) in enumerate(ids.items()):
-        labels = [
-            {"name": "epic", "value": "Device UI"},
-            {"name": "feature", "value": FEATURES.get(c["class"], c["class"])},
-            {"name": "suite", "value": c["class"]},
-            {"name": "package", "value": "com.jamlee.ds4ipad.ui"},
-            {"name": "host", "value": c.get("device", "android")},
-            {"name": "framework", "value": "androidx.test + uiautomator"},
-            {"name": "language", "value": "java"},
-        ]
-        body = {
-            "uuid": rid,
-            "historyId": "%s.%s" % (c["class"], c["name"]),
-            "name": c["name"],
-            "fullName": "com.jamlee.ds4ipad.ui.%s.%s" % (c["class"], c["name"]),
-            "status": c["status"],
-            "statusDetails": {"known": False, "muted": False, "flaky": False,
-                              "message": c.get("message", "")},
-            "stage": "finished",
-            "start": int(run_start + i * 10),
-            "stop": int(run_start + i * 10 + max(1, c.get("time", 1) * 1000)),
-            "labels": labels,
-            "links": [],
-            "parameters": [],
-            "steps": [],
-            "attachments": [],
-        }
-        if c.get("description"):
-            body["description"] = c["description"]
-        (ALLURE_OUT / ("%s-result.json" % rid)).write_text(
-            json.dumps(body, ensure_ascii=False), encoding="utf-8")
-
-    env = ALLURE_OUT / "environment.properties"
-    lines = env.read_text(encoding="utf-8") if env.exists() else ""
-    if "Gate" not in lines:
-        env.write_text(lines + "Gate=pre-release\ndevice-ui=androidTest\n", encoding="utf-8")
+        cls = c["class"]
+        name = c["name"]
+        case_id = "ui:%s#%s" % (cls, name)
+        status = c.get("status") or "failed"
+        if status == "broken":
+            status = "failed"
+        if status not in ("passed", "failed", "skipped"):
+            status = "failed"
+        rows.append(testresults.record(
+            case_id, name, status=status,
+            duration_ms=int(max(1, c.get("time", 0)) * 1000),
+            layer="ui",
+            mounts=[cls, FEATURES.get(cls, cls)],
+            labels={"sub_suite": [cls], "feature": [FEATURES.get(cls, cls)]},
+            skip_reason=c.get("message") if status == "skipped" else None,
+            error=c.get("message") if status == "failed" else None,
+            title=name, description=c.get("description") or "", source="device-ui",
+        ))
+    testresults.write_jsonl(RESULTS_OUT / "device-ui.jsonl", rows)
 
 
 # INSTRUMENTATION_STATUS_CODE as AndroidJUnitRunner reports it: 1 started, 0 passed,
@@ -684,7 +714,7 @@ def parse_instrument(out):
                     "status": RESULT_STATUS.get(code, "broken"),
                     "message": (block.get("stack") or "").strip()[:500],
                     "time": max(0.1, time.time() - started.pop((cls, name), time.time())),
-                    "device": "android",
+                    "device": HOST,
                     "description": doc_of(short, name),
                 })
             block, key = {}, None
@@ -718,17 +748,22 @@ def run_instrumented(sdk, cls_fq):
         out = (r.stdout or "") + (r.stderr or "")
     finally:
         animation_scales_restore(sdk, saved)
-    (ANDROID / "out" / "ui-instrument.log").write_text(out, encoding="utf-8")
+    (ROOT / "out" / "ui-instrument.log").write_text(out, encoding="utf-8")
     return out, parse_instrument(out)
 
 
 def main(argv):
+    global HOST
     sdk = sdk_dir()
     if not sdk:
         print("Android SDK not found (set sdk in AGENTS.local.md)", file=sys.stderr)
         return 2
     if not devices(sdk):
         print("No device: nothing attached over adb (neither a pass nor a failure)")
+        return 2
+    why = pick_target(sdk)
+    if why:
+        print(why + " (neither a pass nor a failure)")
         return 2
     why = unsupported(sdk)
     if why:
@@ -748,6 +783,9 @@ def main(argv):
     if not g or not jh:
         print("Gradle or a JDK 17+ is missing, skipping the UI suite", file=sys.stderr)
         return 2
+
+    global HOST
+    HOST = host_label(sdk)
 
     env = dict(os.environ)
     env["JAVA_HOME"] = jh
@@ -821,7 +859,7 @@ def main(argv):
             print("The instrumentation produced no cases", file=sys.stderr)
         return 1
 
-    write_allure(cases, int(t0 * 1000))
+    write_results(cases)
 
     ok = sum(1 for c in cases if c["status"] == "passed")
     bad = [c for c in cases if c["status"] in ("failed", "broken")]

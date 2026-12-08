@@ -47,9 +47,6 @@ public class PadView extends View {
 
     private static final int DPAD_UP = 100, DPAD_DOWN = 101, DPAD_LEFT = 102, DPAD_RIGHT = 103;
     private static final int STICK = 200;
-    /** 绑了连招的肩键不按位发，改走这个码回调上层 */
-    private static final int MACRO_BASE = 300;
-
     private static final float DEAD = 0.12f;
 
     /* 四个面键各一个主题色：绿 / 红 / 蓝 / 紫，跟手游技能键一个路子 */
@@ -83,7 +80,6 @@ public class PadView extends View {
     private float stickHomeX, stickHomeY, stickOX, stickOY;
 
     private float dpadX, dpadY, dpadR, stickR;
-    private float zoneL, zoneT, zoneR, zoneB;
     private final RectF[] face = new RectF[4];
     private final RectF l1 = new RectF(), r1 = new RectF();
     private final RectF l2 = new RectF(), r2 = new RectF();
@@ -165,12 +161,6 @@ public class PadView extends View {
         stickHomeY = h * 0.52f;
         stickOX = stickHomeX;
         stickOY = stickHomeY;
-
-        /* 左侧整块都归操控区，摇杆按下即定位，不必点中小圆圈 */
-        zoneL = 0;
-        zoneT = h * 0.16f;
-        zoneR = w * 0.46f;
-        zoneB = h * 0.94f;
 
         dpadR = u * 0.195f;
         dpadX = w * 0.180f;
@@ -619,10 +609,6 @@ public class PadView extends View {
         if (p == null) { p = new float[2]; pointerPos.put(id, p); }
         p[0] = x;
         p[1] = y;
-    }
-
-    private static float clamp(float v, float lo, float hi) {
-        return v < lo ? lo : (v > hi ? hi : v);
     }
 
     private int hit(float x, float y) {

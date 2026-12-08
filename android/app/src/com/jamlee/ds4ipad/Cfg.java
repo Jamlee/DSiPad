@@ -1,11 +1,11 @@
 package com.jamlee.ds4ipad;
 
+import com.jamlee.ds4ipad.core.Owners;
+import com.jamlee.ds4ipad.core.Prefs;
 import com.jamlee.ds4ipad.core.Proto;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -25,12 +25,18 @@ public class Cfg {
     private static final String SP = "ds4ipad";
     private static final String IDENTITY = "0,1,2,3,4,5,6,7,8,9,10,11";
 
-    private final SharedPreferences sp;
+    private final Prefs sp;
     private final Context ctx;
 
     public Cfg(Context c) {
         ctx = c;
-        sp = c.getSharedPreferences(SP, Context.MODE_PRIVATE);
+        sp = new SpPrefs(c, SP);
+    }
+
+    /** For JVM tests: the same rules over any {@link Prefs}, no Context needed. */
+    public Cfg(Prefs p) {
+        ctx = null;
+        sp = p;
     }
 
     public String ip() { return sp.getString("ip", ""); }
@@ -41,7 +47,7 @@ public class Cfg {
     public void setIpadName(String v) { sp.edit().putString("ipadName", v == null ? "" : v).apply(); }
 
     /** 地址是否已绑定：扫描/手填界面就是没绑，这时不该往任何 iPad 推数据 */
-    public boolean isBound() { String n = ipadName(); return n != null && n.length() > 0; }
+    public boolean isBound() { return !ipadName().isEmpty(); }
 
     public int port() { return sp.getInt("port", Proto.PORT_DATA); }
     public void setPort(int v) { sp.edit().putInt("port", v).apply(); }
@@ -82,13 +88,14 @@ public class Cfg {
         if (id == null || id.isEmpty() || name == null || name.isEmpty() || id.equals(name)) return;
         setName(id, name);
         int has = portOf(id);          /* 真 id 已经有自己的端口了 */
-        SharedPreferences.Editor e = null;
+        Prefs.Batch e = null;
         for (int p = 0; p < MAXP; p++) {
             String o = owner(p);
             if (!("phys:" + name).equals(o)) continue;
             if (e == null) e = sp.edit();
-            /* 真 id 已经有位置：旧名字那条直接删掉，别让一台设备占两个端口 */
-            e.putString("own" + p, has > 0 && has != p + 1 ? "" : "phys:" + id);
+            /* 真 id 已经有位置：旧名字那条直接删掉，别让一台设备占两个端口；
+               还没有：把这条改成真 id，并记下它落在哪一位 */
+            e.putString("own" + p, has > 0 ? "" : "phys:" + id);
             if (has == 0) has = p + 1;
         }
         Set<String> off = offIds();
@@ -108,11 +115,26 @@ public class Cfg {
         sp.edit().putString("own" + p, v == null ? "" : v).apply();
     }
 
-    /** 该端口的实体手柄 id；不是实体返回 null */
-    public String physId(int p) {
-        String o = owner(p);
-        return o.startsWith("phys:") ? o.substring(5) : null;
+    /** The four slots as a table, for the pure rules in {@link Owners}. */
+    private String[] ownTable() {
+        String[] own = new String[Owners.MAXP];
+        for (int p = 0; p < Owners.MAXP; p++) own[p] = owner(p);
+        return own;
     }
+
+    /** Write back only the slots that changed, one commit. */
+    private void writeOwnTable(String[] next) {
+        Prefs.Batch e = null;
+        for (int p = 0; p < Owners.MAXP; p++) {
+            if (next[p].equals(owner(p))) continue;
+            if (e == null) e = sp.edit();
+            e.putString("own" + p, next[p]);
+        }
+        if (e != null) e.apply();
+    }
+
+    /** 该端口的实体手柄 id；不是实体返回 null */
+    public String physId(int p) { return Owners.physId(owner(p)); }
 
     /** 该端口的实体手柄显示名；不是实体返回 null */
     public String physName(int p) {
@@ -120,52 +142,26 @@ public class Cfg {
         return id == null ? null : nameOf(id);
     }
 
-    public boolean virt(int p) { return "virt".equals(owner(p)); }
+    public boolean virt(int p) { return Owners.isVirt(owner(p)); }
 
     /** 设备当前占用的端口，1..4；0 = 未分配。参数可以是 id，也可以是名字 */
     public int portOf(String idOrName) {
-        if (idOrName == null) return 0;
-        for (int p = 0; p < MAXP; p++) {
-            String id = physId(p);
-            if (id == null) continue;
-            if (id.equals(idOrName) || nameOf(id).equals(idOrName)) return p + 1;
-        }
-        return 0;
+        return Owners.portOf(ownTable(), idOrName, this::nameOf);
     }
 
     /** 把设备绑到 port（1..4）：同一 id 旧位与目标位上的旧主人一起让位，即互斥 */
     public void bind(String id, String name, int port) {
         setName(id, name);
-        String target = "phys:" + id;
-        for (int p = 0; p < MAXP; p++) {
-            if (owner(p).equals(target)) setOwner(p, "");
-        }
-        if (port >= 1 && port <= MAXP) setOwner(port - 1, target);
+        writeOwnTable(Owners.bind(ownTable(), id, port));
     }
 
     /** 老签名：只有名字时把它当 id 用（兼容老调用点） */
     public void bind(String name, int port) { bind(name, name, port); }
 
-    public int freePort() {
-        for (int p = 0; p < MAXP; p++)
-            if (owner(p).isEmpty()) return p + 1;
-        return 0;
-    }
+    public int freePort() { return Owners.freePort(ownTable()); }
 
     /** 自愈：同一台设备若占了多个端口，只留端口号最小的那个，其余清空 */
-    public void dedupeOwners() {
-        Set<String> seen = new HashSet<>();
-        SharedPreferences.Editor e = null;
-        for (int p = 0; p < MAXP; p++) {
-            String id = physId(p);
-            if (id == null) continue;
-            if (!seen.add(id)) {
-                if (e == null) e = sp.edit();
-                e.putString("own" + p, "");
-            }
-        }
-        if (e != null) e.apply();
-    }
+    public void dedupeOwners() { writeOwnTable(Owners.dedupe(ownTable())); }
 
     public void freePortOf(int port) {
         if (port >= 1 && port <= MAXP) setOwner(port - 1, "");
@@ -203,18 +199,19 @@ public class Cfg {
     public void forget(String idOrName) {
         if (idOrName == null || idOrName.length() == 0) return;
         int p = portOf(idOrName);
-        String id = p > 0 ? physId(p) : idOrName;
-        SharedPreferences.Editor e = sp.edit();
+        /* physId 吃 0 基下标，p 是 1..4 的位号 —— 差一位就会清错记录 */
+        String id = p > 0 ? physId(p - 1) : idOrName;
+        Prefs.Batch e = sp.edit();
         if (p > 0) {
             e.putString("own" + (p - 1), "");
             e.remove("map" + p);
             e.remove("mute" + p);
         }
         e.remove("nm_" + idOrName);
-        if (id != null && !id.equals(idOrName)) e.remove("nm_" + id);
+        if (!id.equals(idOrName)) e.remove("nm_" + id);
         Set<String> off = offIds();
-        boolean dirty = off.remove(idOrName);
-        if (id != null) dirty |= off.remove(id);
+        /* 名字与 id 两条老记录都要清，所以用非短路的 |，两边的 remove 都会跑 */
+        boolean dirty = off.remove(idOrName) | off.remove(id);
         if (dirty) e.putStringSet("offids", off);
         e.apply();
     }
@@ -234,9 +231,7 @@ public class Cfg {
 
     /** 虚拟手柄占的端口列表（1..4，可以多个） */
     public List<Integer> virtPorts() {
-        List<Integer> l = new ArrayList<>();
-        for (int p = 0; p < MAXP; p++) if (virt(p)) l.add(p + 1);
-        return l;
+        return Owners.virtPorts(ownTable());
     }
 
     /* ---------------- 按端口静音 ----------------

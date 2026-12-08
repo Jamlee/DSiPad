@@ -1,8 +1,8 @@
 import com.jamlee.ds4ipad.core.PadProto;
 
-import io.qameta.allure.Description;
-import io.qameta.allure.Epic;
-import io.qameta.allure.Feature;
+import com.jamlee.ds4ipad.test.Description;
+import com.jamlee.ds4ipad.test.Epic;
+import com.jamlee.ds4ipad.test.Feature;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 空包没回 STATUS —— 任何一条都会让 iPad 侧的白等到超时。
  */
 @DisplayName("iPad 协议")
-@Epic("协议")
+@Epic("单元 · 纯计算（small）")
 @Feature("iPad 报文")
 class PadProtoTest {
 
@@ -142,5 +142,15 @@ class PadProtoTest {
     @Description("null 输入取皮肤名返回 null，不抛异常。")
     void themeOfNull() {
         assertNull(PadProto.themeOf(null), "null 不许抛");
+    }
+    @Test
+    @DisplayName("只写了 PING 没带端口号，回 STATUS 不回 PONG")
+    @Description("PONG 要带回原端口号，少一个数字就填不进 dsipadd 的 sscanf 里。"
+            + "带不出端口号的 PING 就当普通探针，回一句 STATUS。")
+    void pingWithoutPortFallsBackToStatus() {
+        assertEquals(PadProto.STATUS, PadProto.reply("PING"));
+        assertEquals(PadProto.STATUS, PadProto.reply("PING "));
+        assertEquals(PadProto.PONG + "9001", PadProto.reply("PING 9001"));
+        assertNull(PadProto.reply("THEME \u8d64\u971e"));
     }
 }

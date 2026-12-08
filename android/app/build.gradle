@@ -2,6 +2,7 @@
 // instrumentation tests in appTest. The manifest and res dirs stay where they always were.
 plugins {
     id "com.android.application"
+    id "jacoco"
 }
 
 android {
@@ -69,11 +70,20 @@ android {
 
         unitTests.all { t ->
             t.useJUnitPlatform()
-            // Same result directory the Python suites and the device tests write to,
-            // so one Allure report covers all three layers.
-            t.systemProperty "allure.results.directory", new File(rootDir, "out/allure-results").absolutePath
+            // One result directory for every runner. The listener appends `junit5.jsonl`; pytest
+            // appends `pytest.jsonl`; `test/results.py` folds both into `merged.json`.
+            t.systemProperty "dsipad.results.dir", new File(rootDir, "../out/test-results").absolutePath
+            // Golden files live in test/golden, outside the Gradle project: a case has to be told
+            // where the repository root is instead of guessing from the working directory.
+            t.systemProperty "repo.root", rootProject.projectDir.parentFile.absolutePath
+            // Re-freezing a golden file is a deliberate act: -PgoldenUpdate=1 rewrites it, and the
+            // diff is the review. Not a system property, because -D goes to the build JVM only.
+            if (project.hasProperty("goldenUpdate")) t.systemProperty "golden.update", "1"
             t.testLogging { events "failed", "skipped" }
             t.failFast = false
+            // Classes the JVM cannot load (generated helpers) have no source lines; counting them
+            // only distorts the percentage.
+            t.jacoco { includeNoLocationClasses = false }
         }
     }
 
@@ -83,10 +93,10 @@ android {
 }
 
 dependencies {
-    // JVM unit tests (android/test): JUnit 5 + Allure adapter, same stack as the old hand-rolled runner.
+    // JVM unit tests (android/test): plain JUnit 5. Result metadata is written by JvmResults,
+    // a TestExecutionListener in the test source; no report adapter is on the classpath.
     testImplementation "org.junit.jupiter:junit-jupiter:5.10.2"
-    testImplementation "io.qameta.allure:allure-junit5:2.29.0"
-    testRuntimeOnly "org.junit.platform:junit-platform-launcher:1.10.2"
+    testImplementation "org.junit.platform:junit-platform-launcher:1.10.2"
 
     androidTestImplementation "junit:junit:4.13.2"
     androidTestImplementation "androidx.test:core:1.5.0"
@@ -120,3 +130,21 @@ def installApks = tasks.register("installApks", Exec) {
         }
     }
 }
+
+// Coverage for the JVM suites only. The device and UI cases run inside another process, and
+// JaCoCo cannot see across that boundary, so the number is "how much of the pure logic is
+// exercised", not "how much of the app". Reading it as the latter is how a report starts lying.
+tasks.register("jacocoTestReport", JacocoReport) {
+    dependsOn "testDebugUnitTest"
+    reports {
+        xml.required = true
+        xml.outputLocation = file("$rootDir/../out/jacoco.xml")
+        html.required = false
+        csv.required = false
+    }
+    classDirectories.setFrom(files("$buildDir/intermediates/javac/debug/compileDebugJavaWithJavac/classes"))
+    sourceDirectories.setFrom(files("src"))
+    executionData.setFrom(fileTree("$buildDir/jacoco"))
+}
+
+

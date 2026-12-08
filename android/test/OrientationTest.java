@@ -1,6 +1,6 @@
-import io.qameta.allure.Description;
-import io.qameta.allure.Epic;
-import io.qameta.allure.Feature;
+import com.jamlee.ds4ipad.test.Description;
+import com.jamlee.ds4ipad.test.Epic;
+import com.jamlee.ds4ipad.test.Feature;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * check reads the manifest itself rather than trusting that nobody edited it back.
  */
 @DisplayName("横竖屏：手柄页横、列表页竖")
-@Epic("界面")
+@Epic("单元 · 纯计算（small）")
 @Feature("窗口与系统栏")
 class OrientationTest {
 

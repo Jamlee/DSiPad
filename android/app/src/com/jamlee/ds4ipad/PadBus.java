@@ -1,6 +1,7 @@
 package com.jamlee.ds4ipad;
 
 import com.jamlee.ds4ipad.core.Proto;
+import com.jamlee.ds4ipad.core.Route;
 
 import android.content.Context;
 import android.view.KeyEvent;
@@ -32,6 +33,10 @@ public class PadBus {
     private volatile boolean running;
     private Thread thread;
     private long[] lastName = new long[HardwarePad.MAX];
+    /** 每一路上一轮从哪个位号发过：换位时要拿它去放开旧位号，-1 = 还没发过 */
+    private final int[] lastWire = {-1, -1, -1, -1};
+    /* 屏幕手柄正占着哪几路：占着就让出，免得实体手柄与它抢同一个位号 */
+    private final boolean[] virtHeld = new boolean[HardwarePad.MAX];
     /* PS / Xbox 键现在是开关（iPad 上开 RA 或退回界面），同一次按下被两条路各送一遍
        就等于开了又立刻关。窗口放到 400ms：正常连按两次不会这么快，重复投递一定在里面。 */
     private final com.jamlee.ds4ipad.core.KeyDeduper modeDedup =
@@ -45,6 +50,11 @@ public class PadBus {
 
     public HardwarePad.Slot slot(int i) { return slots[i]; }
 
+    /** 这台机有没有被认下来。不缓存：重设之后下一个包就该停，慢一拍都是发给别人的 iPad。 */
+    private boolean paired() {
+        return ctx != null && new Cfg(ctx).isBound();
+    }
+
     /** BridgeService 起来时叫一次，幂等 */
     public synchronized void start(Context c) {
         ctx = c.getApplicationContext();
@@ -57,12 +67,108 @@ public class PadBus {
         }, "pad-bus");
         thread.start();
         startPingResponder();
+        startHello();
+    }
+
+    /* 报到：iPad 重启后设备表是空的，本机不发数据包它就不知道该往哪台手机发 THEME，
+       换肤就永远到不了。5 秒一句 HELLO，iPad 按来源地址登记 IP */
+    private void startHello() {
+        hello = new com.jamlee.ds4ipad.core.HelloBeacon(udp, android.os.Build.MODEL);
+        new Thread(new Runnable() {
+            public void run() {
+                while (running) {
+                    hello.beat(android.os.SystemClock.elapsedRealtime());
+                    try { Thread.sleep(1000); } catch (InterruptedException ignored) { }
+                }
+            }
+        }, "pad-hello").start();
     }
 
     /* iPad 每 0.5 秒往数据口打一发 "PING" 测延迟，就等一句回包。
        以前这活儿是 ds4net 干的，现在转发器不常驻了，得由 App 自己应，
        否则 iPad 上永远显示「延时 —」。 */
     private volatile boolean pingOn;
+    /* 回包和收包共用一个 socket：iPad 只会把 THEME <key> 回给问话的那个源端口，
+       另起一个 socket 发问，答案就落到没人收的端口上 */
+    private volatile DatagramSocket pingSock;
+
+    /** 收到一个包之后要发生什么，与 socket、Activity 无关：测试拿假实现直接驱动这里。 */
+    public interface Sink {
+        void theme(String key);
+        void forget(String id);
+    }
+
+    /*
+     * 真正往网络上发的唯一出口。socket 与目标地址随时可能被 reaim() 换掉，所以每次现取，
+     * 不在外面缓存一份——缓存的那份一换 IP 就朝旧地址发，iPad 上明明在线却一张卡都不长。
+     */
+    private final com.jamlee.ds4ipad.core.Transport udp =
+            new com.jamlee.ds4ipad.core.Transport() {
+                public boolean send(String text, int port) {
+                    if (text == null) return false;
+                    DatagramSocket sk = sock;
+                    InetAddress d = dst;
+                    if (!Route.bound(sk != null, d != null, paired())) return false;
+                    try {
+                        byte[] b = text.getBytes("UTF-8");
+                        sk.send(new DatagramPacket(b, b.length, d, port));
+                        return true;
+                    } catch (Exception e) {
+                        android.util.Log.w("DSiPad", "send failed: " + e);
+                        return false;
+                    }
+                }
+            };
+
+    /** 报到：5 秒一条 HELLO。行为和间隔都在 core 里，这里只给一拍一次的机会。 */
+    private com.jamlee.ds4ipad.core.HelloBeacon hello;
+
+    private final Sink sink = new Sink() {
+        public void theme(String key) {
+            /* iPad 换了皮肤：本机跟着换，不回包（回了会被它当成探针应答） */
+            android.util.Log.i("DSiPad", "THEME <- " + key);
+            MainActivity.onRemoteTheme(key);
+        }
+        public void forget(String id) {
+            /* iPad 删了这台设备：本机把端口绑定与按键映射一起忘掉 */
+            MainActivity.onRemoteForgot(id);
+        }
+    };
+
+    /**
+     * One incoming datagram, decided without a socket: THEME and FORGET become Sink calls, PING and
+     * everything else produce a reply line. Returns null when nothing should be sent back.
+     */
+    public static String onPacket(String txt, Sink sink) {
+        String theme = com.jamlee.ds4ipad.core.PadProto.themeOf(txt);
+        if (theme != null) { sink.theme(theme); return null; }
+        if (txt != null && txt.startsWith("FORGET ")) {
+            sink.forget(txt.substring(7).trim());
+            return null;
+        }
+        return com.jamlee.ds4ipad.core.PadProto.reply(txt);
+    }
+
+    /** 回到前台先问一次 iPad 当前皮肤：换肤发生时本机要是在后台，那一条就丢了 */
+    public void requestTheme() {
+        final DatagramSocket s = pingSock;
+        final InetAddress d = dst;
+        if (s == null || d == null) return;
+        /* UDP 发送也要离开主线程：Android 把任何 socket 写都算网络操作 */
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    byte[] b = "THEME?".getBytes("UTF-8");
+                    /* 问 App 层（9009），不是 9000：9000 是守护进程，它不认识 THEME? */
+                    s.send(new DatagramPacket(b, b.length, d, com.jamlee.ds4ipad.core.Proto.PORT_APP));
+                    android.util.Log.i("DSiPad", "THEME? asked");
+                } catch (Throwable t) {
+                    android.util.Log.i("DSiPad", "THEME? failed " + t);
+                }
+            }
+        }, "theme-ask").start();
+    }
+
     private void startPingResponder() {
         if (pingOn) return;
         pingOn = true;
@@ -74,32 +180,23 @@ public class PadBus {
                     try {
                         /* 端口改动后要重新绑：iPad 探针发到新口，老 socket 收不到就成了「延时 —」 */
                         if (s != null && boundPort != udpPort) { try { s.close(); } catch (Throwable ignored) { } s = null; }
-                        if (s == null) { s = new DatagramSocket(udpPort); boundPort = udpPort; }
+                        if (s == null) { s = new DatagramSocket(udpPort); boundPort = udpPort; pingSock = s; }
                         byte[] b = new byte[64];
                         DatagramPacket p = new DatagramPacket(b, b.length);
                         s.receive(p);
                         String txt = new String(b, 0, p.getLength(), "UTF-8");
-                        String theme = com.jamlee.ds4ipad.core.PadProto.themeOf(txt);
-                        if (theme != null) {
-                            /* iPad 换了皮肤：本机跟着换，不回包（回了会被它当成探针应答） */
-                            MainActivity.onRemoteTheme(theme);
-                            continue;
-                        }
-                        if (txt.startsWith("FORGET ")) {
-                            /* iPad 删了这台设备：本机把端口绑定与按键映射一起忘掉，不回包 */
-                            MainActivity.onRemoteForgot(txt.substring(7).trim());
-                            continue;
-                        }
-                        String rep = com.jamlee.ds4ipad.core.PadProto.reply(txt);
+                        String rep = onPacket(txt, sink);
+                        if (rep == null) continue;   /* 这个包不需要回 */
                         byte[] r = rep.getBytes("UTF-8");
                         s.send(new DatagramPacket(r, r.length, p.getAddress(), p.getPort()));
                     } catch (Throwable t) {
                         try { if (s != null) s.close(); } catch (Throwable ignored) { }
                         s = null;
+                        pingSock = null;
                         try { Thread.sleep(2000); } catch (InterruptedException ignored) { }
                     }
                 }
-                try { if (s != null) s.close(); } catch (Throwable ignored) { }
+                pingSock = null;
             }
         }, "pad-ping").start();
     }
@@ -271,11 +368,15 @@ public class PadBus {
     /* ---------------- 连招 ---------------- */
 
     /** 整张帧表打成一个包交给 iPad，由它按本机时钟重放 */
-    public void trigger(int port, int slot, boolean flip) {
+    /**
+     * 打这一格的连招。{@code live} 是总线槽号，连招表按卡片上的位号存，所以先换位号再查表：
+     * 只按槽号查，把这一路挪到 P3 之后放出来的还是 P1 那张表。
+     */
+    public void trigger(int live, int slot, boolean flip) {
         if (ctx == null) return;
-        DatagramSocket s = sock;
-        InetAddress d = dst;
-        if (s == null || d == null) return;
+        if (!Route.bound(sock != null, dst != null, paired())) return;
+        int port = shownPort(live, slots[live]);
+        if (port == com.jamlee.ds4ipad.core.SlotPort.MUTED) return;
         String seqStr = MacroStore.seq(ctx, port, slot);
         java.util.List<MacroStore.Step> steps = MacroStore.parse(seqStr);
         if (steps.isEmpty()) return;
@@ -289,11 +390,9 @@ public class PadBus {
         }
         String pkt = com.jamlee.ds4ipad.core.MacroWire.packet(port, frames, flip);
         if (pkt == null) return;
-        try {
-            byte[] out = pkt.getBytes("UTF-8");
-            s.send(new DatagramPacket(out, out.length, d, udpPort));
-            s.send(new DatagramPacket(out, out.length, d, udpPort));
-        } catch (Exception ignored) { }
+        /* 连招整表发两遍：UDP 丢一个包，iPad 上这一套连招就断在半截 */
+        udp.send(pkt, udpPort);
+        udp.send(pkt, udpPort);
     }
 
     /* ---------------- 发送 ---------------- */
@@ -376,8 +475,6 @@ public class PadBus {
         }
         close();
     }
-
-    private int dbgScan = 0;
 
     /**
      * 设置里换了 iPad 地址（重扫绑到另一台、或者 iPad 换了 IP 再扫一次）就换 socket。
@@ -472,19 +569,11 @@ public class PadBus {
         if (key == null) return;
         new Thread(new Runnable() {
             public void run() {
-                DatagramSocket sk = sock;
-                InetAddress d = dst;
-                if (sk == null || d == null) {
+                if (!udp.send(Proto.TOK_THEME + key, Proto.PORT_APP)) {
                     android.util.Log.w("DSiPad", "theme skip: socket not ready");
                     return;
                 }
-                try {
-                    byte[] b = (Proto.TOK_THEME + key).getBytes("UTF-8");
-                    sk.send(new DatagramPacket(b, b.length, d, Proto.PORT_APP));
-                    android.util.Log.i("DSiPad", "theme -> ipad " + key);
-                } catch (Exception e) {
-                    android.util.Log.w("DSiPad", "theme send failed: " + e);
-                }
+                android.util.Log.i("DSiPad", "theme -> ipad " + key);
             }
         }, "pad-theme").start();
     }
@@ -493,68 +582,54 @@ public class PadBus {
         返回 false = 还没连上 iPad */
     public boolean openApp(final String what) {
         if (what == null) return false;
-        final DatagramSocket sk = sock;
-        final InetAddress d = dst;
-        if (sk == null || d == null) return false;
+        if (!Route.bound(sock != null, dst != null, paired())) return false;
         new Thread(new Runnable() {
             public void run() {
-                try {
-                    byte[] b = (Proto.TOK_OPEN + what).getBytes("UTF-8");
-                    sk.send(new DatagramPacket(b, b.length, d, Proto.PORT_DATA));
-                    android.util.Log.i("DSiPad", "open -> ipad " + what);
-                } catch (Exception e) {
-                    android.util.Log.w("DSiPad", "open send failed: " + e);
+                if (!udp.send(Proto.TOK_OPEN + what, Proto.PORT_DATA)) {
+                    android.util.Log.w("DSiPad", "open send failed");
+                    return;
                 }
+                android.util.Log.i("DSiPad", "open -> ipad " + what);
             }
         }, "pad-open").start();
         return true;
     }
 
-    private void send(int port) {
-        HardwarePad.Slot s = slots[port];
+    private void send(int slot) {
+        HardwarePad.Slot s = slots[slot];
         if (!s.occupied || ctx == null) return;
         DatagramSocket sk = sock;
         InetAddress d = dst;
-        if (sk == null || d == null) return;
+        if (!Route.bound(sk != null, d != null, paired())) return;
         /* 屏幕虚拟手柄占着这个端口时让出来，免得两份包互相顶 */
-        if (VirtualPadActivity.open.containsKey(port)) return;
+        if (virtHeld[slot]) return;
+        /* 卡片上写的那个位号才是包里的位号；P空 就一条都不发 */
+        int port = shownPort(slot, s);
+        /* 换位（或置空）时先把旧位号放掉：iPad 那边一个位号就是一只手柄，
+           不说这一句，旧位号会留一只永远不走的幽灵，界面上就是两个「未接」 */
+        int gone = com.jamlee.ds4ipad.core.PortMove.release(lastWire[slot], port);
+        if (gone != com.jamlee.ds4ipad.core.PortMove.NONE) sendGone(gone);
+        lastWire[slot] = port;
+        if (port == com.jamlee.ds4ipad.core.SlotPort.MUTED) return;
 
         long now = System.currentTimeMillis();
-        StringBuilder sb = new StringBuilder(96);
-        /* 肩键位（4..7）是手机上的组合键，永远不带给游戏 */
-        sb.append(Integer.toHexString(s.bits & ~0xF0)).append(' ');
-        append3(sb, s.lx).append(' ');
-        append3(sb, s.ly).append(' ');
-        append3(sb, s.rx).append(' ');
-        append3(sb, s.ry).append(' ');
-        append3(sb, s.l2).append(' ');
-        append3(sb, s.r2).append(' ');
-        sb.append(s.hatX).append(' ').append(s.hatY);
-        String state = sb.toString();
+        String state = com.jamlee.ds4ipad.core.PadState.of(
+                s.bits, s.lx, s.ly, s.rx, s.ry, s.l2, s.r2, s.hatX, s.hatY);
 
+        /* 发不发由 core 里的规则定：变了立刻发，没变每 200ms 补一拍 */
         boolean changed = !state.equals(s.key);
-        boolean beat = now - s.lastSendMs >= 200;
-        if (!changed && !beat) return;
+        if (!com.jamlee.ds4ipad.core.FrameCadence.due(state, s.key, now, s.lastSendMs)) return;
 
-        StringBuilder msg = new StringBuilder(120);
-        msg.append("DS4P ").append(port).append(' ').append(seq.getAndIncrement())
-           .append(' ').append(state).append(" K");
-        try {
-            byte[] out = msg.toString().getBytes("UTF-8");
-            sk.send(new DatagramPacket(out, out.length, dst, udpPort));
-        } catch (Exception ignored) { }
+        String msg = com.jamlee.ds4ipad.core.PadFrame.packet(port, seq.getAndIncrement(), state);
+        udp.send(msg, udpPort);
 
         /* 名字与稳定 id 每 5 秒补一次：iPad 重启后也能自己长出来，卡片也不会换口就重建 */
-        if (now - lastName[port] > 5000) {
-            String nm = s.name == null || s.name.length() == 0 ? "Pad" : s.name;
-            String id = nm + "#" + s.deviceId;
-            try {
-                byte[] b1 = ("NAME " + port + " K " + nm).getBytes("UTF-8");
-                sk.send(new DatagramPacket(b1, b1.length, dst, udpPort));
-                byte[] b2 = ("ID " + port + " K " + id).getBytes("UTF-8");
-                sk.send(new DatagramPacket(b2, b2.length, dst, udpPort));
-            } catch (Exception ignored) { }
-            lastName[port] = now;
+        if (now - lastName[slot] > 5000) {
+            String nm = com.jamlee.ds4ipad.core.PadState.label(s.name);
+            String id = com.jamlee.ds4ipad.core.PadState.stableId(s.name, s.deviceId);
+            udp.send(com.jamlee.ds4ipad.core.Proto.TOK_NAME + port + " K " + nm, udpPort);
+            udp.send(com.jamlee.ds4ipad.core.Proto.TOK_ID + port + " K " + id, udpPort);
+            lastName[slot] = now;
         }
 
         s.key = state;
@@ -563,14 +638,28 @@ public class PadBus {
                 + System.identityHashCode(s) + " " + state);
     }
 
-    private static StringBuilder append3(StringBuilder sb, float v) {
-        int q = (int) (v * 1000f + (v >= 0 ? 0.5f : -0.5f));
-        if (q < 0) { sb.append('-'); q = -q; }
-        sb.append(q / 1000).append('.');
-        int r = q % 1000;
-        if (r < 100) sb.append('0');
-        if (r < 10) sb.append('0');
-        return sb.append(r);
+    /**
+     * 这一路现在从哪个位号发：卡片上那个字（{@code P1..P4}）就是答案，还没指过的跟着槽号走，
+     * {@code P空} 返回 {@link com.jamlee.ds4ipad.core.SlotPort#MUTED}。
+     */
+    private int shownPort(int slot, HardwarePad.Slot s) {
+        Cfg c = cfg();
+        int own = c == null || s.deviceId < 0 ? 0 : c.portOf("hw:" + s.deviceId);
+        int shown = com.jamlee.ds4ipad.core.SlotPort.card(slot, own);
+        boolean muted = c != null && c.muted(shown - 1);
+        return com.jamlee.ds4ipad.core.SlotPort.wire(slot, own, muted);
+    }
+
+    /** 屏幕手柄开了就让它独占这一路，关了才轮到实体手柄发。 */
+    public void setVirtHeld(int slot, boolean on) {
+        if (slot >= 0 && slot < virtHeld.length) virtHeld[slot] = on;
+    }
+
+    /** 告诉 iPad「这个位号不要了」：它会把那只假手柄断开并删掉，不留幽灵 */
+    private void sendGone(int port) {
+        if (udp.send(com.jamlee.ds4ipad.core.PadFrame.gone(port), udpPort)) {
+            android.util.Log.i("DSiPad", "padbus gone " + port);
+        }
     }
 
     private HardwarePad.Slot slotFor(int deviceId) {
@@ -634,6 +723,7 @@ public class PadBus {
         return 0;
     }
 }
+
 
 
 

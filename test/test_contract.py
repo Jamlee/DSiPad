@@ -1,6 +1,7 @@
+import pytest
 # 跨端一致性检查（静态检查）：不需要设备、不需要编译，几秒钟出结果。
 #
-#   python -m pytest test\test_contract.py --alluredir android\out\allure-results
+#   python -m pytest test\test_contract.py
 #
 # 只查「同一件事在两处是不是同一个值」。端口和协议字已经由 gen_proto.py 生成，
 # 这里不再逐个端口列清单，只验生成物没被手改、两端没漂。
@@ -11,7 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-import allure
+
+import behaviors
 
 ROOT = Path(__file__).resolve().parent.parent
 HERE = ROOT / "test"
@@ -72,33 +74,33 @@ def theme_palettes():
     return out
 
 
-@allure.epic("交付质量")
-@allure.feature("跨端一致性")
-@allure.suite("跨端一致性检查")
-@allure.title("机型名映射表生成物没被手改")
-@allure.description("标识符到机型的映射只有 devices.json 一个来源：iPad 顶栏、守护进程回报身份都读生成出来的 devices.h。这里跑生成器的 --check。")
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("机型名映射表生成物没被手改")
+@pytest.mark.description("标识符到机型的映射只有 devices.json 一个来源：iPad 顶栏、守护进程回报身份都读生成出来的 devices.h。这里跑生成器的 --check。")
 def test_机型名映射表没被手改():
     ok, out = run_check(HERE / "gen_devices.py")
     assert ok, "机型名映射生成物过期或被手改：\n" + out
 
 
-@allure.epic("交付质量")
-@allure.feature("跨端一致性")
-@allure.suite("跨端一致性检查")
-@allure.title("端口与协议字生成物没被手改")
-@allure.description("端口号与协议字只有 protocol.json 一个来源，两端代码由它生成。这里跑生成器的 --check：谁手改了生成物，两端就漂。")
-@allure.description("端口号与协议字只有 protocol.json 一个来源，两端代码由它生成。这里跑生成器的 --check：谁手改了生成物，两端就漂。")
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("端口与协议字生成物没被手改")
+@pytest.mark.description("端口号与协议字只有 protocol.json 一个来源，两端代码由它生成。这里跑生成器的 --check：谁手改了生成物，两端就漂。")
+@pytest.mark.description("端口号与协议字只有 protocol.json 一个来源，两端代码由它生成。这里跑生成器的 --check：谁手改了生成物，两端就漂。")
 def test_端口与协议字生成物没被手改():
     ok, out = run_check(HERE / "gen_proto.py")
     assert ok, "端口 / 协议字生成物过期或被手改：\n" + out
 
 
-@allure.epic("交付质量")
-@allure.feature("跨端一致性")
-@allure.suite("跨端一致性检查")
-@allure.title("主题两端齐全")
-@allure.description("安卓与 iPad 的主题清单必须一模一样，否则一端能选、另一端选不到。")
-@allure.description("安卓与 iPad 的主题清单必须一模一样，否则一端能选、另一端选不到。")
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("主题两端齐全")
+@pytest.mark.description("安卓与 iPad 的主题清单必须一模一样，否则一端能选、另一端选不到。")
+@pytest.mark.description("安卓与 iPad 的主题清单必须一模一样，否则一端能选、另一端选不到。")
 def test_主题两端齐全():
     ja = theme_keys(CFG["themes"]["android"]["file"], CFG["themes"]["android"]["pattern"])
     ip = theme_keys(CFG["themes"]["ipad"]["file"], CFG["themes"]["ipad"]["pattern"])
@@ -110,22 +112,41 @@ def test_主题两端齐全():
     assert not only_ipad, "主题只有 iPad 有：%s（安卓上选不到）" % ", ".join(only_ipad)
 
 
-@allure.epic("交付质量")
-@allure.feature("跨端一致性")
-@allure.suite("跨端一致性检查")
-@allure.title("主题图与源图一致")
-@allure.description("主题缩略图从源图生成。--check 能发现「改了源图忘了重新生成」。")
-@allure.description("主题缩略图从源图生成。--check 能发现「改了源图忘了重新生成」。")
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("主题两端顺序一致")
+@pytest.mark.description("iPad persists the picked theme as an index into its own list (DsiPad.m "
+                    "themeIdxSave, resolved through dslogic.h). The key-set check above cannot "
+                    "see a reorder: same sets, different order, and a saved index silently "
+                    "resolves to another skin after an update. Both lists must agree position "
+                    "by position, not just as sets.")
+def test_theme_order_matches_both_ends():
+    ja = theme_keys(CFG["themes"]["android"]["file"], CFG["themes"]["android"]["pattern"])
+    ip = theme_keys(CFG["themes"]["ipad"]["file"], CFG["themes"]["ipad"]["pattern"])
+    assert ja is not None and ip is not None, "theme source file missing, check themes.*.file"
+    assert ja == ip, (
+        "theme order drifted (the iPad persists an index, so a reorder silently changes the "
+        "skin a saved pick resolves to):\n  android: %s\n  ipad:    %s" % (
+            ", ".join(ja), ", ".join(ip)))
+
+
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("主题图与源图一致")
+@pytest.mark.description("主题缩略图从源图生成。--check 能发现「改了源图忘了重新生成」。")
+@pytest.mark.description("主题缩略图从源图生成。--check 能发现「改了源图忘了重新生成」。")
 def test_主题图与源图一致():
     ok, out = run_check(ROOT / "scripts" / "make_themes.py")
     assert ok, "主题图和源图对不上：\n" + out
 
 
-@allure.epic("交付质量")
-@allure.feature("跨端一致性")
-@allure.suite("跨端一致性检查")
-@allure.title("主题文字对比度达标")
-@allure.description("每一套皮肤的 text/sub/dim 三档字对着 card/card2/card3 三个面，WCAG 对比度都必须 >= 4.5。门槛在 contract.json 的 contrast.min，调门槛要写明原因。")
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("主题文字对比度达标")
+@pytest.mark.description("每一套皮肤的 text/sub/dim 三档字对着 card/card2/card3 三个面，WCAG 对比度都必须 >= 4.5。门槛在 contract.json 的 contrast.min，调门槛要写明原因。")
 def test_主题文字对比度达标():
     cfg = CFG["contrast"]
     lo = float(cfg["min"])
@@ -139,11 +160,11 @@ def test_主题文字对比度达标():
     assert not bad, "以下配色低于 %.1f，浅色主题往深了调、深色主题往亮了调：\n%s" % (lo, "\n".join(bad))
 
 
-@allure.epic("交付质量")
-@allure.feature("跨端一致性")
-@allure.suite("跨端一致性检查")
-@allure.title("强调按钮字对比度达标")
-@allure.description("主按钮是 accent→accent2 的渐变，onAccent 必须在起点、终点和中间段都 >= 4.5，否则按钮一半清楚一半糊。")
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("强调按钮字对比度达标")
+@pytest.mark.description("主按钮是 accent→accent2 的渐变，onAccent 必须在起点、终点和中间段都 >= 4.5，否则按钮一半清楚一半糊。")
 def test_强调按钮字对比度达标():
     lo = float(CFG["contrast"]["min"])
     bad = []
@@ -156,12 +177,11 @@ def test_强调按钮字对比度达标():
     assert not bad, "以下按钮字低于 %.1f：\n%s" % (lo, "\n".join(bad))
 
 
-@allure.epic("交付质量")
-@allure.feature("跨端一致性")
-@allure.suite("跨端一致性检查")
-@allure.title("版本号三处一致")
-@allure.description("manifest 的 versionName / versionCode 必须和 contract.json 对得上，版本号只有一个来源。")
-@allure.description("manifest 的 versionName / versionCode 必须和 contract.json 对得上，版本号只有一个来源。")
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("版本号三处一致")
+@pytest.mark.description("manifest 的 versionName / versionCode 必须和 contract.json 对得上，版本号只有一个来源。")
 def test_版本号三处一致():
     mf = (ROOT / CFG["version"]["manifest"]).read_text(encoding="utf-8")
     vcode = int(re.search(r'android:versionCode="(\d+)"', mf).group(1))
@@ -170,3 +190,285 @@ def test_版本号三处一致():
         "manifest 是 %s/%d，contract.json 是 %s/%s（改版本要两边一起改）" % (
             vname, vcode, CFG["version"]["name"], CFG["version"]["code"])
 
+
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("文档里的 deb 包名跟着版本号走")
+@pytest.mark.description("README 与 docs 里写出的 dsipad_<版本>_iphoneos-arm.deb 必须等于 contract.json 的版本号。"
+                    "版本一升，照抄文档里的 dpkg 命令就会去装一个根本不存在的包。")
+def test_文档里的_deb_包名跟着版本号走():
+    docs = [ROOT / "README.md", ROOT / "README.zh-CN.md"]
+    docs += sorted((ROOT / "docs").glob("*.md"))
+    pat = re.compile(r"dsipad_([0-9][^_\s]*)_iphoneos-arm\.deb")
+    stale = []
+    for p in docs:
+        if not p.exists():
+            continue
+        for m in pat.finditer(p.read_text(encoding="utf-8")):
+            if m.group(1) != CFG["version"]["name"]:
+                stale.append("%s: %s" % (p.relative_to(ROOT).as_posix(), m.group(0)))
+    assert not stale, "这些 deb 名和 contract.json 的 %s 不一致：\n%s" % (
+        CFG["version"]["name"], "\n".join(stale))
+
+
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("每条测试用例都写了人能看懂的说明")
+@pytest.mark.description("报告是用来判断「这条挂了意味着用户遇到什么」的，没说明的用例只报一个名字，"
+                    "看的人只能去读代码。所以每个 @Test 必须有 @Doc、每个 Gherkin 场景必须写"
+                    "前置与期望，说明不少于 20 个字；不够就是这条检查红。")
+def test_每条用例都写了说明():
+    MIN = 20
+    thin = []
+
+    src_dir = ROOT / "android" / "app" / "appTest" / "java" / "com" / "jamlee" / "ds4ipad" / "ui"
+    sys.path.insert(0, str(HERE))
+    import device_ui
+    for f in sorted(src_dir.glob("*.java")):
+        text = f.read_text(encoding="utf-8")
+        for m in re.finditer(r"@Test\b[\s\S]{0,400}?public\s+void\s+(\w+)\s*\(", text):
+            name = m.group(1)
+            if len(device_ui.doc_of(f.stem, name)) < MIN:
+                thin.append("%s.%s 缺 @Doc 或太短" % (f.stem, name))
+
+    for feat in sorted((HERE / "bdd" / "features").glob("*.feature")):
+        body = feat.read_text(encoding="utf-8")
+        for block in re.split(r"^\s*Scenario:", body, flags=re.M)[1:]:
+            title = block.splitlines()[0].strip()
+            text = "\n".join(block.splitlines()[1:])
+            text = text.split("Given ", 1)[0]
+            if len(text.strip()) < MIN:
+                thin.append("%s：场景「%s」没写前置与期望" % (feat.name, title))
+
+    assert not thin, "这些用例没有说明，报告里只剩一个名字：\n" + "\n".join(thin)
+
+
+
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("Gherkin 步骤没有被定义两遍")
+@pytest.mark.description(
+    "pytest-bdd 与 Cucumber 在这里不一样：Cucumber 遇到两个同 pattern 的步骤会抛"
+    " AmbiguousStepDefinitionsException，pytest-bdd 让后定义的那份静默生效。被盖住的那份就是死代码，"
+    "而它可能正是唯一按坐标点的那条——这台 ROM 的 uiautomator dump 会返回过期层级，坐标分支不是装饰。"
+    "同一函数上叠 @when 与 @then 是正常写法（一个句子既能当动作也能当断言），不算重复。")
+def test_步骤定义不重复():
+    src = (HERE / "bdd" / "conftest.py").read_text(encoding="utf-8").splitlines()
+    seen, dup = {}, []
+    for i, line in enumerate(src):
+        m = re.match(r"\s*@(?:when|then|given)\((.*)\)\s*$", line)
+        if not m:
+            continue
+        pattern, name = m.group(1), None
+        for j in range(i + 1, min(i + 5, len(src))):
+            d = re.match(r"def\s+(\w+)\(", src[j])
+            if d:
+                name = d.group(1)
+                break
+        if not name:
+            continue
+        first = seen.get(pattern)
+        if first and first[0] != name:
+            dup.append("%s：L%d 的 %s 被 L%d 的 %s 覆盖" % (pattern, first[1], first[0], i + 1, name))
+        seen[pattern] = (name, i + 1)
+    assert not dup, "同一步骤定义了两遍，前一份是死代码：\n" + "\n".join(dup)
+
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("DS4P 只有一个生产者，末尾 K/V 由同一处决定")
+@pytest.mark.description(
+    "DS4P 这一行有两个生产者（PadBus 发 K、VirtualPadActivity 发 V），末尾那个字母是 iPad 卡片"
+    "徽标写「实体」还是「屏幕」的唯一依据。以前两边各拼一份：改一边、另一边不会红，报告照样全绿。"
+    "现在整行只从 core/PadFrame 出，这条检查保证没人再在别处拼一份。")
+def test_报文只有一个生产者():
+    src = ROOT / "android" / "app" / "src" / "com" / "jamlee" / "ds4ipad"
+    bad = []
+    for f in sorted(src.rglob("*.java")):
+        if f.name == "PadFrame.java":
+            continue
+        for i, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            if '"DS4P' in line and "..." not in line:
+                bad.append("%s:%d  %s" % (f.relative_to(ROOT).as_posix(), i, line.strip()))
+    assert not bad, "DS4P 报文又有人自己拼了一份，改格式另一边不会红：\n" + "\n".join(bad)
+
+
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("守护进程白名单与手机发出的协议字一致，且只有一处定义")
+@pytest.mark.description(
+    "dsipadd 在转发前按前缀白名单过滤，没在白名单里的包直接扔掉、日志都不留。GONE 就是这么丢的："
+    "手机写着 P空、iPad 上卡片照旧。白名单写在 C 里、协议字写在 protocol.json 里，两边各改各的，"
+    "所以这条检查把两者对起来：手机可能发的每个前缀都必须在白名单里，白名单里也不许多出没人发的。")
+def test_守护进程白名单与协议字一致():
+    import json as _json
+    tokens = _json.loads((ROOT / "protocol.json").read_text(encoding="utf-8"))["tokens"]
+    forwarded = {"DS4P "} | {tokens[k]["value"] for k in ("NAME", "ID", "MOVED", "FORGET",
+                                                          "GONE", "MTRIG")}
+    # 白名单只有一个定义：ios/daddlogic.h 里的 d_classify + d_forward。
+    # 设备上的 dsipadd.c 与桌面上的 test/fakeipad.c 都编这一份，所以环回套件断言的是产品代码。
+    logic = (ROOT / "ios" / "daddlogic.h").read_text(encoding="utf-8")
+    found = set(re.findall(r'd_starts\(b, n, "([^"]+)"', logic))
+    found.discard("WHOAMI")
+    found.discard("OPEN ")
+    found.discard("PONG ")   # 返回方向：手机回答 PING，只用于算延时，不转发
+    missing = sorted(forwarded - found)
+    stale = sorted(found - forwarded)
+    assert not missing, "白名单会把这些包扔掉：%s（手机发了，iPad 那头永远收不到）" % ", ".join(missing)
+    assert not stale, "白名单里有没人发的字：%s（协议字改了名没跟着改）" % ", ".join(stale)
+
+    guard = [l for l in logic.splitlines() if "int d_forward(int kind)" in l]
+    assert guard, "找不到 d_forward 的定义，daddlogic.h 结构变了就更新这条检查"
+    body = logic[logic.index("int d_forward(int kind)"):]
+    body = body[:body.index("}")]
+    for name in sorted(found):
+        const = "D_" + name.strip().upper()
+        assert const in body, "%s 认出来了却没进 d_forward，包还是会被扔" % const
+
+    # 两处消费者都必须走这一份，谁自己又抄一遍 memcmp 就红
+    for rel in ("ios/dsipadd/dsipadd.c", "ios/test/fakeipad.c"):
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        assert "daddlogic.h" in text, "%s 没有 include daddlogic.h" % rel
+        assert "d_classify(" in text, "%s 没走 d_classify，判定又分家了" % rel
+
+
+
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("iPad 仍按末尾字母区分实体手柄与屏幕手柄")
+@pytest.mark.description(
+    "PadFrame 发 K 或 V，DsiPad.m 取报文最后一个字符当来源标记；卡片徽标写「实体」还是「屏幕」"
+    "就看它。基准文件的 K/V 两行与这里的读法必须成对存在：改了发送端没人读、改了读法没人发，"
+    "都会让徽标写错而两端各自的用例全绿。")
+def test_iPad按末尾字母认来源():
+    ios = (ROOT / "ios" / "DsiPad" / "DsiPad.m").read_text(encoding="utf-8")
+    assert "buf[blen - 1] == 'K'" in ios and "'V'" in ios, \
+        "DsiPad.m 不再按末尾 K/V 判来源，卡片徽标会写错（发送端仍发 K/V）"
+    golden = ROOT / "test" / "golden" / "pad_frame.txt"
+    assert golden.exists(), "缺 %s：PadFrame 的字节没有基准，改了不会红" % golden
+    rows = [l for l in golden.read_text(encoding="utf-8").splitlines()
+            if l and not l.startswith("#")]
+    kinds = {r.split("|")[0] for r in rows}
+    assert {"K", "V"} <= kinds, "基准里 K 与 V 都至少要有一行，否则只钉住了一半的发送路径"
+
+
+# The probe files are a contract with the test layer: a scenario that reads `renderedTheme` cannot
+# see a writer that renamed it to `paintedTheme`. Nothing else checks this pair — the ObjC side has
+# no compiler here until Xcode lands, and a renamed field fails as "None" deep inside a scenario,
+# which reads like a product bug rather than a typo.
+IPAD_STATE_FIELDS = {
+    "theme", "themeIdx", "renderedTheme", "cardGrey", "bg", "hideBg",
+    "langMode", "relay", "logCount", "zh", "devices", "phoneIps", "ts",
+}
+PHONE_STATE_FIELDS = {"theme", "themeIdx", "source", "ts"}
+# What a scenario actually reads. Every one of these has to appear in test/bdd by name; a field
+# written but never read is dead weight, and a field read but never written is a permanent None.
+SCENARIO_READS = {"theme", "bg", "langMode", "zh", "devices", "phoneIps", "relay", "logCount",
+                  "renderedTheme", "cardGrey"}
+
+
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("探针字段：写的一方、读的一方、用例读的名字三处一致")
+@pytest.mark.description(
+    "iPad 的 state.json 由 DsiPad.m 写、手机的由 Probe.java 写，两边都被 test/bdd/domain.py 按名字读。"
+    "改一个字段名而另一边没改，场景里只会读到 None，报出来像产品坏了；ObjC 在这台机器上编译不了，"
+    "所以这条静态检查是唯一会先红的地方。新增字段也必须同时改这里，免得悄悄写了一个没人读的字段。")
+def test_探针字段三处一致():
+    ios = (ROOT / "ios" / "DsiPad" / "DsiPad.m").read_text(encoding="utf-8")
+    block = ios[ios.index("NSDictionary *st = @{"):]
+    block = block[:block.index("};")]
+    ipad_written = set(re.findall(r'@"([A-Za-z][A-Za-z0-9_]*)":', block))
+    missing = sorted(IPAD_STATE_FIELDS - ipad_written)
+    extra = sorted(ipad_written - IPAD_STATE_FIELDS)
+    assert not missing, "DsiPad.m 没写这些字段了：%s（用例读的是 None，报出来像产品坏了）" % ", ".join(missing)
+    assert not extra, "DsiPad.m 多写了没人认的字段：%s（要么加进契约，要么删掉）" % ", ".join(extra)
+
+    java = (ROOT / "android" / "app" / "src" / "com" / "jamlee" / "ds4ipad" / "Probe.java"
+            ).read_text(encoding="utf-8")
+    state = java[java.index("static void theme("):java.index("static void page(")]
+    phone_written = set(re.findall(r'o\.put\("([A-Za-z][A-Za-z0-9_]*)"', state))
+    missing = sorted(PHONE_STATE_FIELDS - phone_written)
+    extra = sorted(phone_written - PHONE_STATE_FIELDS)
+    assert not missing, "Probe.java 的 state.json 少了：%s" % ", ".join(missing)
+    assert not extra, "Probe.java 的 state.json 多了没人认的字段：%s" % ", ".join(extra)
+
+    domain = (HERE / "bdd" / "domain.py").read_text(encoding="utf-8")
+    conftest = (HERE / "bdd" / "conftest.py").read_text(encoding="utf-8")
+    unread = sorted(f for f in SCENARIO_READS
+                    if '"%s"' % f not in domain and '"%s"' % f not in conftest)
+    assert not unread, ("bdd 里没按名字读这些字段：%s（写了却没人读，等于没验）"
+                        % ", ".join(unread))
+
+
+# —— 测试套件清单 ——
+# 这两条只读 test/behaviors.json，不读结果文件：结果要等所有套件跑完才齐，而契约这一步跑在
+# 前面，读到的是空目录（第一版就是这么红的）。覆盖率由 gate 在最后算，见 test/behaviors.py。
+
+@pytest.mark.title("测试套件清单：一个键只归一个套件")
+@pytest.mark.description(
+    "两个套件共用一个键时，同一批用例会同时记进两边，覆盖数被算高，而清单上看不出来。"
+    "期望：每个键只出现一次；失败会怎样：报出键和两个套件 id，把其中一边的键删掉。")
+def test_套件清单的键不重复():
+    seen, dup = {}, []
+    for b in behaviors.load()["behaviors"]:
+        for k in b.get("keys") or []:
+            if k in seen:
+                dup.append((k, seen[k], b["id"]))
+            seen[k] = b["id"]
+    assert not dup, "同一个键归了两个套件：%s" % "；".join(
+        "%s（%s 与 %s）" % (k, a, b) for k, a, b in dup)
+
+
+@pytest.mark.title("测试套件清单：字段合法，decision 只认三种")
+@pytest.mark.description(
+    "decision 写错一个字母（比如把 known-gap 当成一个值）不会报错，只会让这个未覆盖套件从「待补」"
+    "里消失，等于悄悄放行。期望：id 不重复、level 是三档之一、decision 是三值之一、"
+    "stage 只认三档、标了 accept 或 blocked 的必须写 why；失败会怎样：报出哪一条的哪个字段不对，改 JSON。")
+def test_套件清单字段合法():
+    reg = behaviors.load()["behaviors"]
+    ids = [b.get("id") for b in reg]
+    assert all(ids), "有套件没写 id：%r" % ids
+    assert len(ids) == len(set(ids)), "id 重复：%s" % ", ".join(
+        sorted({i for i in ids if ids.count(i) > 1}))
+    for b in reg:
+        assert b.get("level") in ("P0", "P1", "P2"), "%s 的 level 不是 P0/P1/P2：%r" % (
+            b.get("id"), b.get("level"))
+        assert b.get("decision") in ("test", "accept", "blocked"), (
+            "%s 的 decision 只能 test / accept / blocked，现在是 %r" % (
+                b.get("id"), b.get("decision")))
+        if b.get("stage"):
+            assert b["stage"] in behaviors.STAGE_RANK, (
+                "%s 的 stage 只能 pre-commit / pre-push / pre-release，现在是 %r" % (
+                    b.get("id"), b.get("stage")))
+        if b["decision"] != "test":
+            assert (b.get("why") or "").strip(), "%s 标了 %s 却没写原因" % (b["id"], b["decision"])
+
+
+@pytest.mark.title("套件编号：每个前缀都有定义，没有孤儿")
+@pytest.mark.description(
+    "读者看到 E2E-01 要能查到 E2E 是什么、属于哪一类，而不是靠猜。"
+    "期望：id 全是「大写前缀-两位序号」，每个前缀都在 prefixes 里有 family 和 definition，"
+    "prefixes 里也没有不挂任何套件的空条目；失败会怎样：报出没定义的前缀或空条目。")
+def test_套件编号有定义():
+    reg = behaviors.load()
+    prefixes = reg.get("prefixes") or {}
+    assert (reg.get("id_rule") or "").strip(), "behaviors.json 缺 id_rule"
+    used = set()
+    for b in reg["behaviors"]:
+        m = re.fullmatch(r"([A-Z][A-Z0-9]*)-(\d{2})", b["id"])
+        assert m, "套件 id 不是「前缀-两位序号」：%s" % b["id"]
+        prefix = m.group(1)
+        used.add(prefix)
+        assert prefix in prefixes, "套件 %s 的前缀 %s 没有定义" % (b["id"], prefix)
+        meta = prefixes[prefix]
+        assert (meta.get("family") or "").strip(), "%s 缺 family" % prefix
+        assert (meta.get("definition") or "").strip(), "%s 缺 definition" % prefix
+    orphans = sorted(set(prefixes) - used)
+    assert not orphans, "这些前缀没有套件：%s" % ", ".join(orphans)

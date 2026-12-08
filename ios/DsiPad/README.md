@@ -35,7 +35,7 @@ killall -9 DsiPad
 ## Data
 
 It only listens on `9009`, the daemon's mirror. It does not bind `9000` and does not forward to
-`rdmfi`. See [docs/protocol.md](../../docs/protocol.md), section "iPad side".
+`rdmfi`. The daemon's whitelist lives in `ios/daddlogic.h`, asserted by `test/test_fakeipad.py`.
 
 The App writes `Documents/dsipad.log`, and logs one `卡片集合 -> …` line every time the set of
 cards changes (`… -> (空)` when the last card goes away). The device has no screenshot facility, so

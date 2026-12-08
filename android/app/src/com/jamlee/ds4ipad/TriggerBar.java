@@ -8,6 +8,8 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.view.View;
 
+import com.jamlee.ds4ipad.core.TriggerScale;
+
 /**
  * One trigger travel bar, as drawn in the proposal: 7dp track in card2, fill from accentInk to
  * accent2Ink so the bar stays readable on both light and dark cards.
@@ -28,8 +30,8 @@ public class TriggerBar extends View {
     }
 
     public void set(float v) {
-        float c = Math.max(0f, Math.min(100f, v));
-        if (Math.abs(c - value) < 0.5f) return;
+        float c = TriggerScale.clampPercent(v);
+        if (!TriggerScale.moved(value, c)) return;
         value = c;
         invalidate();
     }

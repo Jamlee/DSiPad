@@ -1,8 +1,8 @@
 import com.jamlee.ds4ipad.core.MacroWire;
 
-import io.qameta.allure.Description;
-import io.qameta.allure.Epic;
-import io.qameta.allure.Feature;
+import com.jamlee.ds4ipad.test.Description;
+import com.jamlee.ds4ipad.test.Epic;
+import com.jamlee.ds4ipad.test.Feature;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 分隔符、十六进制写法都要逐条钉住。
  */
 @DisplayName("连招报文")
-@Epic("行为场景")
+@Epic("单元 · 纯计算（small）")
 @Feature("连招")
 class MacroWireTest {
 

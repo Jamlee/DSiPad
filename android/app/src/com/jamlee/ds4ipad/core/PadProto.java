@@ -33,9 +33,11 @@ public final class PadProto {
         if (raw == null) return STATUS;
         String txt = raw.trim();
         if (txt.startsWith(THEME)) return null;
-        if (txt.startsWith(PING) && txt.length() > PING.length()) {
+        if (txt.startsWith(PING)) {
             /* 端口号原样抄回去。dsipadd 用 sscanf("PONG %d") 并且要求 back == p，
-               少一个字符它就不认，于是 gRtt[p] 永远是 0 */
+               少一个字符它就不认，于是 gRtt[p] 永远是 0。
+               PING 自带尾随空格，trim 之后还能 startsWith 它的串一定比它长，所以不需要再判长度；
+               光一个 "PING" 在这里落到下面的 STATUS。 */
             return PONG + txt.substring(PING.length()).trim();
         }
         return STATUS;

@@ -1,20 +1,31 @@
 package com.jamlee.ds4ipad.ui;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 
 import androidx.test.core.app.ActivityScenario;
+import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.LargeTest;
 import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.uiautomator.By;
 import androidx.test.uiautomator.UiDevice;
+import androidx.test.uiautomator.UiObject2;
 
 import com.jamlee.ds4ipad.MainActivity;
 import com.jamlee.ds4ipad.SettingsActivity;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Pattern;
 
 import org.junit.After;
 import org.junit.Test;
@@ -60,6 +71,55 @@ public class MainScreenTest {
     }
 
     @Test
+    @Doc("卡片左下角那个 P1/P2 小按钮是换位号唯一的入口，换完卡片上写的字必须跟着变。"
+            + "这条点开它、选一个和当前不同的位号，然后要求那张卡片上出现新的字，并数一遍位号按钮没多没少。"
+            + "它守的是「界面写的位号」和「发包用的位号」是不是同一件事：以前卡片和发送两边都拿总线槽号，"
+            + "一起错，看起来正常；只改一边的话，人点完 P3 界面还写着 P1，iPad 那头也什么都没变，"
+            + "报出来就是「换 P 没反应」。没有手柄时这条自己点一次「＋ 虚拟手柄」备一张卡片，"
+            + "虚拟手柄和实体手柄走的是同一段画卡片的代码。")
+    public void 换位号后卡片上的字跟着改() {
+        sc = Screen.open(MainActivity.class);
+        Screen.mustSeeText("iPad 地址");
+        if (portChips().isEmpty()) {
+            UiObject2 add = Screen.findText("虚拟手柄", 6000);
+            assertNotNull("首页上找不到「虚拟手柄」入口，备不出一张卡片", add);
+            add.click();
+            SystemClock.sleep(1000);
+        }
+        List<UiObject2> before = portChips();
+        assertFalse("首页上一个位号按钮都没有，卡片没画出来", before.isEmpty());
+        String from = before.get(0).getText();
+        String to = "P3".equals(from) ? "P4" : "P3";
+
+        before.get(0).click();
+        UiObject2 row = Screen.findText(to, 4000);
+        assertNotNull("点位号按钮后没有出现「" + to + "」这一行", row);
+        row.click();
+        /* Wait for the panel to close, not a fixed sleep: portChips() matches every P1..P4
+           text on screen, so while the panel is still up its rows count as chips and the
+           size check below fails (or passes) for a reason that is not the code. The card
+           itself now reads the picked port, so "P1..P4 nodes == chip count" means the panel
+           is gone. awaitGone(to) would be wrong here: the picked text stays on the card. */
+        long end = SystemClock.uptimeMillis() + 4000;
+        while (portChips().size() != before.size() && SystemClock.uptimeMillis() < end) {
+            SystemClock.sleep(150);
+        }
+
+        List<UiObject2> after = portChips();
+        assertEquals("换位号后位号按钮的个数变了：换位不该多出或少掉卡片",
+                before.size(), after.size());
+        boolean seen = false;
+        for (UiObject2 c : after) if (to.equals(c.getText())) seen = true;
+        assertTrue("换到 " + to + " 之后卡片上仍然没有写 " + to + "，界面没跟着改", seen);
+    }
+
+    /** 首页上所有「P1」…「P4」文字的节点，按排版顺序；端口面板关着时它们就是卡片上的位号按钮。 */
+    private static List<UiObject2> portChips() {
+        List<UiObject2> l = Screen.device().findObjects(By.text(Pattern.compile("^P[1-4]$")));
+        return l == null ? new ArrayList<UiObject2>() : l;
+    }
+
+    @Test
     @Doc("设置页承担两件容易被忽略、但少了就没法自救的事：把界面语言换成中文或英文，"
             + "以及进入运行日志。这条进页面后确认三样东西都在——语言下拉的标签、运行日志这一行、底部的保存按钮。"
             + "缺任何一样都有具体后果：缺语言下拉，英文用户只能硬看中文；缺运行日志入口，"
@@ -92,20 +152,24 @@ public class MainScreenTest {
 
     @Test
     @Doc("这一条防的是「界面起来了但是一片空白」这种最难自查的故障。"
-            + "做法是整屏截图后每隔 7 个像素取一个颜色，看颜色种类够不够多："
-            + "真的画出卡片、标题、输入框、按钮时，颜色数量远超 3 种；"
-            + "如果整个屏幕只有背景色（或者背景加一条状态栏），颜色数量会掉到 2 到 3 种。"
-            + "它比「读某个文字在不在」更粗，但覆盖面更广：漏掉一个 addView 时文字断言可能还是过的"
-            + "（别处也有这几个字），而整屏颜色会立刻塌下来。阈值定在 3 是留了余量的，"
-            + "正常界面不会踩线。")
+            + "做法是等页面画稳后整屏截图，掐掉顶部状态栏那一条，再每隔 7 个像素取一个颜色："
+            + "真的画出卡片、标题、输入框、按钮时，App 自己那块区域颜色远超 8 种；"
+            + "只剩背景色时是 1 到 2 种。以前不掐状态栏、阈值只要 3，"
+            + "一条带图标和时钟的状态栏自己就能凑够 3 种颜色——App 整个塌成纯色也能过，"
+            + "这条检查等于没设防。它比「读某个文字在不在」更粗，但覆盖面更广："
+            + "漏掉一个 addView 时文字断言可能还是过的（别处也有这几个字），而整屏颜色会立刻塌下来。")
     public void 首页画出了内容不是纯色() {
         sc = Screen.open(MainActivity.class);
-        Bitmap b = Screen.shot();
+        Screen.mustSeeText("iPad 地址");
+        Bitmap b = Screen.shotStable();
+        /* Skip the status bar: its clock and icons alone used to satisfy the old >=3 check
+           while the app below was a single flat colour. Only the app's own area counts. */
+        int top = b.getHeight() / 12;
         java.util.HashSet<Integer> colors = new java.util.HashSet<>();
-        for (int y = 0; y < b.getHeight(); y += 7) {
+        for (int y = top; y < b.getHeight(); y += 7) {
             for (int x = 0; x < b.getWidth(); x += 7) colors.add(b.getPixel(x, y));
         }
-        assertTrue("截图只有 " + colors.size() + " 种颜色，界面多半是空白的", colors.size() >= 3);
+        assertTrue("App 区域只有 " + colors.size() + " 种颜色，界面多半是空白的", colors.size() >= 8);
     }
 
     @Test
@@ -118,6 +182,7 @@ public class MainScreenTest {
             + "判据只看文字：这层提示条和状态机是同一份代码驱动的，文字对不上就说明状态机没走到。")
     public void 下拉过阈值松手会重新扫描() {
         sc = Screen.open(MainActivity.class);
+        awaitListReady();
         UiDevice d = Screen.device();
 
         long down = dragToThreshold(d);
@@ -141,6 +206,7 @@ public class MainScreenTest {
             + "判据是第二次拖动时「松开重新扫描」必须再出现一次——它出现就说明 capture 又接住了手势。")
     public void 松手扫完还能再拉一次() {
         sc = Screen.open(MainActivity.class);
+        awaitListReady();
         UiDevice d = Screen.device();
 
         lift(d, dragToThreshold(d));
@@ -151,6 +217,61 @@ public class MainScreenTest {
         assertTrue("第二次下拉没有出现「松开重新扫描」，刷新之后手势没重新武装",
                 Screen.findText("松开重新扫描", 3000) != null);
         lift(d, again);
+    }
+
+    /**
+     * 等手柄列表真正布好再动手。
+     *
+     * 下拉刷的是手柄列表，不是 iPad：所以要等的是列表本体的标记——没有手柄时那句「还没有手柄」，
+     * 有手柄时那行「实体手柄」。等「iPad 地址」只说明上面那张网络卡画出来了，下面这段列表还可能是空的。
+     * 注入的 DOWN 走窗口派发：列表还没挂上时按下去没有接收者，整串拖动被丢掉，报出来却是「手势没被接住」。
+     */
+    private void awaitListReady() {
+        /* 刚装完包的机器上首页一起来就压一层「需要打开无障碍」的对话框（卸载重装会把无障碍授权一起清掉），
+           整棵可见树只剩它自己，列表自然读不到；不点掉这条会报成「列表没画出来」。 */
+        Screen.dismissFirstRunTip();
+        /* 判据看视图本身，不看文字：列表里有一张卡时「还没有手柄」不出现，接的是屏幕手柄时
+           「实体手柄」也不出现——按文字判会在「只剩一张虚拟手柄卡」的机器上误报没画出来。 */
+        long end = SystemClock.uptimeMillis() + 8000;
+        while (SystemClock.uptimeMillis() < end && !Screen.listLaidOut(sc)) {
+            SystemClock.sleep(200);
+        }
+        assertTrue("首页的手柄列表没画出来（列表容器没挂上，或还没排版）", Screen.listLaidOut(sc));
+        SystemClock.sleep(400);
+    }
+
+    @Test
+    @Doc("无障碍没开是最常见的一种「装好了但不工作」：熄屏、切后台之后手柄就断了，"
+            + "而首页看起来一切正常，人只会怀疑手柄或者 iPad。这条把那个前提摆出来——关掉无障碍服务、"
+            + "清掉「已经提醒过」的标记，再冷启动首页——要求提示必须出现，并且带着「去打开」这个自救入口；"
+            + "点「稍后」之后首页必须照常可用（「iPad 地址」读得到）。"
+            + "前半条防的是提示被某次改动顺手删掉、或者判断条件写反（服务明明关着也不提示）；"
+            + "后半条防的是提示框关不掉、把整个首页挡住，那等于用提示把人锁在门外。")
+    public void 无障碍没开时会提示一次且还能用() throws Exception {
+        UiDevice d = Screen.device();
+        Context c = ApplicationProvider.getApplicationContext();
+        String before = shell(d, "settings get secure enabled_accessibility_services").trim();
+        /* 「同一个版本只提示一次」的标记存在 App 自己的 prefs 里；不清掉的话装过一遍之后就再也看不到提示 */
+        c.getSharedPreferences("dsipad.ui", Context.MODE_PRIVATE).edit().remove("accAsked").apply();
+        shell(d, "settings put secure enabled_accessibility_services null");
+        try {
+            sc = Screen.open(MainActivity.class);
+            assertNotNull("无障碍关着，首页却没有提示打开",
+                    Screen.findText("去打开", 8000));
+            Screen.findText("稍后", 3000).click();
+            Screen.mustSeeText("iPad 地址");
+        } finally {
+            shell(d, "settings put secure enabled_accessibility_services " + (before.isEmpty() ? "null" : before));
+        }
+    }
+
+    /** 跑一条 shell，返回 stdout；设备侧没有 root，settings 是 shell 用户能改的那几个之一。 */
+    private static String shell(UiDevice d, String cmd) {
+        try {
+            return d.executeShellCommand(cmd);
+        } catch (java.io.IOException e) {
+            throw new AssertionError("adb shell 失败：" + cmd + " — " + e);
+        }
     }
 
     /**

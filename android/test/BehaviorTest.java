@@ -2,12 +2,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.jamlee.ds4ipad.core.KeyDeduper;
 import com.jamlee.ds4ipad.core.MacroWire;
+import com.jamlee.ds4ipad.core.PadFrame;
 import com.jamlee.ds4ipad.core.PadProto;
+import com.jamlee.ds4ipad.core.PortMove;
+import com.jamlee.ds4ipad.core.Route;
+import com.jamlee.ds4ipad.core.SlotPort;
 import com.jamlee.ds4ipad.core.Stick8;
 
-import io.qameta.allure.Description;
-import io.qameta.allure.Epic;
-import io.qameta.allure.Feature;
+import com.jamlee.ds4ipad.test.Description;
+import com.jamlee.ds4ipad.test.Epic;
+import com.jamlee.ds4ipad.test.Feature;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -23,7 +27,7 @@ import org.junit.jupiter.api.Test;
  * 报告里能直接看到这条用例当时站在什么前提下。
  */
 @DisplayName("行为场景")
-@Epic("行为场景")
+@Epic("单元 · 纯计算（small）")
 class BehaviorTest {
 
     private static void 假设(String t) {
@@ -164,4 +168,61 @@ class BehaviorTest {
         当("收到皮肤包 \"THEME ink\"");
         那么("应答（皮肤包不需要回）", null, PadProto.reply("THEME ink"));
     }
+
+    @Test
+    @DisplayName("还没连上 iPad，按手柄不会发出任何包")
+    @Feature("双路投递")
+    @Description("刚装完、正在扫描、或者上一次连接被清掉的时候按手柄，必须一个包都不发。"
+            + "破了这条，包会打到上次残留的地址上——别人的 iPad 动一下，自己的却没反应。")
+    void noPacketBeforeBind() {
+        假设("手机还没绑 iPad：没有目标地址，socket 可能已经建好");
+        当("玩家按下手柄的任意键");
+        那么("是否放行发包", "false", String.valueOf(Route.bound(true, false, true)));
+        当("总线刚起来，socket 和地址都还没有");
+        那么("是否放行发包", "false", String.valueOf(Route.bound(false, false, false)));
+        当("地址绑好了，socket 也在");
+        那么("是否放行发包", "true", String.valueOf(Route.bound(true, true, true)));
+    }
+
+    @Test
+    @DisplayName("卡片上点 P3：iPad 收到的帧头是 2，不是 0")
+    @Feature("端口分配")
+    @Description("手柄还插在总线 0 号槽上，用户在卡片上把它指到 P3。发出去的帧头必须当场变成 2——"
+            + "以前这里只认槽号，界面上标签翻成了 P3、包还从 0 出去，iPad 那头就是「切了没反应」。")
+    void frameCarriesThePortOnItsCard() {
+        String state = "1 0.000 0.000 0.000 0.000 0.000 0.000 0 0";
+        假设("手柄物理上在 0 号槽，用户把这一路指到 P3");
+        当("按一下 A，安卓按位号组包");
+        那么("报文", "DS4P 2 7 " + state + " K", PadFrame.packet(SlotPort.wire(0, 3, false), 7, state));
+    }
+
+    @Test
+    @DisplayName("换位之后，旧位号收到一句 GONE，iPad 上不留幽灵")
+    @Feature("端口分配")
+    @Description("iPad 那边一个位号就是一只手柄：某位号第一次收到包就建一只假手柄，旧的不会自己走"
+            + "（P1 连 watchdog 都不回收）。所以「把这一路挪到 P3」必须补一句「P1 不要了」，"
+            + "否则 iPad 上同一个格子里两个「未接」，RetroArch 里还多一只没人用的手柄。")
+    void oldPortIsReleasedOnMove() {
+        假设("这一路本来从 P1（位号 0）发，用户把它挪到 P3（位号 2）");
+        当("下一帧算出要发的位置");
+        int gone = PortMove.release(0, 2);
+        那么("先放掉的旧位号", "0", String.valueOf(gone));
+        那么("放号报文", "GONE 0", PadFrame.gone(gone));
+        当("之后每一帧都还在 P3");
+        那么("不该再说一次", "true",
+                String.valueOf(PortMove.release(2, 2) == PortMove.NONE));
+    }
+
+    @Test
+    @DisplayName("这一位设成 P空：按下去也一个包都不发")
+    @Feature("端口分配")
+    @Description("面板里选了 P空。手柄照抓、安卓本地照用，只是这一位不往 iPad 推。"
+            + "以前静音只在界面上写了两个字，发送路径没查过，包照发——iPad 上就是「静音没反应」。")
+    void mutedSlotSendsNoPacket() {
+        假设("用户在面板里把这一位设成 P空");
+        当("手柄继续被按着");
+        那么("这一位还能不能发", "false",
+                String.valueOf(SlotPort.wire(1, 2, true) != SlotPort.MUTED));
+    }
 }
+

@@ -1,19 +1,26 @@
-# Every push / PR runs the pre-commit gate and publishes the Allure report to GitHub Pages.
+# Every push / PR runs the pre-commit gate and publishes the single-file report page.
+# A version tag additionally builds the APK and keeps it as a workflow artifact.
 #
 # The Android side is Gradle, so the runner is plain ubuntu + JDK 17 + Android SDK;
 # nothing in the build assumes Windows.
-#
-# 为什么只跑到 pre-commit：真机套件要连本地的手机和 iPad（local.json，不进仓库），
-# 云端 runner 上没有设备，跑出来只会是 skipped。发版那一档（pre-release）留在本机跑。
-# iOS 侧同理：ios\ 是拿到越狱 iPad 上用设备自带 clang 编的，云端 runner 摸不到那台设备。
 
 name: test
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+
+# The report goes to the gh-pages branch, so the job needs write access.
+# Without this block the default token is read-only and the push fails with 403.
+permissions:
+  contents: write
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   gate:
@@ -31,39 +38,162 @@ jobs:
         with:
           python-version: "3.13"
 
-      # SDK 由官方 action 装好并设好 ANDROID_HOME；版本号和本机对齐
-      - uses: android-actions/setup-android@v3
+      # The runner image ships the SDK and cmdline-tools, and already exports ANDROID_HOME.
+      # android-actions/setup-android is not used: it runs `sdkmanager tools`, a package that
+      # no longer exists, and fails the whole job before the gate starts.
       - name: 补 Android SDK 组件
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+        run: |
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      # gradlew is committed from Windows, where the exec bit is not recorded.
+      - name: 给 gradlew 可执行位
+        run: chmod +x android/gradlew
 
       - name: 装 Python 依赖
-        run: python -m pip install pytest allure-pytest pillow
+        run: python -m pip install -r test/requirements.txt
 
-      # static checks + Gradle build + 71 JVM cases + Python cases, all writing to android/out/allure-results
+      # static checks + Gradle build + JVM and Python cases, all writing to out/test-results
       - name: 跑门禁（pre-commit）
         run: python test/gate.py --level pre-commit
-
-      # 保留历史：gh-pages 上的旧报告会下载回来，Trend 曲线才有数据
-      - name: 生成 Allure 报告（带历史）
-        if: always()
-        uses: simple-elf/allure-report-action@master
-        with:
-          allure_results: android/out/allure-results
-          allure_history: allure-history
-          keep_reports: 20
-
-      - name: 发到 GitHub Pages
-        if: always()
-        uses: peaceiris/actions-gh-pages@v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_branch: gh-pages
-          publish_dir: allure-history
 
       - name: 留着结果目录方便排查
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: allure-results
-          path: android/out/allure-results
+          name: test-results
+          path: out/test-results
+          retention-days: 7
+
+  # Tags build the shippable APK. The artefact is what gets uploaded to the release by hand,
+  # so the file a user downloads is the one this job tested.
+  apk:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: 补 Android SDK 组件
+        run: |
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: 给 gradlew 可执行位
+        run: chmod +x android/gradlew
+
+      - name: 装 Python 依赖
+        run: python -m pip install -r test/requirements.txt
+
+      - name: 构建整包（pre-push）
+        run: python test/gate.py --level pre-push
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DSiPad-apk
+          path: out/DSiPad.apk
+          retention-days: 30
+
+  # Android 12 through 16, one emulator each. The app targets API 26, so every behaviour change
+  # Google added after that shows up here first: foreground service types, background launch
+  # limits, the Android 15/16 edge-to-edge defaults. The phone in the drawer runs Android 10 and
+  # says nothing about any of them.
+  #
+  # Runs on main and tags, not on pull requests: five emulators booting is ten minutes, and a PR
+  # does not need the whole version sweep before it is merged.
+  #
+  # Scope is InstallSmokeTest -- package present, version native to this build, debuggable. That is
+  # the part an API bump can actually break. The interaction cases stay on real hardware: the pull
+  # gesture and the accessibility prompt are known to read differently on an AVD, which is why the
+  # lab lands at 20-21 of 23 and why a red run here would say nothing about the code.
+  emulator:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 31 = Android 12, 33 = 13, 34 = 14, 35 = 15, 36 = 16
+        api: [31, 33, 34, 35, 36]
+    name: emulator-api${{ matrix.api }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # The runner already ships the SDK; the emulator and the system image are what is missing.
+      - name: 补 Android SDK 组件
+        run: |
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" \
+                     "emulator" "platform-tools" \
+                     "system-images;android-${{ matrix.api }};google_apis;x86_64"
+
+      - name: 给 gradlew 可执行位
+        run: chmod +x android/gradlew
+
+      # KVM is what makes an x86_64 image boot in seconds instead of half an hour.
+      - name: 打开 KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # A snapshot of a booted AVD, so later runs skip the cold boot. Keyed by API level.
+      - name: AVD 缓存
+        id: avd-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-${{ matrix.api }}
+
+      - name: 建 AVD 并留快照
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -prop persist.sys.locale=zh-CN
+          disable-animations: false
+          script: echo "AVD snapshot written for cache."
+
+      # The UI cases assert Chinese text, so the locale has to be zh-CN before the app starts.
+      - name: 跑界面用例（安装 / 版本 / 可调试）
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -prop persist.sys.locale=zh-CN
+          disable-animations: true
+          script: |
+            cd android
+            ./gradlew :app:connectedDebugAndroidTest \
+              -Pandroid.testInstrumentationRunnerArguments.class=com.jamlee.ds4ipad.ui.InstallSmokeTest
+
+      - name: 留日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-api${{ matrix.api }}-reports
+          path: |
+            android/app/build/reports/androidTests/
+            android/app/build/outputs/androidTest-results/
           retention-days: 7
