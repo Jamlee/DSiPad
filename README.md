@@ -36,6 +36,9 @@ Packet formats: [docs/protocol.md](docs/protocol.md).
 - Pads: DualShock 4 (Bluetooth), Xbox wireless controller, Xbox 360 (USB OTG), any evdev pad
 - Network: same LAN, no internet
 
+An iPad mini 2 on iOS 12 supports neither an Xbox pad nor a DualShock 4. That is why the pad pairs
+with the phone and every change is forwarded to the iPad.
+
 ## Install
 
 Guide: [docs/INSTALL.md](docs/INSTALL.md) · [中文](docs/INSTALL.zh-CN.md). Binaries: [Releases](https://github.com/Jamlee/DSiPad/releases).

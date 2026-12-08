@@ -9,6 +9,9 @@ One command on the iPad, two on the phone.
 - Phone: Android 10+, USB debugging on
 - Both on the same Wi-Fi
 
+The iPad's system (iPad mini 2, iOS 12) supports neither an Xbox pad nor a DualShock 4. Pair the pad
+with the phone, never with the iPad.
+
 ## iPad
 
 ```sh

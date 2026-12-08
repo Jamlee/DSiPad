@@ -9,6 +9,9 @@ iPad 一条命令，手机两条。
 - 手机：Android 10+，开 USB 调试
 - 两台设备在同一个 Wi-Fi
 
+iPad 这一侧的系统（iPad mini 2，iOS 12）既不支持 Xbox 手柄，也不支持 DS（DualShock 4）。手柄一律配到
+手机上，不要拿去连 iPad。
+
 ## iPad
 
 ```sh

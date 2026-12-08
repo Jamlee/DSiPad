@@ -36,6 +36,9 @@ Xbox 360 (USB) ─┘                     (守护进程)            └─▶ 90
 - 手柄：DS4（蓝牙）、Xbox 无线控制器、Xbox 360（USB OTG），任意 evdev 手柄
 - 网络：同一局域网，不需要外网
 
+iPad mini 2 跑 iOS 12 时，系统既不支持 Xbox 手柄，也不支持 DS（DualShock 4）；手柄只能配到手机上，
+输入转发进 iPad，这个方案存在的原因就在这里。
+
 ## 安装
 
 完整步骤：[docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md) · [English](docs/INSTALL.md)。安装包：[Releases](https://github.com/Jamlee/DSiPad/releases)。
