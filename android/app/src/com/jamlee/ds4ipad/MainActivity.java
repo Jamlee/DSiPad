@@ -971,6 +971,19 @@ public class MainActivity extends Activity {
         return null;
     }
 
+    /** Last octet of our own address, so the sweep can skip it (it answers STATUS, not HERE); -1 when unknown */
+    private static int selfLastOctet() {
+        String ip = localIpv4();
+        if (ip == null) return -1;
+        int dot = ip.lastIndexOf('.');
+        if (dot < 0) return -1;
+        try {
+            return Integer.parseInt(ip.substring(dot + 1));
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
     /** 按 WHOAMI / HERE 扫网段：254 个 7 字节小包，谁的 9000 上跑着 DSiPad 谁就回名字 */
     private void scanIpads() {
         final String prefix = com.jamlee.ds4ipad.core.Discover.prefix(localIpv4());
@@ -984,15 +997,23 @@ public class MainActivity extends Activity {
                 final com.jamlee.ds4ipad.core.Discover.Found found = new com.jamlee.ds4ipad.core.Discover.Found();
                 try (DatagramSocket s = new DatagramSocket()) {
                     byte[] q = "WHOAMI ".getBytes("UTF-8");
+                    /* Paced, not sprayed: 254 packets inside 44 ms ask the stack for 254 ARP
+                       lookups at once, the neighbour table fills, and the one packet addressed
+                       to the iPad is dropped -- the scan then reports "no reply" every time,
+                       whatever the iPad is doing. 4 ms a grid is about a second for the sweep,
+                       and the reply window opens after it. */
+                    s.setSoTimeout(200);
+                    final int lastOctet = selfLastOctet();
                     for (int i = 1; i <= 254; i++) {
+                        if (i == lastOctet) continue;   /* our own 9000 answers STATUS, not HERE */
                         try {
                             s.send(new DatagramPacket(q, q.length,
                                     InetAddress.getByName(prefix + i), Proto.PORT_DATA));
                         } catch (Exception ignored) { }
+                        try { Thread.sleep(4); } catch (InterruptedException ie) { break; }
                     }
-                    s.setSoTimeout(200);
                     byte[] b = new byte[256];
-                    long end = System.currentTimeMillis() + 1200;
+                    long end = System.currentTimeMillis() + 2000;
                     while (System.currentTimeMillis() < end) {
                         try {
                             DatagramPacket p = new DatagramPacket(b, b.length);
@@ -1002,8 +1023,13 @@ public class MainActivity extends Activity {
                             if (nm == null) continue;
                             found.add(p.getAddress().getHostAddress(), nm);
                         } catch (java.net.SocketTimeoutException te) {
-                            /* 还没到窗口结束就继续等 */
-                        } catch (Exception ignored) { break; }
+                            /* the window is not over yet; keep waiting */
+                        } catch (Exception e) {
+                            /* A host with nothing on 9000 answers ICMP unreachable, and receive()
+                               throws that instead of timing out. Leaving the loop here would pack
+                               up before the iPad's HERE has arrived. */
+                            try { Thread.sleep(5); } catch (InterruptedException ie) { break; }
+                        }
                     }
                 } catch (Exception ignored) { }
                 runOnUiThread(new Runnable() {
