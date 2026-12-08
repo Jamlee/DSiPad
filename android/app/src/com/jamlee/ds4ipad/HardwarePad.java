@@ -57,7 +57,8 @@ public class HardwarePad {
         if (bit < 0 && hx == 0 && hy == 0) return false;
 
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
-        if (down && e.getRepeatCount() > 0) return true;      /* 长按重复只认第一次 */
+        /* 按住会持续来 ACTION_DOWN，repeatCount 递增；那是同一个按下，不是新的按下 */
+        if (com.jamlee.ds4ipad.core.KeyRepeat.held(down, e.getRepeatCount())) return true;
 
         /* L1 当组合键：按住 L1 再按面键 = 打那一格连招，面键本身不发给游戏 */
         if (bit >= 0 && bit <= 3 && down && (s.bits & (1 << 4)) != 0) {

@@ -62,6 +62,7 @@ FEATURES = {
     "ThemeActivityTest": "Theme picker",
     "InstallSmokeTest": "Install and entry",
     "FullscreenTest": "Window and system bars",
+    "BackKeyTest": "Window and system bars",
 }
 
 
@@ -620,6 +621,36 @@ def doc_of(class_name, method_name):
     return "".join(parts).replace('\\"', '"').replace("\\n", "\n")
 
 
+def declared_cases():
+    """Every instrumented case, read off the sources: one entry per `@Test` method.
+
+    Used when the phone is not there. A suite that writes nothing is indistinguishable, in the
+    report, from a suite nobody wrote cases for — one shows up as a hole that has to be filled,
+    the other as "not this machine". So the declared cases go out as skipped with the reason,
+    which is what this project means by a skip.
+    """
+    cases = []
+    for cls in sorted(FEATURES):
+        src = SRC / (cls + ".java")
+        if not src.exists():
+            continue
+        text = src.read_text(encoding="utf-8", errors="replace")
+        for m in re.finditer(r"@Test\b[\s\S]{0,600}?public void (\w+)\s*\(", text):
+            cases.append({"class": cls, "name": m.group(1), "status": "skipped",
+                          "time": 0, "message": None})
+    return cases
+
+
+def absent(why):
+    """Write one skipped record per declared case, then exit 2: neither a pass nor a failure."""
+    cases = declared_cases()
+    for c in cases:
+        c["message"] = why
+    write_results(cases)
+    print(why + " (neither a pass nor a failure)")
+    return 2
+
+
 def write_results(cases):
     """One JSONL record per instrumentation case, in the shared result model."""
     rows = []
@@ -640,7 +671,11 @@ def write_results(cases):
             labels={"sub_suite": [cls], "feature": [FEATURES.get(cls, cls)]},
             skip_reason=c.get("message") if status == "skipped" else None,
             error=c.get("message") if status == "failed" else None,
-            title=name, description=c.get("description") or "", source="device-ui",
+            title=name,
+            description=c.get("description") or (
+                "这条没有运行：%s。跳过不等于通过。" % (c.get("message") or "没写原因")
+                if status == "skipped" else ""),
+            source="device-ui",
         ))
     testresults.write_jsonl(RESULTS_OUT / "device-ui.jsonl", rows)
 
@@ -756,33 +791,24 @@ def main(argv):
     global HOST
     sdk = sdk_dir()
     if not sdk:
-        print("Android SDK not found (set sdk in AGENTS.local.md)", file=sys.stderr)
-        return 2
+        return absent("Android SDK not found (set sdk in AGENTS.local.md)")
     if not devices(sdk):
-        print("No device: nothing attached over adb (neither a pass nor a failure)")
-        return 2
+        return absent("No device: nothing attached over adb")
     why = pick_target(sdk)
     if why:
-        print(why + " (neither a pass nor a failure)")
-        return 2
+        return absent(why)
     why = unsupported(sdk)
     if why:
-        print(why + " (neither a pass nor a failure)")
-        return 2
+        return absent(why)
     if not awake(sdk):
-        print("Panel stays off: wake the phone and rerun"
-              " (neither a pass nor a failure)")
-        return 2
+        return absent("Panel stays off: wake the phone and rerun")
     if locked(sdk):
-        print("Device is locked: UI cases need the phone on an unlocked home screen"
-              " (neither a pass nor a failure)")
-        return 2
+        return absent("Device is locked: UI cases need the phone on an unlocked home screen")
 
     g = gradle()
     jh = java_home()
     if not g or not jh:
-        print("Gradle or a JDK 17+ is missing, skipping the UI suite", file=sys.stderr)
-        return 2
+        return absent("Gradle or a JDK 17+ is missing, so the UI suite cannot be built")
 
     global HOST
     HOST = host_label(sdk)
@@ -812,10 +838,8 @@ def main(argv):
     blocked = install_apks(sdk, (app_apk, test_apk),
                            force=any(a == "--force-install" for a in argv))
     if blocked == "blocked":
-        print("Install blocked on the phone side; this counts as an absent environment,"
-              " not as a failing suite. See docs/build.md for the two ColorOS gates.",
-              file=sys.stderr)
-        return 2
+        return absent("Install blocked on the phone side; docs/build.md lists the two ColorOS"
+                      " gates")
     if blocked == "failed":
         return 1
 

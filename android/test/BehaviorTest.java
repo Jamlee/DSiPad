@@ -94,7 +94,8 @@ class BehaviorTest {
     @Test
     @DisplayName("手指搭在摇杆上没推：不能算操作")
     @Feature("摇杆")
-    @Description("手指搭在摇杆上但没推。整条链路（映射 → 报文 → iPad 解析）下来必须是中性，不能出方向。")
+    @Description("手指搭在摇杆上但没推。映射出来的方向必须是中性，不能出方向。"
+            + "失败会怎样：手一搭上去角色就往一个方向走，而用户什么都没做。")
     void stickAtRestIsNeutral() {
         float[] out = new float[2];
         假设("DS4 用久了静止时摇杆会漂 0.2 左右");
@@ -130,7 +131,8 @@ class BehaviorTest {
     @Test
     @DisplayName("同一个键被两个窗口各投递一次：只能报一次")
     @Feature("双路投递")
-    @Description("同一个键被两个窗口（应用 + IME）各投一次。整条链路只该报一次按下，否则确定键点不开。")
+    @Description("同一个键被两个窗口（应用 + IME）各投一次。这里只该放行一条按下。"
+            + "失败会怎样：一次按键被当成两次，确定键点不开。")
     void duplicateDeliveryReportedOnce() {
         KeyDeduper d = new KeyDeduper();
         假设("安卓把按键同时发给当前窗口和 IME，同一次按下会来两遍");
@@ -146,7 +148,8 @@ class BehaviorTest {
     @Test
     @DisplayName("iPad 换了主题，安卓要认出来")
     @Feature("主题同步")
-    @Description("iPad 换主题后广播 THEME。安卓要认出来并应用，两端皮肤与字体配色必须一致。")
+    @Description("iPad 换主题后广播 THEME。安卓要认出这个 key 并落到本机的同一套皮肤上。"
+            + "失败会怎样：iPad 已经换了，手机还是旧配色，看着像没连上。")
     void themeFromIpadIsRead() {
         假设("iPad 通过 9000 端口发来一句皮肤指令");
         当("收到 \"THEME jianma\"");

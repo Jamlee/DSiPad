@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @DisplayName("摇杆读数")
 @Epic("单元 · 纯计算（small）")
-@Feature("手柄状态显示")
+@Feature("摇杆")
 class StickMathTest {
 
     private static final float EPS = 0.0001f;

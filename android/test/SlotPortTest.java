@@ -53,8 +53,8 @@ class SlotPortTest {
 
     @Test
     @DisplayName("卡片位号跟着指定走，不看槽号")
-    @Description("手柄物理上还插在槽 0，用户把它指到 P3。卡片左下角必须写 P3，"
-            + "写 P1 的话点完界面和发包说的是两件事，用户看到的就是「换 P 没反应」。")
+    @Description("手柄物理上还插在槽 0，用户把它指到 P3。发出去的位号必须是 3。"
+            + "失败会怎样：界面上写着 P3、包还从 0 出去，用户按「换 P」没反应。")
     void cardShowsAssignedPort() {
         assertEquals(3, SlotPort.card(0, 3), "槽 0 指到 P3，卡片写 P3");
     }

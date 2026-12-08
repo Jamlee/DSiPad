@@ -88,7 +88,7 @@ class KeyDeduperTest {
     }
 
     @Test
-    @DisplayName("窗口可以放宽，读回来就是这个值")
+    @DisplayName("窗口调大之后，60ms 的重复也被丢掉")
     @Description("把窗口从 40ms 调到 100ms，60ms 后的重复就该被丢。失败会怎样：调过窗口却不生效，晃动的手柄照样双击。")
     void widerWindowApplies() {
         KeyDeduper d = new KeyDeduper();

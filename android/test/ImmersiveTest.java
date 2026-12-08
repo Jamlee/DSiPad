@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ImmersiveTest {
 
     @Test
-    @DisplayName("横屏两条栏都收掉")
+    @DisplayName("横屏：标志位同时要求全屏、藏导航、沉浸粘滞")
     @Description("前提：手机转成横屏。期望：标志位同时含全屏、藏导航、沉浸式粘滞三种。失败会怎样：横屏顶部仍挂着时间、WiFi、电量，画面被压掉一条。")
     void landscapeHidesBothBars() {
         int f = Immersive.flags(true, true);
@@ -36,7 +36,7 @@ class ImmersiveTest {
     }
 
     @Test
-    @DisplayName("竖屏留着状态栏")
+    @DisplayName("竖屏：标志位不带全屏，图标深浅随皮肤")
     @Description("前提：手机竖着用。期望：不带全屏位，深色皮肤图标为白、浅色皮肤要求深色图标。失败会怎样：竖屏愣是把状态栏藏了，用户看不到时间与电量，还没法下拉。")
     void portraitKeepsBars() {
         assertEquals(0, Immersive.flags(false, true));

@@ -93,7 +93,7 @@ class DiscoverTest {
     }
 
     @Test
-    @DisplayName("谁都没回：候选是空的，界面提示「没有回应」")
+    @DisplayName("谁都没回：候选列表是空的")
     @Description("前提：一个包都没回来。期望：isEmpty 为真。")
     void 谁都没回就是空() {
         assertTrue(new Discover.Found().isEmpty());

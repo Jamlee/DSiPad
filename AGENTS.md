@@ -257,7 +257,7 @@ page, no report framework. If a reader wants detail, `merged.json` is the detail
 | `device-emulator` | medium | AVD boots, package install, cold start | AVD, not a phone |
 | `device-real` | large | iPad daemon, port answers, phone version | no |
 | `build` | medium | APK package and version checks | n/a |
-| `ui` | large | 23 device UI cases, texts and layout | no, pixels are the subject |
+| `ui` | large | 26 device UI cases, texts and layout | no, pixels are the subject |
 
 `suite` is the machine (`iPad 12.5.8`, `PBDM00 / 10 (API 29) / <serial>`,
 `Android 8.0.0 (API 26)`), and every case also carries a `device` parameter. `test/conftest.py`
@@ -273,6 +273,13 @@ says "one machine", not "hermetic".
 
 A skip is always recorded as skipped, never as passed. `gate.py` writes
 `out/test-results/run.json` for the run's own metadata.
+
+A suite writes those skips itself. `device_ui.py` with no phone on adb reads the `@Test` methods
+off `android/app/appTest` and writes one skipped record per case, because a suite that writes
+nothing is indistinguishable in the report from a suite nobody wrote cases for. `test/bdd/
+test_phone_ui.py` declares its scenarios one at a time instead of through `scenarios()`: a phone
+that is missing skips inside a step fixture, before `pytest_bdd_after_scenario` can stamp the
+title and description, and a skipped row with neither cannot say what was skipped.
 
 CI is `.github/workflows/test.yml`: Ubuntu, `--level pre-commit`, report to gh-pages. A second job
 boots API 31 / 33 / 34 / 35 / 36 emulators and runs `InstallSmokeTest` only — package, version,
@@ -328,7 +335,8 @@ the bundle and picking a theme changes the colours but not the painting.
 
 - Sticks are 8-way. No easing, no analog output.
 - Combos bind L1 plus the four face buttons. Holding R1 changes direction, left by default. L2 is unused.
-- HUD latency colours: under 10 ms green, up to 16 ms yellow, above 16 ms red.
+- HUD latency colours: the pill on the iPad shows under 10 ms green, up to 16 ms yellow, above
+  16 ms red. The phone does not read `PONG`, so it shows no latency at all.
 - Themes sync both ways; switching one changes the font colours too.
 - Android UI uses plain text buttons, no borders, no fills.
 - There is no start or stop. Muting a slot is labelled `P空` ("slot unused", the literal UI text). Before an address is bound, not one

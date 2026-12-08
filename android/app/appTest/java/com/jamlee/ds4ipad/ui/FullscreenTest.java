@@ -45,25 +45,6 @@ public class FullscreenTest {
     }
 
     /**
-     * Wait until the display really is in the wanted orientation.
-     *
-     * A fixed sleep was the flake: the request goes through, but this ROM finishes the rotation
-     * somewhere between one and three seconds, and the case then read a portrait screen while
-     * claiming the app had broken fullscreen. Polling says "give it time" without weakening the
-     * assertion — when it never turns, the case still fails, just later.
-     */
-    private static boolean awaitOrientation(boolean landscape, long timeoutMs) {
-        long end = SystemClock.uptimeMillis() + timeoutMs;
-        boolean last = !landscape;
-        while (SystemClock.uptimeMillis() < end) {
-            last = Screen.landscape();
-            if (last == landscape) return true;
-            SystemClock.sleep(200);
-        }
-        return last == landscape;
-    }
-
-    /**
      * The window really is as wide as it is tall or the other way round.
      *
      * Checking the display's rotation is not enough: this ROM reports landscape while the activity
@@ -105,7 +86,7 @@ public class FullscreenTest {
         Screen.mustSeeText("iPad 地址");
 
         sc.onActivity(a -> a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
-        assertTrue("转屏后不是横屏", awaitOrientation(true, 6000));
+        assertTrue("转屏后不是横屏", Screen.awaitOrientation(true, 6000));
         int top = awaitTopInset(true, 6000);
         final int[] vis = new int[1];
         final int[] wf = new int[1];
@@ -133,7 +114,7 @@ public class FullscreenTest {
         Screen.mustSeeText("iPad 地址");
 
         sc.onActivity(a -> a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
-        assertTrue("转回后仍是横屏", awaitOrientation(false, 6000));
+        assertTrue("转回后仍是横屏", Screen.awaitOrientation(false, 6000));
         int top = awaitTopInset(false, 6000);
         assertTrue("竖屏里状态栏不见了，顶部内边距 " + top, top > 0);
     }

@@ -68,23 +68,29 @@ def pytest_bdd_after_scenario(request, feature, scenario):
     # settles alone, "BDD · 跨端（medium）" the ones that need the phone too. A red medium says
     # "look at both ends"; a red small says "the iPad broke" — that difference is the point.
     size = "跨端（medium）" if request.node.get_closest_marker("medium") else "单机（small）"
-    # The report must read like a sentence, not like a function name: "a picked theme survives an
-    # app restart", not `test_a_picked_theme_survives_an_app_restart`.
-    request.node.add_marker(pytest.mark.title(scenario.name))
-    request.node.add_marker(pytest.mark.parent_suite("BDD · %s" % size))
+    # The static half (title, story, description, size, feature) can already be on the item: a
+    # module that declares its scenarios one by one stamps them at import, because a setup-phase
+    # skip would otherwise leave the record with no labels at all. Only fill what is missing.
+    static = request.node.get_closest_marker("title") is None
+    if static:
+        # The report must read like a sentence, not like a function name: "a picked theme survives an
+        # app restart", not `test_a_picked_theme_survives_an_app_restart`.
+        request.node.add_marker(pytest.mark.title(scenario.name))
+        request.node.add_marker(pytest.mark.parent_suite("BDD · %s" % size))
+        # The epic is the product area a person would name ("换肤", "设置"); without one the
+        # suite ledger has no home for the scenario.
+        low = feature.name.lower()
+        epic = ("换肤" if low.startswith("theme") else
+                "设置" if low.startswith("setting") else "界面")
+        request.node.add_marker(pytest.mark.epic(epic))
+        request.node.add_marker(pytest.mark.feature(feature.name))
+        request.node.add_marker(pytest.mark.sub_suite(feature.name))
+        request.node.add_marker(pytest.mark.story(scenario.name))
+        if (scenario.description or "").strip():
+            request.node.add_marker(pytest.mark.description(scenario.description.strip()))
+    # The machine is the one thing the item cannot know before it runs.
     request.node.add_marker(pytest.mark.suite(name))
-    # The epic is the product area a person would name ("换肤", "设置"); without one the
-    # suite ledger has no home for the scenario.
-    low = feature.name.lower()
-    epic = ("换肤" if low.startswith("theme") else
-            "设置" if low.startswith("setting") else "界面")
-    request.node.add_marker(pytest.mark.epic(epic))
-    request.node.add_marker(pytest.mark.feature(feature.name))
-    request.node.add_marker(pytest.mark.sub_suite(feature.name))
-    request.node.add_marker(pytest.mark.story(scenario.name))
     request.node.add_marker(pytest.mark.parameter("device", name))
-    if (scenario.description or "").strip():
-        request.node.add_marker(pytest.mark.description(scenario.description.strip()))
 
 
 # ---------------------------------------------------------------------------

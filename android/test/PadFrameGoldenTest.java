@@ -95,9 +95,9 @@ class PadFrameGoldenTest {
 
     @TestFactory
     @DisplayName("发出去的 DS4P 每一行都与基准逐字节一致")
-    @Description("前提：test/golden/pad_frame.txt 是两端共同承认的报文形状。期望：六行基准逐行对得上"
-            + " (PadFrame 拼出的 K/V/GONE 与文件右侧完全一致，端口、序号、状态、末尾标记各就各位)。"
-            + "失败意味着手机发出的字节变了——iPad 的卡片身份、位号、按键全部跟着错，而两端各自的用例仍会绿。")
+    @Description("前提：test/golden/pad_frame.txt 是两端共同承认的报文形状。"
+            + "每一行基准各成一条记录：本条只比它自己那一行，期望 PadFrame 拼出的这一行与文件同位置的字节完全一致。"
+            + "失败意味着手机发出的这一行字节变了——iPad 的卡片身份、位号、按键跟着错，而两端各自的用例仍会绿。")
     Collection<DynamicTest> 每行都对得上基准() throws IOException {
         Path f = golden();
         assertTrue(Files.exists(f), "基准文件不存在：" + f);

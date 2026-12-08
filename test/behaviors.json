@@ -35,7 +35,7 @@
     "KEY": {
       "family": "输入",
       "title": "按键",
-      "definition": "位图 0..11、面键符号、40ms 去重、连发"
+      "definition": "位图 0..11、面键符号、40ms 去重、长按只算一次"
     },
     "MACRO": {
       "family": "输入",
@@ -65,7 +65,7 @@
     "HUD": {
       "family": "界面",
       "title": "状态显示",
-      "definition": "延迟配色、槽位文字、数值对齐"
+      "definition": "扳机条量程与重绘门限（手机）、延时档位（iPad）"
     },
     "PULL": {
       "family": "界面",
@@ -75,7 +75,7 @@
     "BARS": {
       "family": "界面",
       "title": "窗口与系统栏",
-      "definition": "沉浸式、刘海避让、返回键"
+      "definition": "沉浸式、清单里的方向声明"
     },
     "CONTRACT": {
       "family": "系统验证",
@@ -91,6 +91,11 @@
       "family": "系统验证",
       "title": "真机 smoke",
       "definition": "iPad 守护存活、9000 应答、PING/PONG、OPEN 执行、手机版本"
+    },
+    "EMU": {
+      "family": "系统验证",
+      "title": "实验机 smoke",
+      "definition": "实验室 AVD：服务在应答、开得起来、语言与版本、冷启动、首页文案"
     },
     "E2E": {
       "family": "系统验证",
@@ -169,12 +174,13 @@
     },
     {
       "id": "KEY-01",
-      "name": "按键：位图编码、长按去重、面键符号与连发",
+      "name": "按键：位图编码、长按只算一次、面键符号",
       "level": "P0",
       "keys": [
         "按键位图",
         "按键去重",
-        "面键符号"
+        "面键符号",
+        "长按只算一次"
       ],
       "decision": "test",
       "why": ""
@@ -227,6 +233,18 @@
       "level": "P0",
       "keys": [
         "test_device"
+      ],
+      "decision": "test",
+      "why": "",
+      "stage": "pre-release"
+    },
+    {
+      "id": "EMU-01",
+      "name": "实验机：实验室 AVD 上装得上、起得来、语言与版本都对",
+      "level": "P1",
+      "keys": [
+        "模拟器联调",
+        "模拟器场景"
       ],
       "decision": "test",
       "why": "",
@@ -301,13 +319,21 @@
     },
     {
       "id": "HUD-01",
-      "name": "手柄状态显示：延迟配色、槽位文字、数值对齐",
+      "name": "手机上的读数：扳机条量程夹取、变化不到半格不重绘",
       "level": "P1",
       "keys": [
         "手柄状态显示"
       ],
       "decision": "test",
       "why": ""
+    },
+    {
+      "id": "HUD-02",
+      "name": "iPad 延时胶囊：RTT 换算与 10/16ms 两档换色",
+      "level": "P1",
+      "keys": [],
+      "decision": "blocked",
+      "why": "功能只在 iPad：ios/DsiPad/DsiPad.m 的 setLatency:online: 与 refreshLatencyPill 每 0.5s 发 PING 算 RTT；安卓不读 PONG。iPad 没有测试目标，Mac 上也跑不了 UI"
     },
     {
       "id": "IPAD-01",
@@ -332,7 +358,7 @@
     },
     {
       "id": "UI-02",
-      "name": "手机界面断言（instrumented）：首页 / 配置 / 屏幕手柄 / 安装入口 / 系统栏",
+      "name": "手机界面断言（instrumented）：首页 / 配置 / 屏幕手柄 / 安装入口 / 系统栏与返回键",
       "level": "P1",
       "keys": [
         "Home and settings",
@@ -358,7 +384,7 @@
     },
     {
       "id": "BARS-01",
-      "name": "窗口与系统栏：沉浸式、刘海避让、返回键",
+      "name": "窗口与系统栏：横屏全屏、竖屏还栏、清单里的方向声明",
       "level": "P2",
       "keys": [
         "窗口与系统栏"

@@ -200,6 +200,23 @@ final class Screen {
     }
 
     /**
+     * 等到屏幕真的换到想要的方向，返回最后读到的方向是不是它。
+     *
+     * 固定 sleep 是抖动源：转屏请求交上去了，这块 ROM 一到三秒才转完，用例那时读到的是竖屏，
+     * 报出来却像 App 的沉浸式坏了。轮询只说「给它时间」，不放宽判据——一直不转仍然失败，只是失败得晚一点。
+     */
+    static boolean awaitOrientation(boolean wantLandscape, long timeoutMs) {
+        long end = SystemClock.uptimeMillis() + timeoutMs;
+        boolean last = !wantLandscape;
+        while (SystemClock.uptimeMillis() < end) {
+            last = landscape();
+            if (last == wantLandscape) return true;
+            SystemClock.sleep(200);
+        }
+        return last == wantLandscape;
+    }
+
+    /**
      * Screenshot taken once the page has settled: two captures 250 ms apart must agree.
      *
      * A page that was just started can still be on its first frame, and a capture taken then

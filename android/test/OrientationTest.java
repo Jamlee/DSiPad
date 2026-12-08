@@ -38,7 +38,7 @@ class OrientationTest {
     }
 
     @Test
-    @DisplayName("列表页钉死竖屏")
+    @DisplayName("列表页在清单里声明 portrait")
     @Description("前提：从横屏的虚拟手柄退回列表页。期望：MainActivity 声明 portrait。"
                + "失败会怎样：手还横着，列表页就留在横屏，卡片被挤成半屏，得自己把手机转回来。")
     void listIsPortrait() throws Exception {
@@ -47,7 +47,7 @@ class OrientationTest {
     }
 
     @Test
-    @DisplayName("手柄页保持横屏")
+    @DisplayName("手柄页在清单里声明 landscape")
     @Description("前提：点开虚拟手柄。期望：VirtualPadActivity 声明 landscape。"
                + "失败会怎样：手柄页跟着竖屏走，左右两个拇指区被压到一起，玩不了。")
     void padIsLandscape() throws Exception {
