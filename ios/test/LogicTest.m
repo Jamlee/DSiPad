@@ -262,8 +262,10 @@ int main(int argc, const char *argv[]) {
         }
 
         // --- theme: the picker grid fills the screen, whichever way the iPad is held ---
-        // 主题页曾经按宽度算格子、把网格垂直居中，全屏后上下各留一大块空地板。这里钉的是
-        // 「横屏、竖屏都从左上角铺到最后一行底边」，格子数不变（13 格 + 一张说明卡）。
+        // The picker grid used to size cells from the width and centre the grid vertically, which
+        // left a wide empty floor above and below in full screen. What is pinned here is "upright or
+        // landscape, tiles run from the top-left corner to the bottom edge of the last row" with the
+        // tile count unchanged (13 tiles plus one explainer card).
         {
             CGFloat gap = 16, left = 24, head = 58, footH = 24;
 
@@ -295,10 +297,12 @@ int main(int argc, const char *argv[]) {
         }
 
         // --- wire: the same golden frame file the Android side freezes ---
-        // 手写字面量只证明「这一行能被解析」，证明不了「解析出来的位号 / 轴 / 位图和对方发的一模一样」。
-        // 两端各钉自己的字面量时，在 PadState.of 中间插一个字段、重新冻结黄金帧、改对应的 JVM 断言，
-        // 三处一起绿，而 iPad 把 l2 读成了 hx——真机上表现为「扳机怎么按都不动」。这里逐行读
-        // test/golden/pad_frame.txt，拿它的列去核对解析结果，而不是核对一句自己写的话。
+        // A hand-typed literal only proves "this line parses", never "the parsed pad number, axes and
+        // bitmask are what the other end sent". With a literal pinned on each side, inserting a field
+        // in PadState.of, re-freezing the golden frame and fixing the matching JVM assertion turns all
+        // three green together while the iPad reads l2 as hx — on hardware that is "the trigger does
+        // nothing however hard it is pressed". So this reads test/golden/pad_frame.txt line by line and
+        // checks the parse against its columns, not against a sentence written here.
         {
             NSString *path = gGolden ? [NSString stringWithUTF8String:gGolden] : @"pad_frame.txt";
             NSError *err = nil;

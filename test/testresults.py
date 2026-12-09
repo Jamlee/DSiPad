@@ -25,7 +25,7 @@ SCHEMA_VERSION = 1
 STATUSES = ("passed", "failed", "skipped", "pending")
 LAYERS = (
     "unit", "contract", "loopback", "bdd-single", "bdd-module", "bdd-cross",
-    "device-emulator", "device-real", "build", "ui",
+    "device-emulator", "device-real", "build", "ui", "ui-ipad",
 )
 
 

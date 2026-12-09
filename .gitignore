@@ -53,3 +53,8 @@ test/*.xml.html
 
 # Cloudflare Pages / wrangler: per-machine cache, holds account details
 .wrangler/
+
+# Xcode
+xcuserdata/
+DerivedData/
+ios/*.xcodeproj/project.xcworkspace/xcuserdata/

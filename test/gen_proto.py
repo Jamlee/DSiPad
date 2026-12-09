@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-# 从 protocol.json 生成两端的常量：唯一真相只此一份。
+# Generate the constants both ends use from protocol.json: one source of truth, nothing else.
 #
-#   python test\gen_proto.py            # 生成并写盘
-#   python test\gen_proto.py --check    # 只比对，过期就返回 1（门禁用这个）
+#   python test\gen_proto.py            # generate and write
+#   python test\gen_proto.py --check    # compare only, exit 1 when stale (the gate runs this)
 #
-# 产物：android/app/src/com/jamlee/ds4ipad/core/Proto.java、ios/proto.h
-# 产物进仓库：iPad 上没有 python，C 守护和注入插件也不该在运行时解析 JSON。
+# Output: android/app/src/com/jamlee/ds4ipad/core/Proto.java, ios/proto.h
+# The output is committed: the iPad has no python, and neither the C daemon nor the tweak should
+# parse JSON at run time.
 
 import json
 import sys
@@ -16,7 +17,8 @@ SRC = ROOT / "protocol.json"
 
 
 def need_quote(s):
-    """Java 字符串字面量：非 ASCII 一律用 \\uXXXX，避免文件编码在不同 javac 下跑偏。"""
+    """Java string literal: non-ASCII always becomes \\uXXXX, so file encoding cannot shift the
+    value between javac versions."""
     out = []
     for ch in s:
         o = ord(ch)
@@ -36,9 +38,9 @@ def java_text(p):
         "package com.jamlee.ds4ipad.core;",
         "",
         "/**",
-        " * 自动生成，不要手改。",
-        " * 源：protocol.json    生成器：test/gen_proto.py",
-        " * 门禁会重新生成一遍并比对，手改会被打回。",
+        " * Generated, do not edit by hand.",
+        " * Source: protocol.json    Generator: test/gen_proto.py",
+        " * The gate regenerates and compares, so an edit here is rejected.",
         " */",
         "public final class Proto {",
         "",
@@ -56,8 +58,8 @@ def java_text(p):
 
 def header_text(p):
     lines = [
-        "/* 自动生成，不要手改。",
-        " * 源：protocol.json    生成器：test/gen_proto.py */",
+        "/* Generated, do not edit by hand.",
+        " * Source: protocol.json    Generator: test/gen_proto.py */",
         "#ifndef DSIPAD_PROTO_H",
         "#define DSIPAD_PROTO_H",
         "",
@@ -68,7 +70,7 @@ def header_text(p):
     lines.append("")
     for k, v in p["tokens"].items():
         lines.append("/* %s */" % v["who"])
-        # C 字面量：转义引号与反斜杠即可
+        # C literal: only quotes and backslashes need escaping
         val = v["value"].replace("\\", "\\\\").replace('"', '\\"')
         lines.append('#define TOK_%s "%s"' % (k, val))
     lines += ["", "#endif", ""]
@@ -90,16 +92,16 @@ def main():
             if cur.replace("\r\n", "\n").rstrip() != text.rstrip():
                 dirty.append(path.name)
         if dirty:
-            print("   [FAIL] 生成物与 protocol.json 不一致：%s（跑 python test\\gen_proto.py）"
-                  % ", ".join(dirty))
+            print("   [FAIL] generated files disagree with protocol.json: %s "
+                  "(run python test\\gen_proto.py)" % ", ".join(dirty))
             return 1
-        print("   [ ok ] Proto.java / proto.h 与 protocol.json 一致")
+        print("   [ ok ] Proto.java / proto.h match protocol.json")
         return 0
 
     for path, text in targets:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
-        print("生成 %s  (%d 行)" % (path, text.count("\n")))
+        print("generated %s  (%d lines)" % (path, text.count("\n")))
     return 0
 
 

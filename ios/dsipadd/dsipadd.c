@@ -1,4 +1,5 @@
-/* dsipadd —— 独立后台守护进程：9000 收安卓数据，转给 rdmfi(9003)，同时镜像给 DsiPad(9009) */
+/* dsipadd — the daemon: takes the Android stream on 9000, forwards it to rdmfi (9003) and
+   mirrors it to the DsiPad app (9009). */
 #include "proto.h"
 #include "daddlogic.h"
 #include <stdio.h>
@@ -20,11 +21,11 @@
 #include <objc/message.h>
 #include <CoreFoundation/CoreFoundation.h>
 
-/* 设备标识符 → 市场名：表在 devices.json，由 test/gen_devices.py 生成 devices.h，
-   App 里那行身份用的是同一张表，两端不会各写一份各念错一个。 */
+/* Device identifier -> market name: the table lives in devices.json and test/gen_devices.py
+   generates devices.h from it. The app shows the same table, so the two ends cannot disagree. */
 #include "devices.h"
 
-/* 系统版本：/System/Library/CoreServices/SystemVersion.plist 里的 ProductVersion */
+/* OS version, read from ProductVersion in /System/Library/CoreServices/SystemVersion.plist */
 static void os_version(char *out, size_t cap)
 {
     out[0] = 0;
@@ -46,8 +47,9 @@ static void os_version(char *out, size_t cap)
     fclose(f);
 }
 
-/* 扫网段时回报的身份：型号 + 系统版本。
-   名字（hostname）对用户没意义——满屏 iPad 分不清谁是谁，型号和版本才能对上机器。 */
+/* What a LAN scan gets back: model plus OS version.
+   The hostname means nothing to the phone's user — a screen of "iPad"s tells them nothing.
+   Model and version are what matches a physical machine on the desk. */
 static void device_name(char *out, size_t cap)
 {
     const char *model = "iPad";
@@ -55,7 +57,8 @@ static void device_name(char *out, size_t cap)
     if (uname(&u) == 0 && u.machine[0]) model = rd_device_name(u.machine);
     char ver[32];
     os_version(ver, sizeof ver);
-    /* iPad 从 13 起系统叫 iPadOS；安卓端把这句原样当绑定身份显示，所以这里也要说对 */
+    /* iPads from 13 on call it iPadOS, and the phone shows this string verbatim as the bind
+       identity, so naming it iOS there would be a lie on screen. */
     int ipados = !strncmp(model, "iPad", 4) && atoi(ver) >= 13;
     if (ver[0]) snprintf(out, cap, "%s · %s %s", model, ipados ? "iPadOS" : "iOS", ver);
     else        snprintf(out, cap, "%s", model);
@@ -64,13 +67,13 @@ static void device_name(char *out, size_t cap)
 #define LOG_PATH  "/chimera/demo/dsipadd.log"
 #define LOG_MAX   (2 * 1024 * 1024)
 
-#define RTT_PERIOD_US 500000      /* 0.5s 一次，指数平滑后 2 秒内收敛 */
+#define RTT_PERIOD_US 500000      /* every 0.5 s; an exponential filter settles within 2 s */
 
 static int gLog = -1;
 static long gLogLines = 0;
-static char gSrcIp[64];           /* 最近一个数据来源，PING 打这里 */
-static volatile long long gPadSeen[4];   /* 各端口最近一次收到包的时刻(ms) */
-static volatile double gRtt[4];          /* 各端口分别平滑的往返延时 */
+static char gSrcIp[64];           /* last source address; PING goes here */
+static volatile long long gPadSeen[4];   /* when each port last received a packet, ms */
+static volatile double gRtt[4];          /* per-port smoothed round trip */
 
 static long long now_ms(void)
 {
@@ -79,8 +82,9 @@ static long long now_ms(void)
     return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-/* 日志超过上限就轮转成 .1。不做 fsync：收包线程只有这一条，
-   一次 fsync 在闪存上可能几十毫秒，期间到达的包只能堆在 socket 缓冲 */
+/* Rotate to .1 once the log passes the cap. No fsync: the receive thread is the only writer and
+   one fsync on flash can cost tens of milliseconds, during which arrivals can only pile up in the
+   socket buffer. */
 static void rotate_if_needed(void)
 {
     struct stat st;
@@ -99,21 +103,23 @@ static void L(const char *fmt, ...) {
     if ((++gLogLines % 2000) == 0) rotate_if_needed();
 }
 
-/* RetroArch 和界面 App 的 bundle id：PS / Xbox 键在两者之间来回切，只认这两个常量 */
+/* Bundle ids of RetroArch and of our app: the PS / Xbox button toggles between these two. */
 static const char *RA_BUNDLE = "com.libretro.dist.RetroArch";
 static const char *UI_BUNDLE = "com.example.dsipad";
 
-/* RetroArch 此刻是不是在前台。
-   原先去问 SpringBoardServices 的 SBFrontmostApplicationDisplayIdentifier，从 root 守护进程里
-   调它会把进程打崩（EXC_BAD_ACCESS，0x10000003），崩一次这次 OPEN 就丢了，
-   表现正好是「按了 Xbox 键没反应」。改成自己记：我们开过谁，谁就在前台。 */
+/* Whether RetroArch is in front right now.
+   This used to ask SpringBoardServices for SBFrontmostApplicationDisplayIdentifier; called from a
+   root daemon that crashed the process (EXC_BAD_ACCESS, 0x10000003), the crash ate that OPEN, and
+   the symptom was exactly "the Xbox button did nothing". So we remember it ourselves: whoever we
+   opened is in front. */
 static int ra_front = 0;
 
-/* 把 iPad 上某个 App 拉到前台。守护进程是 root，LSApplicationWorkspace 在它手里能直接用，
-   手机端只发一句 "OPEN retroarch"，真 bundle id 在这里翻译（和 DsiPad 界面的按钮同一个）。
-   不用 open(1)：那玩意儿在越狱环境里装没装全看运气。
-   "OPEN retroarch" 现在是一个开关：RetroArch 已经在前台就退回 DsiPad，否则把 RA 拉起来。
-   语义放在这里而不是手机端，是因为只有 iPad 知道此刻前台是谁。 */
+/* Bring an app on this iPad to the front. The daemon runs as root, so LSApplicationWorkspace
+   works from here; the phone only sends "OPEN retroarch" and the real bundle id is translated
+   below, the same way the app's own button does it. Not open(1): whether that exists on a
+   jailbroken system is luck.
+   "OPEN retroarch" is a toggle now — RetroArch already in front goes back to DsiPad, anything
+   else brings RA up. The decision lives here because only the iPad knows who is in front. */
 static void open_app(const char *what, size_t len)
 {
     char name[96];
@@ -123,22 +129,22 @@ static void open_app(const char *what, size_t len)
         k++;
     }
     name[k] = 0;
-    if (!name[0]) { L("OPEN：没写要开哪个"); return; }
+    if (!name[0]) { L("OPEN: nothing named"); return; }
     const char *bundle = strcmp(name, "retroarch") == 0 ? RA_BUNDLE : name;
-    if (!strchr(bundle, '.')) { L("OPEN %s：不是 App 名也不是 bundle id", name); return; }
+    if (!strchr(bundle, '.')) { L("OPEN %s: neither an app name nor a bundle id", name); return; }
     if (!strcmp(bundle, RA_BUNDLE) && ra_front) {
-        L("OPEN retroarch：RA 在前台 → 退回界面");
+        L("OPEN retroarch: RA in front -> back to the app");
         bundle = UI_BUNDLE;
     }
     if (!dlopen("/System/Library/PrivateFrameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_LAZY)
         && !dlopen("/System/Library/Frameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_LAZY)) {
-        L("OPEN %s：MobileCoreServices 打不开", bundle);
+        L("OPEN %s: MobileCoreServices will not load", bundle);
         return;
     }
     Class cls = (Class)objc_getClass("LSApplicationWorkspace");
-    if (!cls) { L("OPEN %s：没有 LSApplicationWorkspace", bundle); return; }
+    if (!cls) { L("OPEN %s: no LSApplicationWorkspace", bundle); return; }
     id ws = ((id (*)(id, SEL))objc_msgSend)((id)cls, sel_registerName("defaultWorkspace"));
-    if (!ws) { L("OPEN %s：拿不到 workspace", bundle); return; }
+    if (!ws) { L("OPEN %s: no workspace", bundle); return; }
     CFStringRef cs = CFStringCreateWithCString(NULL, bundle, kCFStringEncodingUTF8);
     BOOL ok = NO;
     if (cs) {
@@ -146,19 +152,19 @@ static void open_app(const char *what, size_t len)
         CFRelease(cs);
     }
     L("OPEN %s -> %s", bundle, ok ? "ok" : "fail");
-    /* 只有真开成了才改状态：失败还是原样，下一次按下去仍然是「从界面开 RA」 */
+    /* Only a real launch flips the state: on failure the next press still means "open RA". */
     if (ok) ra_front = !strcmp(bundle, RA_BUNDLE);
 }
 
-/* 按端口分别量链路 RTT，量完把 "RTT <port> <ms>" 推给 rdmfi(9003)，
-   由它在 RetroArch 里画悬浮条。不放在收包循环里：一次 recvfrom 阻塞
-   会把这期间的手柄包全堆在缓冲里。 */
+/* Measure link RTT per port, then push "RTT <port> <ms>" to rdmfi (9003), which draws the pill
+   inside RetroArch. Kept out of the receive loop: one blocking recvfrom there would park every
+   pad packet that arrives meanwhile in the buffer. */
 static void *rtt_thread(void *arg)
 {
     (void)arg;
     int s = socket(AF_INET, SOCK_DGRAM, 0);
     if (s < 0) return NULL;
-    struct timeval tv = { 0, 40000 };        /* 40ms 就够，局域网 RTT 通常 <15ms */
+    struct timeval tv = { 0, 40000 };        /* 40 ms is plenty; LAN RTT is usually under 15 ms */
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
 
     struct sockaddr_in out3;
@@ -178,9 +184,10 @@ static void *rtt_thread(void *arg)
             inet_pton(AF_INET, ip, &tgt.sin_addr);
 
             long long now = now_ms();
-            /* 跑两遍：第一遍纯粹是把手机的 WiFi 从省电状态踢醒（那一发固定贵 10ms 上下），
-               第二遍才是真正测量。否则每一轮的第一个端口永远替大家背唤醒开销，
-               量出来 P1 17ms、P2 7ms，还以为两支手柄链路不一样 */
+            /* Two passes: the first merely wakes the phone's Wi-Fi out of power save (that one
+               always costs about 10 ms extra), the second is the real measurement. Without it the
+               first port of each round carries everyone's wake-up cost and the reading says
+               P1 17 ms, P2 7 ms, as if the two pads had different links. */
             for (int pass = 0; pass < 2; pass++)
             for (int p = 0; p < 4; p++) {
                 if (now - gPadSeen[p] > 3000) {
@@ -234,14 +241,14 @@ int main(void) {
     int s = socket(AF_INET, SOCK_DGRAM, 0);
     int on = 1;
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
-    int rcv = 1 << 20;                      /* 30Hz×多手柄，给足缓冲防丢包 */
+    int rcv = 1 << 20;                      /* 30 Hz times several pads; a generous buffer */
     setsockopt(s, SOL_SOCKET, SO_RCVBUF, &rcv, sizeof rcv);
     struct sockaddr_in a; memset(&a, 0, sizeof a);
     a.sin_family = AF_INET; a.sin_port = htons(PORT_DATA); a.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (bind(s, (struct sockaddr *)&a, sizeof a) != 0) { L("bind 0.0.0.0:9000 失败 errno=%d", errno); return 2; }
-    /* 对外这一路才是真正的入口：安卓按 <ipad>:9000 发过来，
-       9003/9009 都是本机回环，别把两者混在一起写，排查时会看错方向 */
-    L("dsipadd 启动 pid=%d : 监听 0.0.0.0:9000 ← 安卓，转发 127.0.0.1:9003(rdmfi) + 127.0.0.1:9009(DsiPad)",
+    if (bind(s, (struct sockaddr *)&a, sizeof a) != 0) { L("bind 0.0.0.0:9000 failed errno=%d", errno); return 2; }
+    /* The outward path is the real entry: Android sends to <ipad>:9000. 9003 and 9009 are loopback.
+       Keep the two apart in the log, or a later reader diagnoses the wrong direction. */
+    L("dsipadd started pid=%d : listening 0.0.0.0:9000 <- Android, forwarding 127.0.0.1:9003(rdmfi) + 127.0.0.1:9009(DsiPad)",
       getpid());
 
     int f = socket(AF_INET, SOCK_DGRAM, 0);
@@ -259,7 +266,7 @@ int main(void) {
         ssize_t n = recvfrom(s, buf, sizeof buf, 0, (struct sockaddr *)&from, &fl);
         if (n <= 0) continue;
         d_msg m = d_classify(buf, (size_t)n);
-        if (m.kind == D_WHOAMI) {   /* 安卓端扫网段，回一句我这台是谁 */
+        if (m.kind == D_WHOAMI) {   /* the phone scans the subnet and asks who this is */
             char hn[128];
             device_name(hn, sizeof hn);
             char r[192];
@@ -269,22 +276,23 @@ int main(void) {
         }
         if (m.kind == D_OPEN) {
             open_app(buf + strlen(TOK_OPEN), (size_t)n - strlen(TOK_OPEN));
-            continue;   /* 控制包，不往 rdmfi 和界面里送 */
+            continue;   /* control packet: goes neither to rdmfi nor to the app */
         }
         if (!d_forward(m.kind))
-            continue;   /* 杂包（PING/STATUS）不转发也不镜像 */
+            continue;   /* strays (PING/STATUS) are neither forwarded nor mirrored */
         char sip[64];
         snprintf(sip, sizeof sip, "%s", inet_ntoa(from.sin_addr));
         if (strcmp(gSrcIp, sip) != 0) snprintf(gSrcIp, sizeof gSrcIp, "%s", sip);
         if (m.port >= 0) gPadSeen[m.port] = now_ms();
-        if (m.kind == D_MTRIG) L("连招包 %dB → rdmfi 重放", (int)n);
+        if (m.kind == D_MTRIG) L("macro packet %dB -> rdmfi replay", (int)n);
         sendto(f, buf, n, 0, (struct sockaddr *)&ra, sizeof ra);
-        /* 镜像给界面时带上真实来源 IP，界面拿它算延时（否则到界面只剩 127.0.0.1） */
+        /* The mirror carries the real source address; without it the app would only ever see
+           127.0.0.1 and its latency readout would be meaningless. */
         char mb[2100];
         int ml = d_mirror(mb, sizeof mb, inet_ntoa(from.sin_addr), buf, (size_t)n);
         if (ml > 0) sendto(f, mb, ml, 0, (struct sockaddr *)&ui, sizeof ui);
         cnt++;
         if (cnt == 1 || cnt % 500 == 0)
-            L("转发 #%ld from %s:%d %zdB", cnt, inet_ntoa(from.sin_addr), ntohs(from.sin_port), n);
+            L("forwarded #%ld from %s:%d %zdB", cnt, inet_ntoa(from.sin_addr), ntohs(from.sin_port), n);
     }
 }

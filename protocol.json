@@ -1,71 +1,71 @@
 {
-  "_说明": "跨端唯一的真相。改这里，然后跑 python test\\gen_proto.py 生成两端常量，别手改生成物。",
+  "_note": "One source of truth across both ends. Edit here, then run `python test\\gen_proto.py` to regenerate the constants; never edit the generated files.",
   "ports": {
     "DATA": {
       "value": 9000,
-      "who": "安卓 → iPad 数据口：dsipadd 收帧，App 的 PadBus 也 bind 这个口应答探针、接 FORGET"
+      "who": "Android -> iPad data port: dsipadd receives frames here, and the app's PadBus also binds it to answer probes and take FORGET"
     },
     "RDMFI": {
       "value": 9003,
-      "who": "rdmfi 收帧口 + dsipadd 推 RTT 的目标口（本机回环）"
+      "who": "rdmfi frame input, and where dsipadd pushes RTT (local loopback)"
     },
     "APP": {
       "value": 9009,
-      "who": "dsipadd 镜像给 DsiPad App 的入口，安卓换主题也走这里"
+      "who": "dsipadd's mirror into the DsiPad app; theme changes from Android come in here too"
     }
   },
   "tokens": {
     "NAME": {
       "value": "NAME ",
-      "who": "手柄真名，低频：手机每 5 秒补一次，iPad 靠它在卡片上写名字"
+      "who": "The pad's real name, low rate: the phone repeats it every 5 s and the iPad labels the card with it"
     },
     "ID": {
       "value": "ID ",
-      "who": "设备唯一 id，紧跟 NAME：iPad 靠「还是那只手柄」判重建卡片"
+      "who": "Stable device id, right after NAME: the iPad uses it to tell 'the same pad' from a new one"
     },
     "MOVED": {
       "value": "MOVED ",
-      "who": "换位号通知：iPad 把卡片挨到新位置，不重建"
+      "who": "Port changed: the iPad moves the card to the new slot instead of rebuilding it"
     },
     "FORGET": {
       "value": "FORGET ",
-      "who": "手机端删了这条记录：iPad 把卡片丢掉"
+      "who": "The phone dropped the record: the iPad throws the card away"
     },
     "PING": {
       "value": "PING ",
-      "who": "按端口分路的探针，iPad 每 0.5s 发一次"
+      "who": "Per-port probe, sent by the iPad every 0.5 s"
     },
     "PONG": {
       "value": "PONG ",
-      "who": "尾随空格不能少：dsipadd 用 sscanf(\"PONG %d\") 且要求 back == 端口号"
+      "who": "The trailing space is required: dsipadd reads it with sscanf(\"PONG %d\") and requires back == the port number"
     },
     "STATUS": {
       "value": "STATUS",
-      "who": "老探针：不带端口号，只问通不通"
+      "who": "Old probe without a port number: only asks whether anything is listening"
     },
     "THEME": {
       "value": "THEME ",
-      "who": "两端互相下皮肤"
+      "who": "Either end pushes the current skin to the other"
     },
     "MTRIG": {
       "value": "MTRIG ",
-      "who": "整张连招帧表一包发过去"
+      "who": "A whole combo frame table in one packet"
     },
     "OPEN": {
       "value": "OPEN ",
-      "who": "安卓让 iPad 把某个 App 拉到前台，守护进程认这个包，不转发"
+      "who": "Android asks the iPad to bring an app to the front; the daemon handles it and does not forward it"
     },
     "GONE": {
       "value": "GONE ",
-      "who": "安卓放掉一个位号：iPad 收到就断开并删掉那只假手柄。换 P 之后旧位号靠它退场，否则 iPad 上留一只永远不走的幽灵"
+      "who": "Android releases a slot: the iPad disconnects and deletes that fake pad. After moving to another P the old slot leaves through this, otherwise a ghost pad stays behind"
     },
     "THEMEQ": {
       "value": "THEME?",
-      "who": "安卓回到前台先问一次当前皮肤，iPad 回 THEME <key>；换肤那一下手机若在后台，这条能把两边追平"
+      "who": "Android asks for the current skin when it returns to the foreground; the iPad answers THEME <key>. Catches both ends up when the skin changed while the phone was in the background"
     },
     "HELLO": {
       "value": "HELLO ",
-      "who": "安卓每 5 秒报到一次：iPad 重启后设备表是空的，没人发数据包它就不知道该往哪台手机发 THEME"
+      "who": "Android checks in every 5 s: after an iPad restart the device table is empty, and without a check-in it has no address to send THEME to"
     }
   }
 }

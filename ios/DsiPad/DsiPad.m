@@ -14,14 +14,15 @@
 #import "devices.h"
 #import "dslogic.h"
 
-/* 顶栏那行身份：市场名 + 系统版本（如「iPad mini 2 · iOS 12.5.8」）。
-   标识符 iPad4,4 只有我们自己看得懂，用户认的是机型名。 */
+/* The identity line in the top bar: market name plus OS version ("iPad mini 2 · iOS 12.5.8").
+   The identifier iPad4,4 means nothing to a user; the model name is what they recognise. */
 static NSString *RDDeviceLabel(void) {
     struct utsname u;
     const char *ident = (uname(&u) == 0 && u.machine[0]) ? u.machine : "";
     const char *name = rd_device_name(ident);
     NSString *ver = [[UIDevice currentDevice] systemVersion] ?: @"?";
-    /* iPad 从 13 起系统叫 iPadOS，版本号却还是 13/14…；界面上按这个分 */
+    /* From 13 on the iPad OS is called iPadOS while the version number stays 13/14…; the label
+       splits on that */
     BOOL ipados = strncmp(name, "iPad", 4) == 0 && [ver integerValue] >= 13;
     return [NSString stringWithFormat:@"%s · %@ %@", name, ipados ? @"iPadOS" : @"iOS", ver];
 }
@@ -59,16 +60,18 @@ static void openApp(NSString *bundleID) {
 
 /* ---------- shared state ---------- */
 static NSMutableDictionary *gDevices;
-/* 报到过的安卓手机 IP：设备表按手柄建卡，没有手柄时是空的，但换肤要知道往哪台手机发 */
+/* Android phone IPs that have checked in: the device table is keyed by pad, so it is empty while no
+   pad is attached, but a theme change still needs to know which phone to send to */
 static NSMutableSet *gPhoneIPs;
-static void writeStateJSON(void);   /* 探针在收包线程里也要写，先给个前置声明 */
-/* 已经停推、卡片已消失的手柄：只留名字和端口，同一支再插回来时立刻显示真名，
-   不用等下一轮 NAME 包，也绝不因此留一张离线卡 */
+static void writeStateJSON(void);   /* the receive thread writes the probe too; forward-declared */
+/* Pads that stopped sending and whose card is gone: name and port only, so the same pad shows its
+   real name again on reconnect without waiting for the next NAME packet, and no offline card is
+   left behind for it */
 static NSMutableDictionary *gGone;
 static NSMutableArray *gLog;
-/* 视图层探针：界面真的按哪套皮肤画完、有几张卡是灰的。
-   模型（theme/devices）说「该是什么」，这两个说「屏幕上现在是什么」——
-   两者不一致时，先红的是探针，不是用户的截图。 */
+/* View-layer probe: which skin the screen was actually painted with, and how many cards are grey.
+   The model (theme/devices) says what should be; these two say what is on the screen now — when
+   they disagree the probe goes red first, not the user's screenshot. */
 static NSString *gPaintedTheme;
 static NSMutableSet *gGreyCards;
 static NSString *gLastHex;
@@ -77,15 +80,17 @@ static int gRelayPort = 0;
 static int gRAPid = -1;
 static NSDate *gRALast = nil;
 
-/* 界面语言：auto 跟随系统，zh / en 由设置页强制。T(中文, 英文) 就地给两版。 */
+/* UI language: auto follows the system, zh / en forced by the settings page. T(zh, en) returns
+   both versions inline. */
 static NSString *gLangMode = @"auto";
 static BOOL gZh = YES;
 static BOOL langIsZh(NSString *mode) {
     NSString *l = [[NSLocale preferredLanguages] firstObject] ?: @"en";
     return DSIZhForMode(mode, l);
 }
-/* 这台机器上 NSUserDefaults 不落盘（沙盒目录权限问题），语言档位同时写一份
-   纯文本到 Documents，读的时候两边都看，文本优先，重装 App 也不会丢 */
+/* NSUserDefaults does not persist on this machine (sandbox directory permissions), so the language
+   setting is also written as plain text into Documents; both are read, the file wins, and a
+   reinstall does not lose the setting */
 static NSString *langCfgPath(void) {
     NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
     return [docs stringByAppendingPathComponent:@"dsipad.lang"];
@@ -104,27 +109,28 @@ static void langSave(NSString *m) {
 static NSString *T(NSString *zh, NSString *en) { return gZh ? zh : en; }
 static void setLangMode(NSString *m);
 
-/* ---------------- 收包线程 → UI 的窄快照 ----------------
-   60pps 的包不再逐包往主线程 dispatch，收包线程只写这块纯 C 数据，
-   UI 用 0.12s 定时器一次取走。写方只有一个，读方用 seqlock 防撕裂。 */
+/* ---------------- narrow snapshot: receive thread -> UI ----------------
+   No longer dispatch 60 pps of packets to the main thread packet by packet: the receive thread
+   only writes this plain C data and the UI takes it in one go on a 0.12 s timer. One writer, and
+   the reader uses a seqlock against tearing. */
 typedef struct {
     volatile unsigned long long seq;
     int  used;
     int  padNo, btn, fA, fB, sport, port, plen;
     char src;
     double ax, ay;
-    long n;              /* 累计"变化"次数，心跳不计 */
-    long bucket;         /* 3 秒桶序号 */
-    long bucketBytes;    /* 本桶累计字节 */
-    int  lb, lfa, lfb, lax, lay;   /* 上次状态，判变化用 */
-    int  firstDone;      /* 首包只当基线，不画柱子 */
-    long long lastMs;    /* 这包到达的时间（ms），UI 靠它算"最后多久前" */
+    long n;              /* running count of changes, heartbeats excluded */
+    long bucket;         /* 3-second bucket index */
+    long bucketBytes;    /* bytes counted in this bucket */
+    int  lb, lfa, lfb, lax, lay;   /* previous state, used to detect a change */
+    int  firstDone;      /* the first packet is only a baseline and draws no bar */
+    long long lastMs;    /* arrival time of this packet in ms; the UI derives "how long ago" */
     char ip[48];
     char hex[80];
-    char name[56];       /* 安卓透传过来的手柄真名，如 "Microsoft X-Box 360 pad" */
-    char did[64];        /* 设备唯一 id（安卓给的 uniq，没有时是名字/名字#2） */
+    char name[56];       /* the pad's real name passed through by Android, e.g. "Microsoft X-Box 360 pad" */
+    char did[64];        /* stable device id (Android's uniq, otherwise the name, or name#2) */
     int  hasId;
-    unsigned long long lastSeenSeq;  /* UI 已经处理到哪个 seq：没新包就别重复处理 */
+    unsigned long long lastSeenSeq;  /* which seq the UI has handled: no new packet, no rework */
 } DsSnap;
 
 static DsSnap gSnap[16];
@@ -163,8 +169,9 @@ static void snap_push(int padNo, char src, int btn, int fA, int fB,
     if (changed) {
         s->n++;
         s->lb = btn; s->lfa = fA; s->lfb = fB; s->lax = aq; s->lay = bq;
-        /* 只有状态真的变了才计字节：30Hz 心跳包不能把柱子顶满。
-           首包只当基线，否则一开机就是一根满柱 */
+        /* Only a real state change counts bytes: a 30 Hz heartbeat must not fill the bar.
+           The first packet is a baseline only, otherwise the bar is full from the moment it
+           starts */
         if (s->firstDone) s->bucketBytes += plen;
         else s->firstDone = 1;
     }
@@ -182,7 +189,8 @@ static void snap_push(int padNo, char src, int btn, int fA, int fB,
     gSnapAny = 1;
 }
 
-/* 名字是低频信息（安卓每 2 秒发一次 NAME 包），单独走一趟，不塞进 30Hz 的数据包 */
+/* The name is low-rate information (Android sends a NAME packet every 2 s), so it travels apart
+   and is not stuffed into the 30 Hz data packet */
 static void snap_name(int padNo, char src, const char *nm)
 {
     DsSnap *s = &gSnap[snap_idx(padNo, src)];
@@ -191,7 +199,7 @@ static void snap_name(int padNo, char src, const char *nm)
     s->seq++;
 }
 
-/* 设备 id：安卓发完 NAME 紧跟一包 ID，低频、小包，只更新 id */
+/* Device id: Android sends one ID packet right after NAME; low rate, small, id only */
 static void snap_id(int padNo, char src, const char *id)
 {
     DsSnap *s = &gSnap[snap_idx(padNo, src)];
@@ -201,7 +209,8 @@ static void snap_id(int padNo, char src, const char *id)
     s->seq++;
 }
 
-/* 只发不等：给安卓的 9000 口发一条一次性命令（目前只有 FORGET），不等回包 */static void udp_send_once(NSString *ip, int port, NSString *msg)
+/* Fire and forget: send one one-shot command to the phone's 9000 port (only FORGET so far) and
+   never wait for a reply */static void udp_send_once(NSString *ip, int port, NSString *msg)
 {
     if (!ip.length) return;
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -244,8 +253,9 @@ static NSString *gLogPath = nil;static void logLine(NSString *s) {
     });
 }
 
-/* 本机选了皮肤就把 THEME 甩给所有上报过 IP 的安卓端；一台没发出去也要说明原因，
-   否则表现成「iPad 换了、手机没动」，只能靠猜 */
+/* Once a skin is chosen here, THEME goes to every Android end that has reported an IP; when not a
+   single one went out, say why — otherwise it shows up as "the iPad changed, the phone did not"
+   and there is nothing left to do but guess */
 static void sendThemeToPhones(NSString *key) {
     if (!key.length) return;
     NSMutableArray *deviceIps = [NSMutableArray array];
@@ -273,17 +283,21 @@ static int allocSlot(NSMutableDictionary *devs) {
     return 8;
 }
 
-/* 一包数据的分发：要么是 relay 状态报文，要么是手柄报文 */
-/* 安卓换了主题会发 "THEME <key>" 过来，实现对落在文件末尾（要用到 PadVC） */
+/* Dispatch of one data packet: either a relay status report or a pad report */
+/* Android sends "THEME <key>" after a theme change; the implementation sits at the end of the file
+   because it needs PadVC */
 static void applyRemoteTheme(NSString *key);
-/* 安卓回到前台会问一次当前皮肤，实现在 RDTheme 之后 */
+/* Android asks for the current skin when it returns to the foreground; implemented after RDTheme */
 static NSString *currentThemeKey(void);
 
-/* 安卓把一位置空（界面上的「P空」）或搬走时会说一句 `GONE <位号>`：这一位以后不再有包。
-   卡要跟着消失——否则界面上留着一只永远在动、其实没人控的幽灵手柄（老版本就是这样：
-   手机写着 P空，iPad 上那张卡还亮着，用户以为还有一只手柄连着）。
-   只删设备表的记录不够：8fps 的泵会拿收包快照把卡立刻建回来，所以快照也要清。
-   这里不碰 seq（收包线程与 UI 线程之间的奇偶锁），只把 lastSeenSeq 对齐当前值。 */
+/* Android clears a slot (「P空」 on screen) or moves it and says `GONE <port>`: no packet will
+   arrive on that port again, so the card has to go with it — otherwise the screen keeps a ghost
+   pad that still animates while nobody controls it (that is how older versions behaved: the phone
+   said P空 and the iPad card stayed lit, so the user believed a pad was still connected).
+   Dropping the device-table entry is not enough: the 8 fps pump rebuilds the card from the receive
+   snapshot, so the snapshot is cleared too.
+   seq is left alone here (it is the parity lock between the receive thread and the UI thread);
+   only lastSeenSeq is aligned with the current value. */
 static void dropPortNow(int port) {
     if (port < 0 || port >= 16) return;
     NSMutableArray *keys = [NSMutableArray array];
@@ -309,7 +323,8 @@ static void dropPortNow(int port) {
 
 static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, int port) {
     char ip[64]; inet_ntop(AF_INET, &from.sin_addr, ip, sizeof(ip));
-    /* 守护进程镜像时会加 "@<真实来源IP>#" 前缀，剥掉它，后面的报文按原协议解析 */
+    /* the daemon adds a "@<real source IP>#" prefix when mirroring; strip it and parse the rest
+       with the normal protocol */
     if (n > 2 && buf[0] == '@') {
         const char *h = memchr(buf, '#', (size_t)n);
         if (h && h > buf + 1 && (size_t)(h - buf) < sizeof(ip)) {
@@ -372,11 +387,13 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         return;
     }
 
-    /* 收包线程只写 C 快照：不建 NSString、不碰字典、不往主线程 dispatch。
-       60pps 的包全在主线程外消化，UI 由 0.12s 定时器统一取走。 */
+    /* The receive thread only writes the C snapshot: no NSString, no dictionaries, no dispatch to
+       the main thread. All 60 pps are consumed off the main thread and the UI takes them in one
+       go on a 0.12 s timer. */
     int sport = ntohs(from.sin_port);
-    /* 安卓透传的手柄真名：低频、小包，只更新名字，不影响柱子/在线判定
-       格式 NAME <pad> <K|V> <名字>，K=实体、V=屏幕虚拟手柄 */
+    /* The pad's real name passed through by Android: low rate, small, name only — it changes
+       neither the bar nor liveness.
+       Format NAME <pad> <K|V> <name>, K = physical, V = on-screen virtual pad */
     if (strncmp(buf, "NAME ", 5) == 0) {
         const char *q = buf + 5;
         char *end = NULL;
@@ -397,8 +414,9 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         }
         return;
     }
-    /* 设备唯一 id：安卓在 NAME 之后紧跟一包 ID <pad> <K|V> <id>。
-       卡片从此按 id 归并，不按端口 —— 换口、拔插都还是同一张卡 */
+    /* Stable device id: Android sends one ID <pad> <K|V> <id> packet right after NAME.
+       From here on cards merge by id, not by port — a port change or a replug is still the same
+       card */
     if (strncmp(buf, "ID ", 3) == 0) {
         const char *q = buf + 3;
         char *end = NULL;
@@ -415,8 +433,9 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
                 while (l > 0 && (idb[l - 1] == '\r' || idb[l - 1] == '\n' ||
                                  idb[l - 1] == ' ')) idb[--l] = 0;
                 snap_id(pn, sc, idb);
-                /* 一台设备的 id 只在第一次见到时记一笔：排查"卡片还是按端口命名"时，
-                   有这行就能分清是安卓没发 id，还是界面没认 */
+                /* A device id is logged the first time it is seen: when a card is still named
+                   after the port, this line separates "Android sent no id" from "the UI ignored
+                   it" */
                 static char logged[16][64];
                 int seen = 0;
                 for (int i = 0; i < 16; i++) if (!strcmp(logged[i], idb)) { seen = 1; break; }
@@ -433,8 +452,8 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         }
         return;
     }
-    /* 安卓把这一位置空了（「P空」）：这一位不再发包，卡也一起收掉。
-       位号 0 起，和 gDevices 里的 padNo 是同一套编号 */
+    /* Android cleared this slot (「P空」): no more packets on it, so the card goes too.
+       Slot numbers are 0-based, the same numbering as padNo in gDevices */
     if (strncmp(buf, "GONE ", 5) == 0) {
         int gone = atoi(buf + 5);
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -442,7 +461,8 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         });
         return;
     }
-    /* 安卓那边删了这台设备的记录：iPad 这张卡也一并删掉，两边不留残影 */
+    /* Android deleted the record of this pad: drop the card on the iPad as well, so neither side
+       keeps a shadow */
     if (strncmp(buf, "FORGET ", 7) == 0) {
         char idb[64];
         snprintf(idb, sizeof(idb), "%s", buf + 7);
@@ -459,15 +479,16 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         });
         return;
     }
-    /* 安卓主动通知"这一格搬走了"：换端口时立刻删旧卡，不等 3 秒离线判定。
-       尾巴是设备 id（新版）或名字（老版）。卡片键是 K:<id>，跟端口无关，
-       所以这里主要是清掉历史残卡（老键 pad%dK、名字当 id 的老卡） */
+    /* Android announces that this slot moved: the old card is dropped on a port change without
+       waiting for the 3 s offline decision. The tail is the device id (new) or the name (old).
+       Card keys are K:<id> and unrelated to the port, so this mainly clears historical leftovers
+       (old keys pad%dK, and old cards that used the name as id) */
     if (strncmp(buf, "MOVED ", 6) == 0) {
         int a = -1, b = -1, used = 0;
         char sc = 'K';
         int got = sscanf(buf, "MOVED %d %d %c %n", &a, &b, &sc, &used);
         if (got < 2 || a < 0 || a >= 8) return;
-        if (got >= 3 && sc == 'V') return;      /* 屏幕手柄身份固定，换位不换卡 */
+        if (got >= 3 && sc == 'V') return;      /* a screen pad keeps its identity, a move is not a new card */
         char tail[128];
         tail[0] = 0;
         if (got >= 3 && used > 0 && used < n) {
@@ -478,10 +499,11 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         NSString *rid = tail[0] ? [NSString stringWithUTF8String:tail] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             NSMutableArray *keys = [NSMutableArray array];
-            /* 只收拾"按端口命名"的老卡：pad0K 这种。K:<id> 这张卡跟端口无关，
-               换位时删了它，下一个数据包又会重建 —— 表现就是"切个 P 变成新手柄" */
+            /* Only the old port-named cards are cleaned up here: pad0K and the like. The K:<id> card is
+               independent of the port, and deleting it on a move would only have the next data
+               packet rebuild it — which reads as "switching P makes a new pad" */
             [keys addObject:[NSString stringWithFormat:@"pad%dK", a]];
-            if (rid && ![rid hasPrefix:@"K:"]) [keys addObject:rid];   /* 极老版本：键就是名字 */
+            if (rid && ![rid hasPrefix:@"K:"]) [keys addObject:rid];   /* very old builds: the key was the name */
             for (NSString *key in keys) {
                 if (!gDevices[key]) continue;
                 [gDevices removeObjectForKey:key];
@@ -492,8 +514,10 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         });
         return;
     }
-    /* 安卓报个到：只为一件事——iPad 重启后设备表是空的，没人发过数据包就不知道手机在哪，
-       换肤就只剩一句「THEME 没发出去：还没有设备上报过 IP」。谁报到就记下它的 IP */
+    /* Android checking in exists for one reason: after an iPad restart the device table is empty, and
+       without a single data packet there is no way to know where the phone is — a theme change
+       would only log 「THEME not sent: no device IP yet」. Whoever checks in, its IP is
+       remembered */
     if (strncmp(buf, "HELLO", 5) == 0) {
         NSString *ip = [NSString stringWithUTF8String:inet_ntoa(from.sin_addr)];
         if (ip.length) {
@@ -505,16 +529,18 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
                     logLine([NSString stringWithFormat:T(@"安卓报到 · %@", @"Android checked in · %@"), ip]);
                     writeStateJSON();
                 }
-                /* 报到就补发当前皮肤：重启后那一下换肤可能赶在报到之前，发了没人收 */
+                /* Send the current skin on check-in: after a restart the theme push can land before
+                   the check-in and go unheard */
                 NSString *k = currentThemeKey();
                 if (k.length) udp_send_once(ip, PORT_DATA, [NSString stringWithFormat:@"%s%@", TOK_THEME, k]);
             });
         }
         return;
     }
-    /* 两端共用一套皮肤：对面换了主题就把 key 报过来 */
+    /* Both ends share one set of skins: when the other side changes theme it reports the key */
     if (strncmp(buf, "THEME?", 6) == 0) {
-        /* 安卓刚从后台回来：它错过的那条 THEME 不会重发，这里把当前这套告诉它 */
+        /* Android just came back from the background: the THEME it missed is not resent, so the
+           current one is handed to it here */
         NSString *k = currentThemeKey();
         if (k.length) {
             int fd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -536,14 +562,15 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         dispatch_async(dispatch_get_main_queue(), ^{ applyRemoteTheme(tk); });
         return;
     }
-    if (strncmp(buf, "DS4P ", 5) != 0) return;   /* 杂包不建卡（守护进程会镜像所有流量） */
+    if (strncmp(buf, "DS4P ", 5) != 0) return;   /* other packets build no card (the daemon mirrors all traffic) */
 
     int padNo = 0, btn = 0, fA = 0, fB = 0;
     double ax = 0, ay = 0;
     char src = 0;
     size_t blen = strlen(buf);
-    /* 报文末尾可能带 \r\n（安卓侧不同发送路径），先退掉空白再取来源标记，
-       否则 src 判不出来，卡片徽标就只剩 "P1" 而丢了"实体/屏幕" */
+    /* The packet may end in \r\n (different send paths on Android): trim the whitespace first and
+       only then read the source marker, otherwise src cannot be told and the card badge falls back
+       to "P1" with the physical/screen part lost */
     while (blen > 0 && (buf[blen - 1] == '\n' || buf[blen - 1] == '\r' ||
                         buf[blen - 1] == ' ' || buf[blen - 1] == '\t')) blen--;
     if (blen > 0 && (buf[blen - 1] == 'K' || buf[blen - 1] == 'V')) src = buf[blen - 1];
@@ -556,12 +583,13 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
     for (int i = 0; i < n && i < 16 && hn < (int)sizeof(hexc) - 4; i++)
         hn += snprintf(hexc + hn, sizeof(hexc) - hn, "%02X ", (unsigned char)buf[i]);
 
-    /* 屏幕手柄(V)的包有没有进到 App：头三包必记，之后每 300 包（约 10 秒）一行。
-       iPad 抓不了图，"卡片没出来"时这个计数在不在涨就是唯一证据 */
+    /* Did the screen-pad (V) packet reach the app: the first three always, then one line every 300
+       packets (~10 s). The iPad cannot be screenshotted, so when "the card did not show up" this
+       counter rising is the only evidence */
     if (src == 'V') {
         static long vIn = 0;
         if (vIn < 3 || (vIn % 300) == 0)
-            logLine([NSString stringWithFormat:@"V包 #%ld padNo=%d %zuB", vIn + 1, padNo, (size_t)n]);
+            logLine([NSString stringWithFormat:@"V packet #%ld padNo=%d %zuB", vIn + 1, padNo, (size_t)n]);
         vIn++;
     }
 
@@ -569,10 +597,13 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
 }
 
 
-/* 每 0.5 秒向安卓伪造口测一次 RTT，只用来画卡片上的延时数字。
-   只探「还在线的」设备：离线格子不探，安静的设备就该被真正放过。
-   日志里不写每一次采样（每秒两条、全是噪音），只在链路真的断了/接回来时记一笔。 */
-static volatile int gProbeGen = 0;   /* 每建一次 +1，老线程看到号变了就自己退场 */
+/* Measure RTT against the Android pad port every 0.5 s, only to draw the latency number on the
+   card.
+   Only devices that are still online are probed: an offline cell is not probed, a quiet device
+   deserves to be left alone.
+   Not every sample is logged (two lines a second is pure noise); only a real link drop or
+   recovery gets a line. */
+static volatile int gProbeGen = 0;   /* +1 per start; an old thread sees the change and leaves */
 
 static void startLatencyProbe(void) {
     int gen = ++gProbeGen;
@@ -591,9 +622,10 @@ static void startLatencyProbe(void) {
                 for (NSString *k in gDevices) {
                     NSString *ip = gDevices[k][@"ip"];
                     if (!ip.length) continue;
-                    /* 只探在线的那几路：卡片已经按 3 秒无包判离线了，
-                       离线的格子还每 0.5 秒打一发 PING 纯属白耗电、白刷日志，
-                       等它真有包回来自己就会重新变在线，探针不必守着 */
+                    /* Probe only the live slots: a card already goes offline after 3 s without a packet,
+                       and firing a PING into an offline cell every 0.5 s is wasted power and wasted
+                       log space. A device that starts sending again comes back online by itself,
+                       so the probe does not need to watch it */
                     NSDate *last = gDevices[k][@"last"];
                     if (last && [now timeIntervalSinceDate:last] >= 3.0) continue;
                     [set addObject:ip];
@@ -601,14 +633,14 @@ static void startLatencyProbe(void) {
                 liveN = set.count;
                 ips = [set allObjects];
             });
-            if (liveN == 0) {   /* 全离线：这一轮直接睡过去，不发任何包 */
+            if (liveN == 0) {   /* all offline: sleep through this round without sending anything */
                 [NSThread sleepForTimeInterval:0.5];
                 continue;
             }
             for (NSString *ip in ips) {
                 struct sockaddr_in a; memset(&a, 0, sizeof(a));
                 a.sin_family = AF_INET;
-                a.sin_port = htons(PORT_DATA);   /* 探针走数据口，安卓在同一端口回 STATUS */
+                a.sin_port = htons(PORT_DATA);   /* the probe goes out on the data port, Android answers on the same one */
                 inet_pton(AF_INET, ip.UTF8String, &a.sin_addr);
                 char junk[256]; struct sockaddr_in jf; socklen_t jl = sizeof(jf);
                 while (recvfrom(s, junk, sizeof(junk) - 1, 0, (struct sockaddr *)&jf, &jl) > 0) { }
@@ -617,7 +649,8 @@ static void startLatencyProbe(void) {
                 char rb[128]; struct sockaddr_in from; socklen_t fl = sizeof(from);
                 ssize_t rn = recvfrom(s, rb, sizeof(rb) - 1, 0, (struct sockaddr *)&from, &fl);
                 double ms = (rn > 0) ? [[NSDate date] timeIntervalSinceDate:t0] * 1000.0 : -1.0;
-                /* 每 5 秒留一条探针结果：数字不出来时，先分得清是"没回包"还是"回了但没画" */
+                /* One probe result every 5 s: when the number does not appear, this separates "no reply came
+                   back" from "it came back but was not drawn" */
                 {
                     static double lastProbeLog = 0;
                     double nowS = [[NSDate date] timeIntervalSince1970];
@@ -628,7 +661,8 @@ static void startLatencyProbe(void) {
                     }
                 }
 
-                /* 连续丢 3 秒（6 拍）才算断，单拍丢了不吭声——Wi-Fi 抖一下很正常 */
+                /* Three seconds (six beats) without a reply counts as down; a single lost beat says nothing —
+                   Wi-Fi hiccups are normal */
                 int lost = [lostMap[ip] intValue];
                 if (ms < 0) {
                     lost++;
@@ -644,13 +678,13 @@ static void startLatencyProbe(void) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     for (NSString *k in gDevices) {
                         if (![gDevices[k][@"ip"] isEqualToString:ip]) continue;
-                        if (ms < 0) {   /* 丢包不写 200，保留上一次真值，只累加丢失计数 */
+                        if (ms < 0) {   /* on a lost sample keep the last real value, only count the loss */
                             gDevices[k][@"lostN"] = @([gDevices[k][@"lostN"] intValue] + 1);
                             continue;
                         }
                         gDevices[k][@"lostN"] = @0;
                         NSNumber *old = gDevices[k][@"rtt"];
-                        /* 指数平滑（α=0.3）：2 秒内就收敛，不用等 8 个样本 */
+                        /* Exponential smoothing (α=0.3): settles within 2 s instead of waiting for 8 samples */
                         double v = old ? old.doubleValue * 0.7 + ms * 0.3 : ms;
                         gDevices[k][@"rtt"] = @(v);
                         gDevices[k][@"win"] = @[@(v)];
@@ -663,13 +697,15 @@ static void startLatencyProbe(void) {
     });
 }
 
-/* 当前界面这路监听。iOS 把 App 挂起过之后，原来的 UDP 绑定会收不到包
-   （日志上看就是"回到前台"之后一直没动静），所以前台恢复时要整条重建 */
+/* The listener this screen currently runs. After iOS suspends the app the old UDP binding stops
+   receiving (in the log it is "nothing happens after coming back to the foreground"), so the whole
+   thing is rebuilt on foreground return */
 static volatile int gLisFd = -1;
 static volatile int gLisPort = 0;
 
 static void listen_on(int port) {
-    /* 先关掉旧的：同一个端口重复 bind 会失败，而且旧线程还阻塞在 recvfrom 上 */
+    /* Close the old one first: binding the same port twice fails, and the old thread is still
+       blocked in recvfrom */
     int old = gLisFd;
     gLisFd = -1;
     if (old >= 0) { shutdown(old, SHUT_RDWR); close(old); }
@@ -692,13 +728,13 @@ static void listen_on(int port) {
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
         char buf[2048];
         while (1) {
-            if (gLisFd != s) break;          /* 已被新的一路替换，这条线程该退了 */
+            if (gLisFd != s) break;          /* replaced by a newer listener; this thread should retire */
             struct sockaddr_in from; socklen_t fl = sizeof(from);
             memset(&from, 0, sizeof(from));
             ssize_t n = recvfrom(s, buf, sizeof(buf), 0, (struct sockaddr *)&from, &fl);
             if (n < 0) {
                 if (gLisFd != s) break;
-                usleep(20000);               /* 不忙等，等下一拍或等被替换 */
+                usleep(20000);               /* no busy loop: wait for the next beat or for replacement */
                 continue;
             }
             if (n == 0) continue;
@@ -712,15 +748,17 @@ static void startListener(void) {
     static BOOL started = NO;
     if (started) return;
     started = YES;
-    /* 设备数据统一由后台守护进程 dsipadd 收（9000），它再镜像一份到 9009 给界面；
-       DsiPad 自己不再占 9000，也不再转发——它被系统挂起也不影响手柄 */
+    /* Device data is received by the background daemon dsipadd (9000), which then mirrors a copy to
+       9009 for the UI. DsiPad no longer binds 9000 itself and no longer forwards — a suspend by
+       the system therefore cannot stop the pads */
     int ports[] = {PORT_APP};
     for (int i = 0; i < 1; i++) listen_on(ports[i]);
 }
 
-/* ---------- 皮肤：三套主题，所有颜色从这里取，别再写死 ----------
-   默认粉紫（动漫）、古风水墨（宣纸赭红）、星河（深空蓝紫）。
-   切换入口在标题栏右侧，选择存在 NSUserDefaults 里，重启也记得。 */
+/* ---------- skins: every colour comes from here, no literals elsewhere ----------
+   Default pink-violet (anime), ink wash (paper and ochre-red), galaxy (deep blue-violet).
+   The switch sits at the right of the title bar and the choice is kept in NSUserDefaults, so it
+   survives a restart. */
 static UIColor *RDColor(NSUInteger rgb, CGFloat a) {
     return [UIColor colorWithRed:((rgb >> 16) & 255) / 255.0
                            green:((rgb >> 8) & 255) / 255.0
@@ -734,7 +772,7 @@ static RDTheme *gTheme;
 @property (nonatomic, copy) NSString *key, *label;
 @property (nonatomic, strong) NSDictionary *c;
 @property (nonatomic) BOOL dark, hideBg;
-/* 空状态用的主题符号字与字体取向：古风主题走宋体，其余走无衬线 */
+/* Glyph and font flavour of the empty state: the period themes use a serif, the rest sans-serif */
 @property (nonatomic, copy) NSString *glyph;
 @property (nonatomic) BOOL serif;
 @property (nonatomic, copy) NSString *bgName;
@@ -751,7 +789,7 @@ static RDTheme *gTheme;
     if (arr) return arr;
     NSMutableArray *a = [NSMutableArray array];
 
-    /* 1. 默认：粉紫 */
+    /* 1. default: pink-violet */
     RDTheme *t1 = [RDTheme new];
     t1.key = @"default"; t1.label = @"默认"; t1.glyph = @"柄"; t1.dark = NO; t1.hideBg = NO; t1.bgName = @"bg.jpg";
     t1.c = @{@"bg": @0xFBEFFF, @"bg2": @0xEDE6FE, @"bg3": @0xFBF3FF,
@@ -767,7 +805,7 @@ static RDTheme *gTheme;
              @"veilA": @[@0.16, @0.62, @0.90]};
     [a addObject:t1];
 
-    /* 2. 古风水墨：宣纸底、墨字、朱砂点、松烟绿。背景插画关掉，留白才像纸 */
+    /* 2. ink wash: paper ground, ink text, cinnabar dots, pine-soot green. The illustration is off, since only whitespace reads as paper */
     RDTheme *t2 = [RDTheme new];
     t2.key = @"ink"; t2.label = @"水墨"; t2.glyph = @"墨"; t2.serif = YES; t2.dark = NO; t2.hideBg = NO; t2.bgName = @"bg_ink.jpg";
     t2.c = @{@"bg": @0xF3EEE4, @"bg2": @0xE5DBCB, @"bg3": @0xF8F4EC,
@@ -783,7 +821,7 @@ static RDTheme *gTheme;
              @"veilA": @[@0.12, @0.42, @0.72]};
     [a addObject:t2];
 
-    /* 3. 星河：深空底、星蓝与紫辉，插画压暗当星云 */
+    /* 3. galaxy: deep-space ground, star blue and violet glow, the illustration dimmed into a nebula */
     RDTheme *t3 = [RDTheme new];
     t3.key = @"galaxy"; t3.label = @"星河"; t3.glyph = @"星"; t3.dark = YES; t3.hideBg = NO; t3.bgName = @"bg_galaxy.jpg";
     t3.c = @{@"bg": @0x0B1020, @"bg2": @0x1A2244, @"bg3": @0x121A33,
@@ -799,7 +837,7 @@ static RDTheme *gTheme;
              @"veilA": @[@0.35, @0.75, @0.94]};
     [a addObject:t3];
 
-    /* 4. 大墟夜景：黑山残月、冷蓝月光，暗色 */
+    /* 4. abyss: black hills under a thin moon, cold blue light, dark */
     RDTheme *t4 = [RDTheme new];
     t4.key = @"abyss"; t4.label = @"大墟"; t4.glyph = @"墟"; t4.serif = YES; t4.dark = YES; t4.hideBg = NO; t4.bgName = @"bg_abyss.jpg";
     t4.c = @{@"bg": @0x0C1220, @"bg2": @0x161F30, @"bg3": @0x111A29,
@@ -815,7 +853,7 @@ static RDTheme *gTheme;
              @"veilA": @[@0.38, @0.78, @0.94]};
     [a addObject:t4];
 
-    /* 5. 天魔教血色：暗红天幕、血月魔纹，暗色 */
+    /* 5. blood sect: dark red sky, blood moon and sigils, dark */
     RDTheme *t5 = [RDTheme new];
     t5.key = @"blood"; t5.label = @"天魔"; t5.glyph = @"魔"; t5.serif = YES; t5.dark = YES; t5.hideBg = NO; t5.bgName = @"bg_blood.jpg";
     t5.c = @{@"bg": @0x140A0C, @"bg2": @0x231114, @"bg3": @0x1A0D10,
@@ -831,7 +869,7 @@ static RDTheme *gTheme;
              @"veilA": @[@0.40, @0.80, @0.95]};
     [a addObject:t5];
 
-    /* 6. 剑来·青衫：雨中小巷，纸底墨绿，浅色 */
+    /* 6. qingshan: a rainy alley, paper ground and ink green, light */
     RDTheme *t6 = [RDTheme new];
     t6.key = @"qingshan"; t6.label = @"青衫"; t6.glyph = @"衫"; t6.serif = YES;
     t6.dark = NO; t6.hideBg = NO; t6.bgName = @"bg_qingshan.jpg";
@@ -848,7 +886,7 @@ static RDTheme *gTheme;
              @"veilA": @[@0.10, @0.38, @0.70]};
     [a addObject:t6];
 
-    /* 7. 剑来·剑气：长城万剑冲霄，冷蓝夜底，暗色 */
+    /* 7. jianqi: a thousand swords above the wall, cold blue night, dark */
     RDTheme *t7 = [RDTheme new];
     t7.key = @"jianqi"; t7.label = @"剑气"; t7.glyph = @"剑"; t7.serif = YES;
     t7.dark = YES; t7.hideBg = NO; t7.bgName = @"bg_jianqi.jpg";
@@ -865,7 +903,7 @@ static RDTheme *gTheme;
              @"veilA": @[@0.34, @0.74, @0.93]};
     [a addObject:t7];
 
-    /* 8. 剑神：夜墙上一剑出鞘，白金剑光，暗色 */
+    /* 8. sword god: one blade drawn against a night wall, white-gold light, dark */
     RDTheme *t8 = [RDTheme new];
     t8.key = @"swordgod"; t8.label = @"剑神"; t8.glyph = @"剑"; t8.serif = YES;
     t8.dark = YES; t8.hideBg = NO; t8.bgName = @"bg_swordgod.jpg";
@@ -882,7 +920,7 @@ static RDTheme *gTheme;
              @"veilA": @[@0.32, @0.70, @0.92]};
     [a addObject:t8];
 
-    /* 9. 子虚：雪原白衣孤剑，冷白纸底，浅色 */
+    /* 9. zixu: a lone blade in white on snow, cold white ground, light */
     RDTheme *t9 = [RDTheme new];
     t9.key = @"zixu"; t9.label = @"子虚"; t9.glyph = @"虚"; t9.serif = YES;
     t9.dark = NO; t9.hideBg = NO; t9.bgName = @"bg_zixu.jpg";
@@ -899,7 +937,7 @@ static RDTheme *gTheme;
              @"veilA": @[@0.10, @0.40, @0.72]};
     [a addObject:t9];
 
-    /* 10. 元婴：山巅出窍，青与金，暗色 */
+    /* 10. yuanying: leaving the body on a peak, jade and gold, dark */
     RDTheme *t10 = [RDTheme new];
     t10.key = @"yuanying"; t10.label = @"元婴"; t10.glyph = @"婴"; t10.serif = YES;
     t10.dark = YES; t10.hideBg = NO; t10.bgName = @"bg_yuanying.jpg";
@@ -916,7 +954,7 @@ static RDTheme *gTheme;
              @"veilA": @[@0.34, @0.74, @0.93]};
     [a addObject:t10];
 
-    /* 11. 剑妈：桥洞下的持剑者，江面倒影，暗色偏冷 */
+    /* 11. jianma: the sword bearer under the bridge, reflection on the river, dark and cool */
     RDTheme *t11 = [RDTheme new];
     t11.key = @"jianma"; t11.label = @"剑妈"; t11.glyph = @"桥"; t11.serif = YES;
     t11.dark = YES; t11.hideBg = NO; t11.bgName = @"bg_jianma.jpg";
@@ -933,7 +971,7 @@ static RDTheme *gTheme;
              @"veilA": @[@0.32, @0.72, @0.93]};
     [a addObject:t11];
 
-    /* 12. 阿良：一剑劈开山与云，暖金天光，暗色 */
+    /* 12. aliang: one cut through mountain and cloud, warm gold light, dark */
     RDTheme *t12 = [RDTheme new];
     t12.key = @"aliang"; t12.label = @"阿良"; t12.glyph = @"良"; t12.serif = YES;
     t12.dark = YES; t12.hideBg = NO; t12.bgName = @"bg_aliang.jpg";
@@ -950,7 +988,7 @@ static RDTheme *gTheme;
              @"veilA": @[@0.30, @0.70, @0.92]};
     [a addObject:t12];
 
-    /* 13. 镇魂：粗砺厚涂、血线牵引、鬼手向上，暗色高对比 */
+    /* 13. zhenhun: rough impasto, blood threads pulling, ghost hands reaching up, dark and high contrast */
     RDTheme *t13 = [RDTheme new];
     t13.key = @"zhenhun"; t13.label = @"镇魂"; t13.glyph = @"魂"; t13.serif = YES;
     t13.dark = YES; t13.hideBg = NO; t13.bgName = @"bg_zhenhun.jpg";
@@ -971,8 +1009,9 @@ static RDTheme *gTheme;
     return arr;
 }
 
-/* 这台机器上 NSUserDefaults 不落盘，主题下标也存一份文本文件：
-   只写 defaults 的话，换完皮肤重建界面又读回旧下标，表现就是「点了没换背景」 */
+/* NSUserDefaults does not persist on this machine, so the theme index also goes into a text file.
+   With defaults only, a rebuild after a skin change reads the old index back, which shows up as
+   "picked it and the background did not change" */
 static NSString *themeIdxPath(void) {
     NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
     return [docs stringByAppendingPathComponent:@"dsipad.theme"];
@@ -991,9 +1030,11 @@ static void themeIdxSave(NSInteger i) {
                                                  encoding:NSUTF8StringEncoding error:NULL];
 }
 
-/* 测试探针：当前状态写成一份固定格式的 state.json，测试读它，不读日志文案。
-   日志是给人看的，措辞一改不该让 BDD 变红；这份文件的字段是契约，改字段名要同步改
-   test/bdd/domain.py。设备表只在启动/换肤/换语言时刷新，避免每个数据包都落一次盘。 */
+/* Test probe: the current state goes into a fixed-format state.json that the cases read instead
+   of the log wording. Logs are for people, and a reworded line must not turn a BDD case red; the
+   fields of this file are the contract, so renaming one means editing test/bdd/domain.py with it.
+   The device table is only refreshed on launch, skin change and language change, so that no disk
+   write happens per data packet. */
 static NSString *statePath(void) {
     NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
     return [docs stringByAppendingPathComponent:@"state.json"];
@@ -1004,8 +1045,8 @@ static void writeStateJSON(void) {
     NSDate *now = [NSDate date];
     for (NSString *k in gDevices) {
         NSDictionary *d = gDevices[k];
-        /* 在线与否由「最后一次收到包」算出来，不另存状态位：卡片留着但标离线，
-           这才是用户看到的（卡不会凭空消失，只是变灰） */
+        /* Liveness is derived from the last packet rather than stored as a flag: the card stays
+           but is marked offline, which is what the user sees (a card does not vanish, it greys) */
         NSDate *last = d[@"last"];
         BOOL online = last ? [now timeIntervalSinceDate:last] < 3.0 : NO;
         [devs addObject:@{@"key": k,
@@ -1017,15 +1058,18 @@ static void writeStateJSON(void) {
     NSDictionary *st = @{
         @"theme": [RDTheme cur].key ?: @"",
         @"themeIdx": @([RDTheme index]),
-        /* 视图层两个字段：theme 是「该画哪套」，renderedTheme 是「界面最后按哪套画完」。
-           换肤时两者短暂不同，正说明重建没走到；只读 theme 的用例会把这种失败看绿 */
+        /* Two view-layer fields: theme is the skin that should be painted, renderedTheme is the
+           one the screen was last built with. They differ briefly while a skin change is in flight,
+           which is exactly a rebuild that did not happen; a case reading theme alone goes green on
+           that failure */
         @"renderedTheme": gPaintedTheme ?: @"",
         @"cardGrey": @(gGreyCards.count > 0),
         @"bg": DSIBgFor([RDTheme cur].bgName, [RDTheme cur].hideBg),
         @"hideBg": @([RDTheme cur].hideBg),
         @"langMode": gLangMode ?: @"auto",
-        /* 设置页两件事的探针：转发开关和事件流条数。用例要读的是「开关真的拨过去了」和
-           「清空真的清了」，不是「按钮点得动」 */
+        /* Probes for the two settings-page facts: the relay switch and the event-stream length.
+           A case reads "the switch really flipped" and "clear really cleared", not "the button
+           can be tapped" */
         @"relay": @(gRelay),
         @"logCount": @((long)gLog.count),
         @"zh": @(gZh),
@@ -1063,7 +1107,7 @@ static void writeStateJSON(void) {
 }
 @end
 
-/* 按语义取色：RDt(@"card", 1)，换主题时全界面跟着变 */
+/* Colour by meaning: RDt(@"card", 1); the whole screen follows a theme change */
 static UIColor *RDt(NSString *k, CGFloat a) {
     return [[RDTheme cur] color:k alpha:a];
 }
@@ -1079,7 +1123,7 @@ static UIColor *RDt(NSString *k, CGFloat a) {
 #define RD_ACCENT2 RDt(@"accent2", 1)
 #define RD_LINE   RDt(@"line", 1)
 #define RD_GOOD   RDt(@"good", 1)
-/* ---------- 主题选择：一行两个，一屏正好 4 个，多的一格往下滑 ---------- */
+/* ---------- theme picker: two per row, four per screen, the rest scroll ---------- */
 @interface ThemePickVC : UIViewController
 @property (nonatomic, copy) void (^onPick)(NSUInteger idx);
 - (void)buildForSize:(CGSize)size;
@@ -1096,8 +1140,9 @@ static UIColor *RDt(NSString *k, CGFloat a) {
     self.view.backgroundColor = RD_CARD;
 }
 
-/* 横屏竖屏各算一次：格子数、宽高比都按当前屏幕重排。以前只在 viewDidLoad 里算一遍，
-   转屏之后照旧用竖屏的列宽横向铺开，底下就露出一整块空地板 */
+/* Recompute for landscape and portrait: cell count and aspect follow the current screen. This
+   used to be computed once in viewDidLoad, so after a rotation the portrait column width was
+   reused sideways and a whole empty floor showed at the bottom */
 - (void)viewWillLayoutSubviews {
     [super viewWillLayoutSubviews];
     CGSize s = self.view.bounds.size;
@@ -1110,11 +1155,13 @@ static UIColor *RDt(NSString *k, CGFloat a) {
 - (void)buildForSize:(CGSize)size {
     for (UIView *v in [self.view.subviews copy]) [v removeFromSuperview];
 
-    /* 主题就是换整台机器的皮肤，本身该占满屏；做成小弹窗会让人以为只是改这一块 */
+    /* A theme repaints the whole device, so it takes the full screen; a small popover would read as
+       a change to this panel only */
     CGFloat gap = 16, left = 24, head = 58, footH = 24;
     NSArray *allThemes = [RDTheme all];
-    /* 13 格 + 右下那张说明卡跨两列，一共 15 格：格子尺寸按「铺满这块屏」反推，
-       横屏落 5×3、竖屏落 3×5，最后一行永远贴着底边 */
+    /* 13 tiles plus the note card at bottom right spanning two columns, 15 cells in all: the cell
+       size is derived from filling this screen, which lands 5x3 in landscape and 3x5 in portrait
+       with the last row always against the bottom edge */
     DSIThemeGrid gr = DSIThemeGridFor(size.width, size.height,
                                       (NSInteger)allThemes.count + 2,
                                       gap, left, head, footH);
@@ -1127,8 +1174,8 @@ static UIColor *RDt(NSString *k, CGFloat a) {
     panel.backgroundColor = RD_CARD;
     [self.view addSubview:panel];
 
-    /* 标题左边那枚小圆标：设计稿里主题、状态、设置三页都有同一颗标记，
-       认页面靠它，不靠读完标题 */
+    /* The small round badge left of the title: the theme, status and settings pages all carry the
+       same mark, and it identifies the page without reading the title */
     UILabel *ico = [[UILabel alloc] initWithFrame:CGRectMake(22, 15, 24, 24)];
     ico.text = @"柄";
     ico.textAlignment = NSTextAlignmentCenter;
@@ -1173,7 +1220,8 @@ static UIColor *RDt(NSString *k, CGFloat a) {
         b.layer.borderWidth = on ? 3 : 1;
         b.layer.borderColor = (on ? RD_ACCENT : RD_LINE).CGColor;
         [b addTarget:self action:@selector(pick:) forControlEvents:UIControlEventTouchUpInside];
-        /* 自检口子按名字找格子：tile:<皮肤 key>。坐标会随版式变，名字不变 */
+        /* The self-tap hook finds a tile by name, tile:<theme key>. Coordinates follow the
+           layout, the name does not */
         b.accessibilityIdentifier = [@"tile:" stringByAppendingString:th.key ?: @""];
 
         UIImage *img = [UIImage imageNamed:th.bgName];
@@ -1192,7 +1240,8 @@ static UIColor *RDt(NSString *k, CGFloat a) {
             [b addSubview:bgv];
         }
 
-        /* 设计稿里名字是直接压在画上的，没有那条黑底：深色画用白字，浅色画用深字 */
+        /* In the design the name sits straight on the art with no dark bar behind it: white on a
+           dark image, dark on a light one */
         UILabel *nm = [[UILabel alloc] initWithFrame:CGRectMake(12, ch - 26, cw - 24, 20)];
         nm.text = th.label;
         nm.font = [UIFont boldSystemFontOfSize:13];
@@ -1223,8 +1272,8 @@ static UIColor *RDt(NSString *k, CGFloat a) {
         [sc addSubview:b];
     }
 
-    /* 13 格铺完第三行还剩两格，设计稿把这块空位写成一张说明卡，
-       而不是留一块空地板 —— 顺手把「为什么两边会一起变」讲在这里 */
+    /* 13 tiles leave two cells in the third row, and the design fills that gap with a note card
+       rather than an empty floor — which is also where "why both sides change" gets explained */
     NSInteger ni = (NSInteger)all.count;
     NSInteger nCol = ni % cols;
     if (nCol > 0 && nCol < cols) {
@@ -1252,7 +1301,7 @@ static UIColor *RDt(NSString *k, CGFloat a) {
         [note addSubview:nb];
     }
 
-    /* 右下角一行小字：一共几格、当前这格是活的 */
+    /* The small line at bottom right: how many tiles, and that the current one is live */
     NSInteger rows = nRows;
     UILabel *foot = [[UILabel alloc] initWithFrame:CGRectMake(left, top + rows * (ch + gap) - gap + 6, pw - left * 2, 16)];
     foot.text = T([NSString stringWithFormat:@"%ld 格 · 当前已接入", (long)all.count],
@@ -1266,8 +1315,8 @@ static UIColor *RDt(NSString *k, CGFloat a) {
 }
 
 - (void)pick:(UIButton *)b {
-    /* 这里只负责「哪一格」：换成哪套皮肤由 PadVC 的 applyThemeAtIndex: 做，
-       点格子和 picktheme 那条口子共用那一份代码 */
+    /* Only "which cell" is decided here: applying the skin is PadVC's applyThemeAtIndex:, so a
+       tile tap and the picktheme hook share one copy of that code */
     if (self.onPick) self.onPick((NSUInteger)b.tag);
     [self dismissViewControllerAnimated:NO completion:nil];
 }
@@ -1296,7 +1345,8 @@ static UIColor *RDt(NSString *k, CGFloat a) {
     self.layer.borderColor = RD_LINE.CGColor;
 
     _icon = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 0, 0)];
-    _icon.text = icon;      /* 老版本用 emoji 当图标，现在只留状态圆点，参数保留兼容 */
+    _icon.text = icon;      /* older builds used an emoji icon; now only the status dot is drawn and
+                               the parameter stays for compatibility */
     _icon.hidden = YES;
     [self addSubview:_icon];
 
@@ -1327,13 +1377,15 @@ static UIColor *RDt(NSString *k, CGFloat a) {
 }
 @end
 
-/* 卡片只占左边一条，右边留给主题里的人物；元素都在左侧 200pt 内，窄了也不挤 */
+/* The card takes only a strip on the left, leaving the right to the character in the artwork;
+   every element sits within 200 pt of the left edge, so a narrow screen is not cramped */
 static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
 /* ---------- device card ---------- */
-/* 每 1 秒一根柱子，保留最近 24 秒；对数刻度，1 包/秒和 60 包/秒都能看出来 */
+/* One bar per second, the last 24 s kept; a log scale, so both 1 pps and 60 pps are readable */
 @interface TrafficBars : UIView
 @property (nonatomic, strong) NSArray *vals;
-/* 离线：柱图压成一条平线，和「停在这里」的按键、摇杆对齐 —— 不靠透明度表达断连 */
+/* Offline: the bars flatten into a line, matching the frozen buttons and stick — a dropped link
+   is not expressed through opacity */
 @property (nonatomic) BOOL flat;
 @end
 
@@ -1361,7 +1413,7 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
     for (NSNumber *n in self.vals) mx = MAX(mx, n.doubleValue);
     if (mx <= 0) mx = 1;
 
-    /* 每格 22pt、柱宽 20pt（只剩 2pt 缝）；能放几根放几根，横屏自然更多 */
+    /* 22 pt per slot, 20 pt per bar (a 2 pt gap); as many as fit, which is more in landscape */
     CGFloat slotW = 22.0, barW = 20.0;
     NSInteger fit = (NSInteger)(w / slotW);
     NSInteger total = (NSInteger)self.vals.count;
@@ -1370,7 +1422,7 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
     for (NSInteger j = 0; j < show; j++) {
         NSUInteger i = total - show + j;
         double v = [self.vals[i] doubleValue];
-        if (v <= 0) continue;                       /* 没按键就不画柱 */
+        if (v <= 0) continue;                       /* no press, no bar */
         double k = log10(v + 1) / log10(mx + 1);
         CGFloat bh = MAX(2.0, k * (h - 4));
         CGRect b = CGRectMake(x0 + j * slotW, h - bh - 1, barW, bh);
@@ -1381,8 +1433,9 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
 @end
 
 /* ---------- empty slot ---------- */
-/* 空位不是"没有卡"：固定四格 2×2，没人占的格子画虚线 + 「未接」，
-   这样接入第二支手柄时卡片不会整面墙重排，一眼也知道还差几路 */
+/* An empty slot is not "no card": the grid is a fixed 2x2, and an unused cell draws a dashed
+   outline plus 「未接」, so connecting a second pad does not rearrange the whole wall and a glance
+   tells how many slots are still free */
 @interface EmptyCard : UIView
 @property (nonatomic, strong) UILabel *name, *hint;
 @property (nonatomic, strong) CAShapeLayer *dash;
@@ -1429,7 +1482,8 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
     self.dash.path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.5, 0.5)
                                                    cornerRadius:14].CGPath;
     self.dash.strokeColor = RDt(@"dim2", 0.85).CGColor;
-    /* 空位压在插画亮处时虚线几乎看不见，加一层半透明底把它从背景里托出来 */
+    /* Over a bright part of the artwork the dashed outline almost disappears, so a translucent
+       fill lifts it off the background */
     self.dash.fillColor = RDt(@"card", 0.42).CGColor;
     self.name.frame = CGRectMake(0, h / 2 - 26, w, 26);
     self.hint.frame = CGRectMake(0, h / 2 + 2, w, 18);
@@ -1469,7 +1523,7 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
     self.layer.cornerRadius = 14;
     self.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
     self.layer.borderColor = RD_LINE.CGColor;
-    /* 浅底上不给投影，白卡会糊进背景里 */
+    /* No shadow on a light ground, or a white card smears into the background */
     self.layer.shadowColor = RDt(@"accent2", 1).CGColor;
     self.layer.shadowOpacity = 0.18;
     self.layer.shadowRadius = 9;
@@ -1499,8 +1553,8 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
     _meta.textColor = RDt(@"ink", 1);
     [self addSubview:_meta];
 
-    /* 原来这里有个 hex 标签，离线时只有一个「—」，在线时是一串 16 进制按键码：
-       对使用者没有信息量，还挤掉了手柄名字，整块去掉 */
+    /* A hex label used to sit here: a single dash when offline, a run of hex key codes when
+       online. It told a user nothing and squeezed out the pad name, so the whole block is gone */
 
     _forget = [UIButton buttonWithType:UIButtonTypeCustom];
     _forget.frame = CGRectMake(frame.size.width - 40, 13, 28, 28);
@@ -1510,9 +1564,9 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
     [_forget addTarget:self action:@selector(tapForget) forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:_forget];
 
-    /* 四键按真机位置摆菱形：✕下 ○右 △上 □左（bit0..3 = 下 右 上 左）。
-       原来是一排 20pt 小键横着码，四台手柄的卡看起来像一串标签，
-       现在摆回手柄上的方位，一眼能对上手 */
+    /* The four face buttons sit in a diamond as on the real pad: ✕ down, ○ right, △ up, □ left
+       (bit0..3 = down, right, up, left). They used to be a row of 20 pt keys, which made four cards
+       look like a list of tags; back in the pad's own arrangement a glance maps them to the hand */
     self.chips = [NSMutableArray array];
     NSArray *sym = @[@"✕", @"○", @"△", @"□"];
     for (int i = 0; i < 4; i++) {
@@ -1529,8 +1583,9 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
     }
 
     self.pills = [NSMutableArray array];
-    /* 只留 SEL / STA：肩键在手机上已经变成连招组合键，位不再发过来，画出来只会误导。
-       常态描边、按下填色，跟四键区分开，不然一排实心块分不清哪个是主键 */
+    /* Only SEL / STA are kept: on the phone the shoulders became the combo keys and those bits no
+       longer arrive, so drawing them would only mislead. Outline at rest, filled when pressed,
+       which separates them from the four face buttons */
     NSArray *plabels = @[@"SEL", @"STA"];
     for (int i = 0; i < 2; i++) {
         UILabel *v = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -1547,9 +1602,10 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
         [self.pills addObject:v];
     }
 
-    /* 摇杆指示做成圆盘：真机的摇杆就是圆形限位，方框里斜向永远贴不到角，
-       看着永远"没到头"。卡上只画摇杆不画十字 —— 八向判定在映射页的回显卡里看，
-       主卡摆十字还会让人以为能点 */
+    /* The stick indicator is a disc: a real stick has a round gate, and inside a square a diagonal
+       never reaches the corner, so it always looks short of full. The card draws the stick only,
+       no cross — the 8-way decision is visible on the mapping page, and a cross here would read as
+       tappable */
     self.stickBase = [[UIView alloc] initWithFrame:CGRectZero];
     self.stickBase.backgroundColor = RDt(@"card2", 1);
     self.stickBase.layer.cornerRadius = 37;
@@ -1562,8 +1618,9 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
     self.knob.layer.cornerRadius = 14;
     [self.stickBase addSubview:self.knob];
 
-    /* 中轴那块：摇杆和四键之间不能空着。放的是指南键说明（PS / XBOX 拉起 RetroArch），
-       一个软底块把它托住，三块比重才接近 */
+    /* The middle column: the gap between stick and face buttons cannot stay empty. It holds the
+       guide-key note (PS / XBOX brings RetroArch up), on a soft block so the three parts weigh
+       about the same */
     self.guideBox = [[UIView alloc] initWithFrame:CGRectZero];
     self.guideBox.backgroundColor = [UIColor colorWithWhite:1 alpha:0.04];
     self.guideBox.layer.cornerRadius = 10;
@@ -1602,9 +1659,9 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
     CGFloat cw = self.bounds.size.width, ch = self.bounds.size.height;
     self.forget.frame = CGRectMake(cw - 40, 13, 28, 28);
 
-    /* 卡面分三段：顶栏（设备名）、中间回显区、底部流量柱。
-       中间区左边摇杆、右边四键菱形、SEL/STA 居中压在底部，
-       三块比重接近，中间不留一块空地 */
+    /* The card is three bands: the top bar (pad name), the middle echo area, the traffic bars at
+       the bottom. In the middle band the stick sits left, the button diamond right and SEL/STA
+       centred along the bottom, so the three weigh alike and no empty patch is left */
     CGFloat chartH = 56;
     CGFloat bodyTop = 46, bodyBot = ch - 14 - chartH - 10;
     CGFloat midY = (bodyTop + bodyBot) / 2;
@@ -1614,12 +1671,12 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
 
     CGFloat ks = 21, kg = 4, block = ks * 3 + kg * 2;
     CGFloat kx = cw - 20 - block, ky = midY - block / 2;
-    /* 索引跟 bit0..3 走：0 下、1 右、2 上、3 左 */
+    /* Index follows bit0..3: 0 down, 1 right, 2 up, 3 left */
     CGPoint pos[4] = {
-        CGPointMake(1, 2),      /* 下 */
-        CGPointMake(2, 1),      /* 右 */
-        CGPointMake(1, 0),      /* 上 */
-        CGPointMake(0, 1),      /* 左 */
+        CGPointMake(1, 2),      /* down */
+        CGPointMake(2, 1),      /* right */
+        CGPointMake(1, 0),      /* up */
+        CGPointMake(0, 1),      /* left */
     };
     for (int i = 0; i < 4; i++) {
         UILabel *v = self.chips[i];
@@ -1627,7 +1684,7 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
                              ky + pos[i].y * (ks + kg), ks, ks);
     }
 
-    /* 中轴块：宽高按摇杆直径定，正好把中间的空白填掉 */
+    /* The middle block: sized to the stick diameter so it fills the gap exactly */
     CGFloat bw = 86, bh = stick;
     self.guideBox.frame = CGRectMake((cw - bw) / 2, midY - bh / 2, bw, bh);
     self.guide.frame = CGRectMake((bw - 46) / 2, 12, 46, 26);
@@ -1645,7 +1702,7 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
 
 - (void)tapForget { if (self.onForget) self.onForget(); }
 
-/** Xbox 系手柄报上来的是 ABXY，卡片上就别再画 ✕○△□ */
+/** An Xbox pad reports ABXY, so the card must not draw ✕○△□ for it */
 static BOOL isXboxName(NSString *nm)
 {
     if (!nm.length) return NO;
@@ -1654,7 +1711,7 @@ static BOOL isXboxName(NSString *nm)
 }
 
 - (void)setButtons:(int)btn {
-    /* 位图 bit0..3 = 下 右 上 左；Xbox 的 A/B/Y/X 正好落在同样的位置 */
+    /* Bitmap bit0..3 = down, right, up, left; Xbox A/B/Y/X land in the same four places */
     self.guide.text = isXboxName(self.ip.text) ? @"XBOX" : @"PS";
     NSArray *sym = isXboxName(self.ip.text)
             ? @[@"A", @"B", @"Y", @"X"]
@@ -1669,7 +1726,7 @@ static BOOL isXboxName(NSString *nm)
         v.text = sym[i];
     }
     int st[4];
-    /* SEL=bit11(0x800) STA=bit10(0x400)；肩键位不再显示 */
+    /* SEL = bit11 (0x800), STA = bit10 (0x400); the shoulder bits are no longer shown */
     st[0] = (btn & 0x0800) != 0;
     st[1] = (btn & 0x0400) != 0;
     NSArray *pl = @[@"SEL", @"STA"];
@@ -1686,37 +1743,42 @@ static BOOL isXboxName(NSString *nm)
     [self.chart setVals:bars];
 }
 
-/* 延时不再画在卡片上：它属于 iPad ⇄ 安卓 那条管道，不按手柄分。
-   以前每张卡按自己的 ms 换描边色，等于暗示「这台手柄慢」，接第二台时两圈不同色更没意义。
-   现在只留顶栏一处链路读数，卡片描边只表示在线/选中 */
+/* Latency is no longer drawn on the card: it belongs to the iPad <-> Android pipe and is not
+   per pad. Each card used to tint its outline by its own ms, which implied "this pad is slow", and
+   with a second pad two differently coloured rings meant even less. One link reading now lives in
+   the top bar and the card outline only says online/selected */
 - (void)setLatency:(double)ms online:(BOOL)online {
 }
 
 - (void)setStickX:(double)ax y:(double)ay {
     CGFloat bx = self.stickBase.bounds.size.width;
     CGFloat by = self.stickBase.bounds.size.height;
-    CGFloat R = MIN(bx, by) / 2 - 14 - 2;       /* 半径减掉 knob 半径，留 2px 余量 */
+    CGFloat R = MIN(bx, by) / 2 - 14 - 2;       /* radius minus the knob radius, 2 px of margin left */
     CGFloat vx = ax, vy = ay;
-    /* 圆盘限位：数据是方形归一（斜向两轴都会给满），模长超 1 就压回圆周，
-       这样斜推落在 45° 的盘边上，而不是跑出圆外 */
+    /* Round gate: the data is normalised as a square, so both axes go full on a diagonal; a
+       length above 1 is pressed back onto the circle, which puts a diagonal at 45 degrees on the
+       rim instead of outside it */
     CGFloat len = sqrt(vx * vx + vy * vy);
     if (len > 1.0 && len > 0.0001) { vx /= len; vy /= len; }
     CGPoint p = CGPointMake(bx / 2 + vx * R, by / 2 + vy * R);
     if (CGPointEqualToPoint(self.knob.center, p)) return;
-    /* 以前这里挂 0.08s 缓动，是因为数据只有 -1/0/1 九个离散位置，直接赋值会跳。
-       现在中继推的是连续量、摇杆一动就 125Hz，缓动反而成了拖累：
-       新值一来就打断上一段动画，knob 永远追不上手，推到底也贴不到边。
-       直接给位，让显示跟数据走。 */
+    /* The 0.08 s ease here existed because the data had only nine discrete positions (-1/0/1) and
+       assigning directly jumped. The relay now pushes a continuous value at 125 Hz while the stick
+       moves, and the easing became a drag: every new value cut the previous animation short, the
+       knob could never keep up with the hand and never reached the rim. Set the position outright
+       and let the display follow the data. */
     self.knob.center = p;
 }
 - (void)setDpadX:(int)ax y:(int)ay {
-    /* 卡上不再画十字：方向判定在映射页的回显卡里看。
-       方法留着是因为主循环还在调，删掉会断 —— 这里只吃参数不画东西 */
+    /* The card no longer draws a cross: the direction decision is visible on the mapping page.
+       The method stays because the main loop still calls it and removing it would break the loop —
+       it takes the arguments and draws nothing */
 }
 
 - (void)setOnline:(BOOL)online {
-    /* 离线不等于隐身：卡片保持不透明实心，白底压成浅紫、描边加深就够了。
-       名字与徽标降到次级色，柱图压平；按键和摇杆停最后一帧不动（调用方不再喂新值） */
+    /* Offline is not invisible: the card stays opaque and solid; tinting the white ground to pale
+       violet and deepening the outline is enough. Name and badge drop to secondary colour, the bars
+       flatten, and buttons and stick freeze on the last frame (the caller feeds no new values) */
     self.backgroundColor = online ? RD_CARD : RDt(@"card2", 1);
     self.layer.borderColor = (online ? RDt(@"lineOn", 1) : RDt(@"line2", 1)).CGColor;
     self.pulse.backgroundColor = online ? RD_GOOD
@@ -1730,8 +1792,9 @@ static BOOL isXboxName(NSString *nm)
     self.guideTip.alpha = online ? 0.85 : 0.45;
     self.chart.flat = !online;
     self.alpha = 1.0;
-    /* 灰态不靠读模型算：卡片真按离线画了，这里才记账。ipKey 是这张卡的身份证，
-       重建时整张表会清空，旧 key 不会赖在集合里 */
+    /* The grey state is not inferred from the model: it is recorded only when the card really
+       painted itself offline. ipKey is this card's identity, and a rebuild clears the whole table so
+       an old key does not linger in the set */
     if (self.ipKey.length) {
         if (!gGreyCards) gGreyCards = [NSMutableSet set];
         if (online) [gGreyCards removeObject:self.ipKey];
@@ -1740,7 +1803,8 @@ static BOOL isXboxName(NSString *nm)
 }
 - (void)setHexText:(NSString *)hex pulse:(BOOL)pulse {
     if (!pulse) return;
-    /* 高包率时每包都放动画会变成抽搐，限频 0.5s 一跳 */
+    /* At a high packet rate an animation per packet turns into a twitch, so it is rate-limited to
+       one per 0.5 s */
     CFTimeInterval now = CACurrentMediaTime();
     if (now - _lastPulse < 0.5) { self.pulse.hidden = NO; return; }
     _lastPulse = now;
@@ -1795,7 +1859,8 @@ static BOOL isXboxName(NSString *nm)
     [close addTarget:self action:@selector(done) forControlEvents:UIControlEventTouchUpInside];
     [self.header addSubview:close];
 
-    /* 日志攒满就是看不下去，给个一键清空；只清显示和文件，不影响运行状态 */
+    /* A full log cannot be read any more, so there is a one-tap clear; it clears the display and
+       the file only and does not change runtime state */
     UIButton *clr = [UIButton buttonWithType:UIButtonTypeCustom];
     clr.tag = 98;
     clr.frame = CGRectMake(w - 172, 14, 66, 32);
@@ -1808,8 +1873,9 @@ static BOOL isXboxName(NSString *nm)
     [clr addTarget:self action:@selector(clearLog) forControlEvents:UIControlEventTouchUpInside];
     [self.header addSubview:clr];
 
-    /* relay 开关单独做成一张卡：它是一条管道开关，不是日志的一部分，
-       混在事件流顶上会让人以为"日志里滚过的那行开关"才是本体 */
+    /* The relay switch gets its own card: it switches a pipe, it is not part of the log, and
+       sitting on top of the event stream made people think the line scrolling past was the real
+       control */
     self.relayCard = [[UIView alloc] initWithFrame:CGRectMake(16, 72, w - 32, 80)];
     self.relayCard.backgroundColor = RD_CARD;
     self.relayCard.layer.cornerRadius = 14;
@@ -1833,12 +1899,13 @@ static BOOL isXboxName(NSString *nm)
     self.relaySwitch = [[UISwitch alloc] initWithFrame:CGRectMake(w - 32 - 66, 24, 60, 30)];
     self.relaySwitch.on = gRelay;
     self.relaySwitch.onTintColor = RD_ACCENT;
-    /* 自检口子按名字找开关：UISwitch 没有文字，坐标又会随版式变 */
+    /* The self-tap hook finds the switch by name: a UISwitch has no text, and coordinates follow
+       the layout */
     self.relaySwitch.accessibilityIdentifier = @"relaySwitch";
     [self.relaySwitch addTarget:self action:@selector(toggleRelay) forControlEvents:UIControlEventValueChanged];
     [self.relayCard addSubview:self.relaySwitch];
 
-    /* 语言：和手机同一套三档，切换后整屏文案立刻换，不用重启 */
+    /* Language: the same three modes as the phone; the whole screen rewords at once, no restart */
     self.langCard = [[UIView alloc] initWithFrame:CGRectMake(16, 160, w - 32, 96)];
     self.langCard.backgroundColor = RD_CARD;
     self.langCard.layer.cornerRadius = 14;
@@ -1863,7 +1930,8 @@ static BOOL isXboxName(NSString *nm)
                                       : ([gLangMode isEqualToString:@"en"] ? 2 : 0);
     self.langPick.tintColor = RD_ACCENT;
     [self.langPick addTarget:self action:@selector(pickLang) forControlEvents:UIControlEventValueChanged];
-    /* 自检口子按名字找它，再按段号选：语言控件没有可点的"某一段"视图 */
+    /* The self-tap hook finds it by name and then selects a segment: a segmented control exposes
+       no tappable view for "one segment" */
     self.langPick.accessibilityIdentifier = @"langPick";
     [self.langCard addSubview:self.langPick];
 
@@ -1882,14 +1950,16 @@ static BOOL isXboxName(NSString *nm)
                                                style:UITableViewStylePlain];
     self.table.dataSource = self;
     self.table.backgroundColor = [UIColor clearColor];
-    /* 行与行之间一条极淡的分隔线：时间戳等宽对齐后，靠线才看得出哪行是哪行 */
+    /* A very faint rule between rows: with timestamps aligned in a monospaced font, only the rule
+       tells the rows apart */
     self.table.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
     self.table.separatorColor = RDt(@"line2", 0.55);
     self.table.separatorInset = UIEdgeInsetsMake(0, 20, 0, 20);
     self.table.rowHeight = 26;
     [self.view addSubview:self.table];
 
-    /* 底部固定一行：日志写到哪儿 + 条数，滚到哪都看得见 */
+    /* A fixed bottom line: where the log is written plus the line count, visible anywhere in the
+       list */
     self.footer = [[UIImageView alloc] initWithFrame:CGRectMake(0, self.view.bounds.size.height - 34, w, 34)];
     self.footer.backgroundColor = RDt(@"card", 0.96);
     [self.view addSubview:self.footer];
@@ -1930,7 +2000,8 @@ static BOOL isXboxName(NSString *nm)
 
 - (void)toggleRelay { gRelay = self.relaySwitch.isOn; logLine(gRelay ? T(@"转发已开启 → relay", @"Forwarding on → relay") : T(@"转发已关闭", @"Forwarding off")); }
 
-/* 换语言要重建根控制器（文案全是 viewDidLoad 里现拼的），重建完把设置页再弹回来 */
+/* A language change has to rebuild the root controller (every string is assembled in
+   viewDidLoad); once that is done the settings page is presented again */
 - (void)pickLang {
     NSArray *modes = @[@"auto", @"zh", @"en"];
     NSInteger i = self.langPick.selectedSegmentIndex;
@@ -1947,7 +2018,8 @@ static BOOL isXboxName(NSString *nm)
     });
 }
 
-/* 清空日志：内存表 + 磁盘文件一起清，免得下次打开又是一屏旧的 */
+/* Clear the log: the in-memory list and the file on disk together, so the next open does not show
+   a screen of old lines */
 - (void)clearLog {
     [gLog removeAllObjects];
     if (!gLogPath) {
@@ -1980,8 +2052,9 @@ static BOOL isXboxName(NSString *nm)
     }
     NSString *line = gLog[ip.row];
     c.textLabel.text = line;
-    /* 出问题的行给个颜色，扫一眼就知道哪几行不是例行通报 */
-    /* 中文/英文两套关键词都要认，否则切到英文后着色就失效了 */
+    /* A bad line gets a colour, so a glance separates it from the routine lines */
+    /* Both the Chinese and the English keywords are matched, or the colouring stops working as
+       soon as the language is English */
     BOOL bad = ([line rangeOfString:@"中断"].location != NSNotFound ||
                 [line rangeOfString:@"失败"].location != NSNotFound ||
                 [line rangeOfString:@"异常"].location != NSNotFound ||
@@ -2004,8 +2077,9 @@ static BOOL isXboxName(NSString *nm)
 @end
 
 /* ---------- home ---------- */
-/* 齿轮图标：8 颗齿 + 一圈机身 + 中间轴孔，纯描边。画一次的代价是几微秒，换来的是
-   跟皮肤同色、任何倍率都不糊——字形版本在 20 点下会被 emoji 字体接管 */
+/* Gear icon: eight teeth, one body ring and a centre hole, outline only. Drawing it costs a few
+   microseconds and buys a shape that follows the skin colour and stays sharp at any scale — the
+   glyph version gets taken over by the emoji font at 20 pt */
 static UIImage *DSIGearIcon(CGFloat size) {
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 0);
     CGPoint c = CGPointMake(size / 2, size / 2);
@@ -2037,7 +2111,8 @@ static UIImage *DSIGearIcon(CGFloat size) {
 @property (nonatomic, strong) CAGradientLayer *bg;
 @property (nonatomic, strong) UIImageView *bgImg;
 @property (nonatomic, strong) CAGradientLayer *bgVeil;
-/* 顶栏只留设计稿那一枚链路胶囊：越狱、台数、RA 状态、延时这些拆分读数都收掉了 */
+/* The top bar keeps only the link pill from the design: the separate jailbreak, pad count, RA
+   state and latency readings are all folded away */
 @property (nonatomic, strong) Pill *pLink;
 @property (nonatomic, copy) NSString *cardSig;
 @property (nonatomic, strong) UIView *emptyWrap;
@@ -2046,28 +2121,34 @@ static UIImage *DSIGearIcon(CGFloat size) {
 @property (nonatomic, strong) NSMutableArray *radars;
 @property (nonatomic, strong) UIScrollView *listWrap;
 @property (nonatomic, strong) NSMutableDictionary *cards;
-/* 固定四格里没人占的格子：虚线「未接」，一直摆着。键是位号（0..3），不是创建顺序 */
+/* The unused cells of the fixed four: a dashed 「未接」 that stays put. Keyed by slot (0..3), not
+   by creation order */
 @property (nonatomic, strong) NSMutableDictionary *empties;
 @property (nonatomic, strong) NSTimer *timer;
-/* 底部那条不是按钮：PS / Xbox 键自己就是开关，这里只写清楚这个键干什么 */
+/* The bottom line is not a button: the PS / Xbox key is the switch itself; this only says what
+   that key does */
 @property (nonatomic, strong) UILabel *raHint;
-@property (nonatomic, strong) UILabel *fleet;   /* 在线 / 离线 / 空位 汇总 */
+@property (nonatomic, strong) UILabel *fleet;   /* online / offline / empty summary */
 @property (nonatomic, strong) UILabel *titleLabel, *subLabel, *emptyHint;
-/* 全局只留一个延时数字：链路就这一条，每个卡片各写一遍既挤又互相打架 */
-@property (nonatomic, copy) NSString *latTxt;   /* 延时胶囊上次的文字，变了才重排 */
+/* One latency number for the whole screen: there is one link, and repeating it per card is both
+   cramped and contradictory */
+@property (nonatomic, copy) NSString *latTxt;   /* last pill text; re-layout only when it changes */
 @property (nonatomic, strong) UIButton *gear;
 @property (nonatomic, strong) UIButton *themeBtn;
 @property (nonatomic, strong) UIImageView *core;
 
 @property (nonatomic) CFTimeInterval lastRender;
 @property (nonatomic, strong) NSTimer *snapTimer;
-/* 自检截图：/tmp/dsipad_shot 存在时每 3 秒吐一张 Documents/ui.png */
+/* Self-shot: while /tmp/dsipad_shot exists, write one Documents/ui.png every 3 s */
 @property (nonatomic, strong) NSTimer *shotTimer;
-/* 每秒落一次 state.json：在线/离线是"时间过去了"算出来的，只在收包时写盘就永远停在最后一包 */
+/* state.json once a second: online/offline is derived from elapsed time, and writing it only on
+   a packet would freeze it on the last one */
 @property (nonatomic, strong) NSTimer *stateTimer;
-/* 换肤要整页重来（颜色、插画、字体全在 viewDidLoad 里定）。
-   重建走类方法而不是 self.view.window：旧控制器的定时器还会跳一轮，
-   那一轮拿到的窗口常已被换掉，于是下标存了、界面没重建 —— 用户看到的就是「换了没换背景」 */
+/* A skin change rebuilds the whole page (colours, artwork and fonts are all decided in
+   viewDidLoad). The rebuild is a class method rather than self.view.window: an old controller's
+   timer still fires once more, and that round usually gets a window that has already been
+   replaced, so the index is saved and the screen is not rebuilt — which the user sees as
+   "picked it and the background stayed" */
 + (void)rebuildRoot;
 @end
 
@@ -2082,7 +2163,7 @@ static UIImage *DSIGearIcon(CGFloat size) {
     if (!win) win = [UIApplication sharedApplication].windows.firstObject;
     if (!win) win = [[UIApplication sharedApplication].delegate window];
     if (!win) {
-        logLine(@"换肤：没有可用窗口，界面没重建");
+        logLine(@"skin change: no usable window, screen not rebuilt");
         return;
     }
     win.rootViewController = [[PadVC alloc] init];
@@ -2097,10 +2178,11 @@ static UIImage *DSIGearIcon(CGFloat size) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    /* 开机不重建任何卡：没推送就是没设备。历史只当名字字典用，
-       手柄真插回来时第一张卡就能顶着正确的名字出现。
-       换肤/换语言是进程内重建根控制器，这时设备表必须留着 ——
-       清掉的话下一拨换肤就找不到手机 IP，表现成「iPad 换了、手机没动」 */
+    /* Nothing is rebuilt on launch: no push, no device. The history only serves as a name
+       dictionary, so when a pad really comes back the first card already carries the right name.
+       A skin or language change rebuilds the root controller in-process, and the device table has
+       to survive that — clearing it would leave the next skin change with no phone IP, which shows
+       up as "the iPad changed, the phone did not" */
     static BOOL booted = NO;
     if (!booted) {
         booted = YES;
@@ -2119,7 +2201,8 @@ static UIImage *DSIGearIcon(CGFloat size) {
     gLog = [NSMutableArray array];
     gRelay = YES;
     self.cards = [NSMutableDictionary dictionary];
-    /* 新一版界面还没画过任何卡，旧的灰卡记账在这里作废；下一拍 setOnline 会重新记 */
+    /* This new screen has not painted a card yet, so the old grey-card record is voided here; the
+       next setOnline beat records it again */
     gGreyCards = [NSMutableSet set];
     self.view.backgroundColor = RD_BG;
 
@@ -2128,12 +2211,14 @@ static UIImage *DSIGearIcon(CGFloat size) {
     self.bg.startPoint = CGPointMake(0, 0); self.bg.endPoint = CGPointMake(1, 1);
     [self.view.layer addSublayer:self.bg];
 
-    /* 背景插画：和安卓那张同一份，上面压一层纱，卡片和文字才清楚。
-       水墨主题直接不铺插画（宣纸留白才像纸），星河主题把插画压暗当星云 */
+    /* Background art: the same file as on Android, with a veil over it so cards and text stay
+       readable. The ink theme skips the art entirely (paper needs the white space) and the galaxy
+       theme dims it into a nebula */
     UIImage *bgImg = [UIImage imageNamed:[RDTheme cur].bgName ?: @"bg.jpg"];
-    logLine([NSString stringWithFormat:@"皮肤 %@ · 背景 %@", [RDTheme cur].key,
-             [RDTheme cur].hideBg ? @"(不铺插画)" : ([RDTheme cur].bgName ?: @"bg.jpg")]);
-    writeStateJSON();   /* 每次重建都落一次：界面用的皮肤和设备表就是这份文件里的 */
+    logLine([NSString stringWithFormat:@"skin %@ · bg %@", [RDTheme cur].key,
+             [RDTheme cur].hideBg ? @"(no artwork)" : ([RDTheme cur].bgName ?: @"bg.jpg")]);
+    writeStateJSON();   /* written on every rebuild: the skin on screen and the device table are
+                            exactly what this file reports */
     if (bgImg && ![RDTheme cur].hideBg) {
         self.bgImg = [[UIImageView alloc] initWithFrame:self.view.bounds];
         self.bgImg.image = bgImg;
@@ -2164,12 +2249,13 @@ static UIImage *DSIGearIcon(CGFloat size) {
     self.subLabel.textColor = RD_SUB;
     [self.view addSubview:self.subLabel];
 
-    /* 延时不再单挂在标题右边，改成和「N 台」同一排的胶囊 */
+    /* Latency no longer hangs alone right of the title; it shares a row of pills with 「N 台」 */
 
     self.gear = [UIButton buttonWithType:UIButtonTypeSystem];
     self.gear.frame = CGRectMake(w - 50, 21, 34, 34);
-    /* 齿轮是画出来的描边图，不是 ⚙ 字形：这个字在这台机器上走彩色 emoji 字体，
-       20 点看过去是一团带彩边的糊块，也跟不了主题色。模板图只取 alpha，颜色由 tintColor 给 */
+    /* The gear is a drawn outline, not the ⚙ glyph: on this machine that character comes from the
+       colour emoji font, which at 20 pt is a blurred blob with coloured fringes and cannot follow
+       the theme colour. A template image takes only the alpha and tintColor supplies the colour */
     [self.gear setImage:DSIGearIcon(21) forState:UIControlStateNormal];
     self.gear.tintColor = RDt(@"ink", 1);
     self.gear.backgroundColor = RD_CARD;
@@ -2177,13 +2263,14 @@ static UIImage *DSIGearIcon(CGFloat size) {
     self.gear.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
     self.gear.layer.borderColor = RD_LINE.CGColor;
     [self.gear addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
-    /* 自检口子按名字找控件：坐标会随版式变，名字不会 */
+    /* The self-tap hook finds a control by name: coordinates follow the layout, the name does not */
     self.gear.accessibilityIdentifier = @"gear";
     [self.view addSubview:self.gear];
 
-    /* 主题：点一下换下一套，选中的记在 NSUserDefaults，重启还是这套。
-       名字底衬用 accentSoft 的实色，字用正文色：accent 压在 accentSoft 上只有 1.5:1（默认那套）
-       到 3.5:1（星河），等于没底；正文色对 accentSoft 在 13 套里最低也有 9:1 */
+    /* Theme: one tap moves to the next skin, the choice is kept in NSUserDefaults and survives a
+       restart. The label sits on solid accentSoft in body text colour: accent on accentSoft is only
+       1.5:1 in the default skin and 3.5:1 in galaxy, which is no background at all, while body text
+       on accentSoft is at least 9:1 across all 13 skins */
     self.themeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     self.themeBtn.frame = CGRectMake(w - 116, 21, 52, 34);
     [self.themeBtn setTitle:[RDTheme cur].label forState:UIControlStateNormal];
@@ -2196,7 +2283,7 @@ static UIImage *DSIGearIcon(CGFloat size) {
     self.themeBtn.accessibilityIdentifier = @"themeBtn";
     [self.view addSubview:self.themeBtn];
 
-    /* 顶栏按设计稿：链路 · 主题名 · 齿轮，三样贴着右边排 */
+    /* Top bar per the design: link, theme name, gear — three items along the right edge */
     self.pLink = [[Pill alloc] initWithIcon:@"·" title:T(@"链路", @"Link")];
     self.pLink.frame = CGRectMake(w - 226, 24, 110, 34);
     [self.view addSubview:self.pLink];
@@ -2217,7 +2304,8 @@ static UIImage *DSIGearIcon(CGFloat size) {
         [self.emptyWrap addSubview:c];
         [self.radars addObject:c];
     }
-    /* 空状态是整套皮肤的门面：不放 emoji，放一枚「主题字印章」，古风主题走宋体 */
+    /* The empty state is the face of the whole skin: no emoji, but a seal with the theme glyph,
+       set in a serif for the period themes */
     RDTheme *th = [RDTheme cur];
     UIFont *glyphFont = th.serif
             ? ([UIFont fontWithName:@"STSongti-SC-Bold" size:34] ?: [UIFont boldSystemFontOfSize:34])
@@ -2235,7 +2323,7 @@ static UIImage *DSIGearIcon(CGFloat size) {
     core.layer.borderWidth = 1;
     core.layer.borderColor = RDt(@"accent", 0.45).CGColor;
     [self.emptyWrap addSubview:core];
-    /* 内缩一圈更淡的边，像印章的边款 */
+    /* A fainter inset ring, like the rim of a seal */
     UIView *ring = [[UIView alloc] initWithFrame:CGRectMake(5, 5, 66, 66)];
     ring.layer.cornerRadius = 33;
     ring.layer.borderWidth = 1;
@@ -2261,7 +2349,7 @@ static UIImage *DSIGearIcon(CGFloat size) {
     self.emptyLabel.textColor = RDt(@"text", 0.9);
     [self.emptyWrap addSubview:self.emptyLabel];
 
-    /* 标题下面一条短横，把「等待」和说明分开 */
+    /* A short rule under the title separates 「等待」 from the explanation */
     self.emptyRule = [[UIView alloc] initWithFrame:CGRectMake(0, 246, 46, 1)];
     self.emptyRule.backgroundColor = RDt(@"accent", 0.5);
     [self.emptyWrap addSubview:self.emptyRule];
@@ -2274,7 +2362,8 @@ static UIImage *DSIGearIcon(CGFloat size) {
     self.emptyHint.textColor = RDt(@"dim", 1);
     [self.emptyWrap addSubview:self.emptyHint];
 
-    /* 卡片区必须是可滚的：P1–P4 全在线时 4 张卡 4×208 = 832pt，竖屏放不下 */
+    /* The card area has to scroll: with P1-P4 all online it is 4 cards of 208 pt, 832 pt, which
+       does not fit in portrait */
     UIScrollView *sv = [[UIScrollView alloc] initWithFrame:CGRectMake(0, top, w, self.view.bounds.size.height - top)];
     sv.backgroundColor = [UIColor clearColor];
     sv.showsVerticalScrollIndicator = YES;
@@ -2286,13 +2375,12 @@ static UIImage *DSIGearIcon(CGFloat size) {
     [self.view addSubview:sv];
     self.listWrap = sv;
 
-    /* 打开 RetroArch 不再放按钮：手柄上的 PS / Xbox 键就是那个开关，
-       摆一个大按钮反而让人以为非点不可。这里只留一行说明，RA 没跑时也不必先点一下 */
+    /* Opening RetroArch no longer gets a button: the PS / Xbox key on the pad is that switch, and
+       a big button only made it look mandatory. One line of text is left, and nothing has to be
+       tapped first when RA is not running */
     self.raHint = [[UILabel alloc] initWithFrame:CGRectMake(24, self.view.bounds.size.height - 76, w - 48, 56)];
-    /* The app opened is chosen on the phone (Cfg.openTarget), so this line cannot name it;
-       naming RetroArch made the picker look broken to anyone who had picked PPSSPP. */
-    self.raHint.text = T(@"PS / XBOX 键打开所选应用；再按一次回到这里",
-                         @"PS / XBOX button opens the chosen app; press again to come back");
+    self.raHint.text = T(@"PS / XBOX 键打开 RetroArch；再按一次回到这里",
+                         @"PS / XBOX button opens RetroArch; press again to come back");
     self.raHint.textAlignment = NSTextAlignmentCenter;
     self.raHint.numberOfLines = 2;
     self.raHint.font = [UIFont fontWithName:@"Menlo" size:12] ?: [UIFont systemFontOfSize:12];
@@ -2301,7 +2389,8 @@ static UIImage *DSIGearIcon(CGFloat size) {
     self.raHint.layer.masksToBounds = YES;
     [self.view addSubview:self.raHint];
 
-    /* 卡墙底部的汇总：在线 / 离线 / 空位，数字一眼对得上四格 */
+    /* Summary under the wall: online / offline / empty, numbers that match the four cells at a
+       glance */
     self.fleet = [[UILabel alloc] initWithFrame:CGRectMake(24, self.view.bounds.size.height - 104, w - 48, 18)];
     self.fleet.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
     self.fleet.textColor = RDt(@"dim", 1);
@@ -2312,17 +2401,20 @@ static UIImage *DSIGearIcon(CGFloat size) {
     [self layoutUI];
     startListener();
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(render) name:@"DsiPadUpdate" object:nil];
-    /* 收包线程不再逐包推 UI，这里 8fps 取一次快照 */
+    /* The receive thread no longer pushes the UI per packet; a snapshot is taken here at 8 fps */
     self.snapTimer = [NSTimer scheduledTimerWithTimeInterval:0.12 target:self selector:@selector(pumpSnapshots) userInfo:nil repeats:YES];
     [self refreshPills];
     self.timer = [NSTimer scheduledTimerWithTimeInterval:1.5 target:self selector:@selector(refreshPills) userInfo:nil repeats:YES];
-    /* 探针文件也要按时间自己走：卡片变灰是"时间过去了"，不是"又收到了包"。
-       只在收包时落盘的话，手机关掉之后 state.json 会永远停在最后一包，看着像永远在线 */
+    /* The probe file has to move with time too: a card greys because time passed, not because
+       another packet arrived. Writing it only on a packet would freeze state.json on the last one
+       after the phone is switched off, which reads as permanently online */
     self.stateTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(tickState) userInfo:nil repeats:YES];
-    /* 自检用：设备上 touch /tmp/dsipad_shot，App 每 3 秒把当前画面写成 Documents/ui.png。
-       越狱 iPad 没有截图工具，改版式时只能靠它自己吐一张图给人核对 */
+    /* For self-checks: touch /tmp/dsipad_shot on the device and the app writes the current screen
+       to Documents/ui.png every 3 s. A jailbroken iPad has no screenshot tool, so a layout change
+       can only be checked through an image the app produces itself */
     self.shotTimer = [NSTimer scheduledTimerWithTimeInterval:3.0 target:self selector:@selector(maybeShoot) userInfo:nil repeats:YES];
-    /* 自检：想拍设置页/主题页，就在沙盒里放对应标志文件，启动后自动弹出来让自检截图拍 */
+    /* Self-check: to shoot the settings or theme page, drop the matching flag file into the
+       sandbox and it opens by itself after launch for the self-shot to capture */
     {
         NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
         if ([[NSFileManager defaultManager] fileExistsAtPath:[docs stringByAppendingPathComponent:@"shot.settings"]])
@@ -2332,7 +2424,8 @@ static UIImage *DSIGearIcon(CGFloat size) {
     }
 }
 
-/* 每秒重写一次探针：设备卡片的在线标记按"距今多久"算，不重写就永远不会变成离线 */
+/* Rewrite the probe once a second: a card's online mark is derived from elapsed time, so without
+   a rewrite it would never turn offline */
 - (void)tickState {
     writeStateJSON();
 }
@@ -2340,8 +2433,9 @@ static UIImage *DSIGearIcon(CGFloat size) {
 - (void)maybeShoot {
     NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
 
-    /* 自检用：放一个 picktheme 文件（内容写皮肤 key），3 秒内走一遍真实的选皮肤流程。
-       越狱机上没法点屏幕，验「iPad 换肤手机跟不跟」只能靠这条口子 */
+    /* For self-checks: drop a picktheme file holding a skin key and the real skin-picking flow runs
+       within 3 s. The screen cannot be tapped on a jailbroken device, so "iPad changes skin, does
+       the phone follow" can only be checked through this hook */
     NSString *pickFlag = [docs stringByAppendingPathComponent:@"picktheme"];
     if ([[NSFileManager defaultManager] fileExistsAtPath:pickFlag]) {
         NSString *key = [[NSString stringWithContentsOfFile:pickFlag encoding:NSUTF8StringEncoding error:NULL]
@@ -2350,15 +2444,18 @@ static UIImage *DSIGearIcon(CGFloat size) {
         if (key.length) [self pickThemeByKey:key];
     }
 
-    /* 自检用：放一个 tap.json（{"id":"themeBtn"}），按名字找控件、按它自己的位置 hitTest，
-       再走 sendActions 触发真正的 target-action。越狱机点不了屏幕，但「按钮连着 handler」
-       这一截不该只靠人看截图：落点错了（被别的视图盖住）和连线断了，是两种不同的红。 */
+    /* For self-checks: drop a tap.json ({"id":"themeBtn"}), and the control is found by name,
+       hitTest is run at its own position and sendActions fires the real target-action. A jailbroken
+       device cannot be tapped, but "the button reaches its handler" should not rest on a human
+       reading a screenshot: a wrong landing point (covered by another view) and a broken
+       connection are two different reds. */
     [self runTapRequest:docs];
 
-    /* 标志文件必须放在 App 自己的沙盒里：/tmp 在沙盒外，App 看不见 */
+    /* The flag file has to live in the app sandbox: /tmp is outside it and the app cannot see it */
     NSString *flag = [docs stringByAppendingPathComponent:@"shot.on"];
     if (![[NSFileManager defaultManager] fileExistsAtPath:flag]) return;
-    /* 弹层也要能拍：设置页、主题页都是 presented，拍的是当前最上面那层 */
+    /* Sheets have to be capturable too: settings and theme are presented, so the topmost layer is
+       what gets shot */
     UIView *v = self.presentedViewController.view ?: self.view;
     UIGraphicsBeginImageContextWithOptions(v.bounds.size, NO, 1);
     [v.layer renderInContext:UIGraphicsGetCurrentContext()];
@@ -2368,7 +2465,7 @@ static UIImage *DSIGearIcon(CGFloat size) {
     [d writeToFile:[docs stringByAppendingPathComponent:@"ui.png"] atomically:YES];
 }
 
-/* 按 accessibilityIdentifier 找控件：坐标随版式变，名字不变 */
+/* Find a control by accessibilityIdentifier: coordinates follow the layout, the name does not */
 - (UIView *)viewWithIdentifier:(NSString *)ident in:(UIView *)root {
     if (!root || ident.length == 0) return nil;
     if ([root.accessibilityIdentifier isEqualToString:ident]) return root;
@@ -2379,12 +2476,13 @@ static UIImage *DSIGearIcon(CGFloat size) {
     return nil;
 }
 
-/* 按名字点一下：命中测试走真实布局，触发走真实 target-action，结果写 tap.out.json。
-   两个结论分开报：
-   - landed：按钮自己那块区域的落点，hitTest 回来的确实是它（或它的子视图）。false 意味着
-     有东西盖在它上面，用户点下去到不了这里。
-   - sent：它是个 UIControl 并且确实派发了 TouchUpInside。false 意味着控件没接 handler。
-   之后 0.8 秒再补一拍，看这一下到底弹出了什么（modal）和当前皮肤。 */
+/* Tap by name: the hit test runs against the real layout, the trigger goes through the real
+   target-action, and the result is written to tap.out.json.
+   Two conclusions are reported apart:
+   - landed: at a point inside the control itself, hitTest really returns it (or a subview). False
+     means something covers it and a finger would not reach it.
+   - sent: it is a UIControl and really dispatched TouchUpInside. False means no handler is wired.
+   0.8 s later one more beat records what this tap opened (modal) and the current skin. */
 - (void)runTapRequest:(NSString *)docs {
     NSString *reqPath = [docs stringByAppendingPathComponent:@"tap.json"];
     if (![[NSFileManager defaultManager] fileExistsAtPath:reqPath]) return;
@@ -2397,8 +2495,9 @@ static UIImage *DSIGearIcon(CGFloat size) {
     out[@"id"] = ident ?: @"";
     out[@"at"] = @([[NSDate date] timeIntervalSince1970]);
 
-    /* 找控件的根要挑最上面那一层：主题页是全屏 present 的，PadVC 的 view 此时已经不在 window 里，
-       拿 self.view.window 当根就永远找不到格子按钮（found=false，看着像"按钮不存在"） */
+    /* The search root has to be the topmost layer: the theme page is presented full screen and
+       PadVC's view is out of the window meanwhile, so using self.view.window as the root would never
+       find a tile button (found=false, which looks like "no such button") */
     UIViewController *topVC = self;
     while (topVC.presentedViewController) topVC = topVC.presentedViewController;
     UIView *root = topVC.view.window ?: topVC.view;
@@ -2418,7 +2517,8 @@ static UIImage *DSIGearIcon(CGFloat size) {
         out[@"point"] = @[@((int)c.x), @((int)c.y)];
         out[@"topmost"] = top.accessibilityIdentifier.length ? top.accessibilityIdentifier
                                                              : NSStringFromClass([top class]);
-        /* 命中在谁身上要能一眼看懂：类名不够时看 frame 和父视图，才知道是哪一层盖住了按钮 */
+        /* Which view the hit landed on has to be readable at a glance: when the class name is not
+           enough, the frame and the parent say which layer covered the button */
         out[@"topFrame"] = NSStringFromCGRect(CGRectOffset(top.frame, 0, 0));
         out[@"topParent"] = top.superview ? NSStringFromClass([top.superview class]) : @"";
         out[@"topUserInteraction"] = @(top.userInteractionEnabled);
@@ -2472,7 +2572,8 @@ static UIImage *DSIGearIcon(CGFloat size) {
     [d writeToFile:[docs stringByAppendingPathComponent:@"tap.out.json"] atomically:YES];
 }
 
-/* 按键名走一遍和点格子完全相同的路径：换本机皮肤 + 把 THEME 发给安卓 */
+/* Run the same path a tile tap takes, keyed by name: repaint this device and send THEME to
+   Android */
 - (void)pickThemeByKey:(NSString *)key {
     NSArray *all = [RDTheme all];
     NSInteger idx = -1;
@@ -2486,16 +2587,17 @@ static UIImage *DSIGearIcon(CGFloat size) {
     [self applyThemeAtIndex:idx];
 }
 
-/* 换一套皮肤唯一的实现：点格子（ThemePickVC 的 onPick）和 picktheme 文件入口都走这里。
-   以前这两条路各抄了一份，抄出来的第二份少了停定时器那一步——重建之后旧 controller 的
-   定时器还活着，还在一遍遍写探针，报告里看到的「背景换了」可能来自那个幽灵。 */
+/* The only implementation of a skin change: a tile tap (ThemePickVC onPick) and the picktheme
+   file hook both come here. The two paths used to be copies, and the second copy was missing the
+   timer-stop step — after the rebuild the old controller's timer stayed alive and kept writing the
+   probe, so a "background changed" seen in a report could come from that ghost. */
 - (void)applyThemeAtIndex:(NSInteger)idx {
     NSArray *all = [RDTheme all];
     if (idx < 0 || idx >= (NSInteger)all.count) return;
     themeIdxSave(idx);
     gTheme = nil;
     writeStateJSON();
-    /* 本机换皮，顺手告诉安卓换同一套 */
+    /* Repaint this device and tell Android to switch to the same skin */
     sendThemeToPhones([all[(NSUInteger)idx] key]);
     [self stopTimersForRebuild];
     [PadVC rebuildRoot];
@@ -2508,12 +2610,13 @@ static UIImage *DSIGearIcon(CGFloat size) {
     [self layoutUI];
 }
 
-/* 顶栏从右往左排：齿轮贴右边，主题胶囊在它左边，宽度跟着主题名走（星河 / 大墟 两个字，
-   剑气 / 剑妈 也一样，但英文档位下的 label 更长），链路胶囊再往左，左边留给标题 */
+/* The top bar is laid out right to left: the gear against the right edge, the theme pill to its
+   left, as wide as its name needs (two characters for 星河 / 大墟 / 剑气 / 剑妈, longer when the
+   language is English), the link pill further left, and the title keeps the left */
 - (void)layoutTopBar {
     CGFloat w = self.view.bounds.size.width;
-    /* 顶栏三件（链路胶囊、主题胶囊、齿轮）同高 34、同一条基线：以前齿轮 40、主题名 30，
-       右边一排高低不齐，看着像没排过 */
+    /* The three top-bar items (link pill, theme pill, gear) share height 34 and one baseline; the
+       gear used to be 40 and the theme name 30, which left the right edge ragged */
     CGFloat bh = 34, by = 21;
     self.gear.frame = CGRectMake(w - 16 - bh, by, bh, bh);
     CGFloat tw = MAX(52, [self.themeBtn.titleLabel sizeThatFits:CGSizeMake(240, 30)].width + 26);
@@ -2537,50 +2640,54 @@ static UIImage *DSIGearIcon(CGFloat size) {
     self.themeBtn.frame = CGRectMake(w - 116, 18, 52, 40);
     [self layoutTopBar];
 
-    /* 卡片从标题栏下面 30 点开始：以前写 132，标题栏 74 就结束，中间空掉 58 点，
-       看着像顶栏特别高。数字跟着标题栏走，不是独立常量 */
+    /* Cards start 30 pt under the title bar: the old 132 left the 58 pt gap between a bar that
+       ends at 74, which made the bar look unusually tall. The number follows the bar, it is not a
+       standalone constant */
     CGFloat top = 96;
     CGFloat bottomBar = 92;
     self.emptyWrap.frame = CGRectMake(0, top, w, h - top - bottomBar);
     CGPoint center = CGPointMake(w / 2, MIN(140, (h - top - bottomBar) / 2 - 30));
     for (UIView *v in self.radars) v.center = center;
     self.core.center = center;
-    /* 最外那圈雷达半径 75：文字必须从圈的底边之外开始，之前硬写 +60 会压在圈上 */
+    /* The outermost radar ring has radius 75, so text has to start below its bottom edge; the old
+       hard-coded +60 sat on the ring */
     CGFloat ty = center.y + 75 + 12;
     self.emptyLabel.frame = CGRectMake(0, ty, w, 26);
     self.emptyRule.center = CGPointMake(w / 2, ty + 40);
     self.emptyHint.frame = CGRectMake(0, ty + 50, w, 18);
     self.fleet.frame = CGRectMake(24, h - 104, w - 48, 18);
     self.raHint.frame = CGRectMake(24, h - 76, w - 48, 56);
-    [self refreshLatencyPill];   /* 没设备时也要把「延时 —」摆出来，不能是空胶囊 */
+    [self refreshLatencyPill];   /* with no pad the pill still shows a dash; it must not be empty */
 
     self.listWrap.frame = CGRectMake(0, top, w, h - top - bottomBar);
     self.raHint.frame = CGRectMake(24, h - 76, w - 48, 56);
 
-    /* 卡片宽度随屏幕变 */
+    /* Card width follows the screen */
     for (NSString *k in self.cards) {
         DevCard *c = self.cards[k];
         CGRect f = c.frame; f.size.width = RDCardW(w); c.frame = f;
     }
     self.lastRender = 0;
     [self render];
-    /* 布局跑完、render 也跑完，此刻屏幕上的皮肤才算数。写在这里而不是 applyThemeAtIndex：
-       那个函数只改模型，重建失败（没有窗口）时界面还停在旧皮肤，探针必须能看出这件事 */
+    /* Layout and render are both done, so only now does the skin on screen count. It is written
+       here rather than in applyThemeAtIndex: that function only changes the model, and when a
+       rebuild fails (no window) the screen stays on the old skin — the probe has to show that */
     gPaintedTheme = [RDTheme cur].key;
     writeStateJSON();
 }
 
 - (void)forgetDevice:(NSString *)key {
-    /* 点一下就是删掉这条记录，不再弹「确认/取消」：这个动作本来就是可逆的，
-       手柄再插上/再开虚拟手柄就重新出现，没必要多问一句 */
+    /* One tap deletes the record with no confirm/cancel sheet: the action is reversible, the pad
+       reappears as soon as it is plugged in or the on-screen pad is opened again, so there is
+       nothing to ask */
     NSDictionary *info = gDevices[key];
     NSString *ip = info[@"ip"];
     [self.cards[key] removeFromSuperview];
     [self.cards removeObjectForKey:key];
     if (key.length) [gGreyCards removeObject:key];
     [gDevices removeObjectForKey:key];
-    [gGone removeObjectForKey:key];   /* 名字缓存一起忘掉，别下次插上又冒旧名 */
-    /* 连同收包快照一起清掉，否则 8fps 的 pump 会马上把卡片建回来 */
+    [gGone removeObjectForKey:key];   /* forget the cached name too, or it resurfaces on the next plug-in */
+    /* Clear the receive snapshot as well, or the 8 fps pump rebuilds the card at once */
     const char *ks = key.UTF8String;
     for (int i = 0; i < 16; i++) {
         DsSnap *s = &gSnap[i];
@@ -2592,14 +2699,16 @@ static UIImage *DSIGearIcon(CGFloat size) {
             snprintf(ib, sizeof(ib), "K:%s", s->did);
             hit = !strcmp(ib, ks);
         }
-        /* 清掉这一格的数据，让 8fps 的泵别马上把卡建回来。
-           这里不能动 seq：seq 是收包线程和 UI 线程之间的奇偶锁，主线程加一下就把它拨反，
-           之后这一格的包全被当成「读到写一半」扔掉，卡片再也回不来。
-           对的办法是把 lastSeenSeq 对齐当前值——数据没变，泵就不会重画。 */
+        /* Clear this cell so the 8 fps pump does not rebuild the card at once.
+           seq must not be touched here: it is the parity lock between the receive thread and the UI
+           thread, and incrementing it from the main thread flips the parity, after which every
+           packet for this cell is discarded as "read while half written" and the card never comes
+           back. The right move is to align lastSeenSeq with the current value — the data did not
+           change, so the pump does not repaint. */
         if (hit) { s->used = 0; s->hasId = 0; s->did[0] = 0; s->lastSeenSeq = s->seq; }
     }
-    /* 安卓那边也存着这台设备的端口绑定和按键映射：一起删掉，
-       否则下次接上还是老配置，等于没忘 */
+    /* Android also keeps this device's port binding and key mapping: delete those too, or the next
+       connection comes back with the old settings and nothing was really forgotten */
     if (ip.length && [key hasPrefix:@"K:"]) {
         NSString *id = [key substringFromIndex:2];
         dispatch_async(dispatch_get_global_queue(0, 0), ^{
@@ -2614,36 +2723,42 @@ static UIImage *DSIGearIcon(CGFloat size) {
     [self render];
 }
 
-/* 8fps 把收包快照落进 UI 模型。60pps 的报文从此不进主线程。 */
+/* At 8 fps the receive snapshot lands in the UI model; the 60 pps packets never reach the main
+   thread */
 - (void)pumpSnapshots {
     gSnapAny = 0;
     for (int i = 0; i < 16; i++) {
         DsSnap *s = &gSnap[i];
         unsigned long long q1 = s->seq;
         if (!s->used || (q1 & 1ULL)) continue;
-        /* 8fps 的泵会反复扫同一格，没有新包时别再走一遍：
-           否则"重新上线/重置槽位"这类日志每 0.12s 重复一次，卡片也会被反复清空 */
+        /* The 8 fps pump scans the same cell over and over; with no new packet, do not walk it
+           again, or "back online / slot reset" logs repeat every 0.12 s and cards keep being
+           cleared */
         if (q1 == s->lastSeenSeq) continue;
         DsSnap c = *s;
-        if (s->seq != q1) continue;          /* 读到写一半，下一轮再说 */
+        if (s->seq != q1) continue;          /* read while half written; try again next round */
         s->lastSeenSeq = q1;
 
         char kb[16];
         snprintf(kb, sizeof(kb), "pad%d%c", c.padNo, c.src ? c.src : 'K');
-        /* 实体手柄既没有 id 也没有名字 —— 这是"刚开机、刚重连，NAME/ID 还没到"的瞬间。
-           这时候按端口建卡，等两秒 id 到了又要并过去，用户看到的就是"切个 P 冒出个新手柄"。
-           直接跳过这一帧，下个包（几十毫秒后）或 NAME 包（两秒内）会补齐身份 */
+        /* A physical pad with neither id nor name is the moment right after a boot or a reconnect
+           when NAME/ID have not arrived yet. Building a card by port then would only have to be
+           merged two seconds later when the id shows up, which the user sees as "switching P makes
+           a new pad". Skip this frame; the next packet (tens of ms later) or the NAME packet
+           (within two seconds) supplies the identity */
         if (c.src == 'K' && !c.name[0] && !(c.hasId && c.did[0])) continue;
-        /* 卡片身份：屏幕手柄全机唯一，固定 virtV；实体手柄按安卓给的 id，
-           和端口号无关 —— 换 USB 口、拔插几次都还是同一张卡。
-           老版本只发 DS4P 不带 id 时，退回「端口+类型」的老键 */
+        /* Card identity: the on-screen pad is unique per device and always virtV; a physical pad
+           uses the id Android supplies and has nothing to do with the port — another USB port or
+           several replugs are still one card. When an old build sends DS4P with no id, the legacy
+           key of port plus type is used */
         NSString *key;
         if (c.src == 'V') key = @"virtV";
         else if (c.hasId && c.did[0]) key = [NSString stringWithFormat:@"K:%s", c.did];
         else key = [NSString stringWithUTF8String:kb];
-        /* id 包是低频包，App 刚重启或刚换端口时它可能晚一步到。
-           这时如果已经有一张同名的 K:<id> 卡，就直接沿用那张 ——
-           否则会先按端口建一张 padNK，两秒后再并过去，看起来就是"又冒出个新手柄" */
+        /* The id packet is low rate and may arrive a step late right after a restart or a port
+           change. If a K:<id> card with the same name already exists, take that one over — otherwise
+           a padNK card is built by port first and merged two seconds later, which looks like
+           "another new pad appeared" */
         if (c.src == 'K' && !(c.hasId && c.did[0]) && c.name[0]) {
             NSString *nm = [NSString stringWithUTF8String:c.name];
             for (NSString *k2 in gDevices) {
@@ -2657,13 +2772,15 @@ static UIImage *DSIGearIcon(CGFloat size) {
             info[@"n"] = @0;
             info[@"slot"] = @((c.src == 'V') ? 2 : 1);
             gDevices[key] = info;
-            /* 一行说清「谁、在哪一位、什么类型」，别拆成两条无人称的技术行 */
+            /* One line says who, on which slot, and of what kind, rather than two impersonal
+               technical lines */
             logLine([NSString stringWithFormat:T(@"新设备 · P%d · %@%@", @"new pad · P%d · %@%@"),
                      c.padNo + 1,
                      (c.src == 'V') ? T(@"屏幕手柄", @"on-screen") : T(@"实体手柄", @"physical"),
                      c.name[0] ? [NSString stringWithFormat:@" · %@", [NSString stringWithUTF8String:c.name] ?: @""] : @""]);
-            /* 新设备上线先补发一次当前皮肤：换肤时手机可能正睡着，醒来只记得旧档。
-               手机侧收到 THEME 只应用不回发，所以这里不会来回打架 */
+            /* A new device gets the current skin once on arrival: the phone may have been asleep
+               when the skin changed and only remembers the old one. Android applies THEME without
+               replying, so this cannot ping-pong */
             {
                 NSString *newIp = [NSString stringWithUTF8String:c.ip];
                 NSInteger ci = [RDTheme index];
@@ -2674,17 +2791,19 @@ static UIImage *DSIGearIcon(CGFloat size) {
                 }
             }
         }
-        /* 老面孔刚回来：名字/来源先按上次的填上，NAME 包晚到也不会先闪一个空名 */
+        /* A familiar face is back: name and source are filled from last time, so a late NAME packet
+           does not flash an empty name first */
         NSDictionary *was = gGone[key];
         if (was) {
             if (!info[@"name"] && [was[@"name"] length]) info[@"name"] = was[@"name"];
             if (!info[@"srcTag"]) info[@"srcTag"] = was[@"srcTag"];
             if (!info[@"padNo"]) info[@"padNo"] = was[@"padNo"];
         }
-        /* ---- 会话判定 ----
-           ① 同槽位断超过 3 秒又收到包 = 重新上线：柱子/延时/计数全清
-           ② 同槽位名字变了 = 换了另一支手柄：历史同样作废
-           ③ 同一支实体手柄换了端口（名字相同）→ 删旧位那张卡 */
+        /* ---- session decision ----
+           1. Same slot silent for over 3 s and a packet arrives = back online: bars, latency and
+              counters all cleared
+           2. Name on the same slot changed = another pad took it: history is void as well
+           3. One physical pad changed port (same name) -> drop the old slot's card */
         if (info[@"last"]) {
             double offAge = -[info[@"last"] timeIntervalSinceNow];
             BOOL renamed = info[@"name"] && c.name[0] &&
@@ -2696,7 +2815,8 @@ static UIImage *DSIGearIcon(CGFloat size) {
                 [info removeObjectForKey:@"rtt"];
                 [info removeObjectForKey:@"win"];
                 [info removeObjectForKey:@"lostN"];
-                /* ds4net 侧的累计计数不会因为你重连就归零，记个基准做差 */
+                /* The cumulative count on the ds4net side does not reset on a reconnect, so store
+                   a baseline and work off the difference */
                 info[@"nb"] = @(c.n);
                 logLine([NSString stringWithFormat:T(@"%@ %@，重置该槽位数据", @"%@ %@, slot data reset"),
                          key,
@@ -2708,8 +2828,9 @@ static UIImage *DSIGearIcon(CGFloat size) {
             NSMutableArray *drop = [NSMutableArray array];
             for (NSString *k2 in gDevices) {
                 if ([k2 isEqualToString:key]) continue;
-                /* 只收拾旧版按端口命名的卡（pad3K 这种）：新键 K:<id> 不随端口变，
-                   同一台设备换口不会再留第二张 */
+                /* Only the old port-named cards (pad3K and the like) are cleaned up: the new key
+                   K:<id> does not follow the port, so one device cannot leave a second card behind
+                   after a port change */
                 if (![k2 hasPrefix:@"pad"]) continue;
                 NSDictionary *o = gDevices[k2];
                 if (![o[@"name"] isEqualToString:nm]) continue;
@@ -2720,8 +2841,8 @@ static UIImage *DSIGearIcon(CGFloat size) {
                 [gDevices removeObjectForKey:k2];
             }
         }
-        /* 用包的真实到达时间，不能用 now：设备断了以后 pump 还在跑，
-           用 now 会让卡片永远显示"刚刚"、永远在线 */
+        /* Use the packet's real arrival time, never now: the pump keeps running after a device
+           drops, and now would leave the card saying "just now" and looking online forever */
         info[@"last"] = [NSDate dateWithTimeIntervalSince1970:(double)c.lastMs / 1000.0];
         info[@"ip"] = [NSString stringWithUTF8String:c.ip];
         info[@"n"] = @(c.n);
@@ -2745,7 +2866,7 @@ static UIImage *DSIGearIcon(CGFloat size) {
         }
         gLastHex = info[@"hex"];
 
-        /* 3 秒一桶：桶号变了就把上一桶推进 bars */
+        /* Three-second buckets: when the bucket id changes, the previous one is pushed into bars */
         NSMutableArray *bars = info[@"bars"];
         if (!bars) { bars = [NSMutableArray array]; info[@"bars"] = bars; }
         long cs = [info[@"sec"] longValue];
@@ -2760,11 +2881,11 @@ static UIImage *DSIGearIcon(CGFloat size) {
         }
         info[@"cur"] = @(c.bucketBytes);
 
-        /* 按键变化不再写日志：按一下刷一行，除噪音没有任何用处。
-           真要排查按键，卡片上的 △○✕□ / 摇杆 / 柱图就是实时视图。 */
+        /* Button changes are no longer logged: one line per press is nothing but noise. To debug a
+           button, the △○✕□ chips, the stick and the bars on the card are the live view. */
     }
-    /* 无条件走一次 renderInner：它自己按 0.12s 节流。
-       有包时靠它刷新数值，没包时靠它把"离线 N 秒"显示出来 */
+    /* Call renderInner unconditionally; it throttles itself to 0.12 s. With packets it refreshes
+       the numbers, without packets it keeps "offline N s" on screen */
     [self render];
 }
 
@@ -2783,15 +2904,17 @@ static UIImage *DSIGearIcon(CGFloat size) {
     }
 }
 
-/* 重建之前先把这一份定时器与通知断掉：rebuildRoot 之后旧 controller 还活着的话，
-   它会继续轮询、继续写探针，报告里就分不清看到的是新界面还是幽灵写的 */
+/* Cut this instance's timers and notifications before a rebuild: if the old controller stays alive
+   after rebuildRoot it keeps polling and keeps writing the probe, and a report can no longer tell
+   the new screen from a write by that ghost */
 - (void)stopTimersForRebuild {
     [self.snapTimer invalidate]; self.snapTimer = nil;
     [self.timer invalidate]; self.timer = nil;
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
-/* 换主题：弹网格选。颜色散在各个 view 里，选完重建成一个新 VC 最干净 */
+/* Theme change: present the grid to pick from. Colours are spread across the views, so rebuilding
+   into a new VC after the pick is the cleanest way */
 - (void)tapTheme {
     ThemePickVC *p = [[ThemePickVC alloc] init];
     p.modalPresentationStyle = UIModalPresentationFullScreen;
@@ -2810,8 +2933,8 @@ static UIImage *DSIGearIcon(CGFloat size) {
 
 - (void)refreshPills {
     [self render];
-    /* 卡片集合变了就记一行：这台 iPad 抓不了图，出「卡片没出来 / 闪一下就没了」时，
-       日志里有没有这一行就是唯一的证据 */
+    /* One line when the card set changes: this iPad cannot be screenshotted, so when a card "did
+       not appear" or "flashed and went", this line in the log is the only evidence */
     {
         NSMutableArray *keys = [NSMutableArray array];
         for (NSString *k in gDevices) [keys addObject:k];
@@ -2824,8 +2947,8 @@ static UIImage *DSIGearIcon(CGFloat size) {
 
     static int persistTick = 0;
     if (++persistTick % 5 == 0) {
-        /* 只存身份，不存"在线/离线"：为的是重启后第一张卡就有真名，
-           而不是开机先摆一排灰卡 */
+        /* Only identity is stored, never online/offline, so the first card after a restart already
+           carries its real name instead of a row of grey cards at boot */
         NSMutableArray *arr = [NSMutableArray array];
         for (NSString *k in gDevices) {
             NSDictionary *i = gDevices[k];
@@ -2846,7 +2969,8 @@ static UIImage *DSIGearIcon(CGFloat size) {
     }
 }
 - (void)layoutPills {
-    /* 顶栏只剩一枚胶囊，位置由 layoutUI 贴着右边缘算，这里什么都不用排 */
+    /* One pill is left in the top bar and layoutUI places it against the right edge, so there is
+       nothing to lay out here */
 }
 
 - (void)render {
@@ -2858,28 +2982,33 @@ static UIImage *DSIGearIcon(CGFloat size) {
 }
 
 - (void)renderInner {
-    /* 节流已经从两层变一层：快照 pump 本来就是 0.12s 一次，
-       这里再卡 0.12s 只会让两次定时器相位错开、白丢一半帧，
-       摇杆看着就一顿一顿的。放宽到 0.05s，实际帧率由 pump 决定 */
+    /* Throttling went from two layers to one: the snapshot pump already ticks at 0.12 s, and a
+       second 0.12 s gate here only offset the two timers' phases and threw away half the frames,
+       which made the stick look like it stuttered. Loosened to 0.05 s, the real rate is the pump's */
     CFTimeInterval now = CACurrentMediaTime();
     if (now - self.lastRender < 0.05) return;
     self.lastRender = now;
-    /* 底部那行说明是常驻控件，不跟着卡片重建，换主题时得自己重新取色 */
+    /* The bottom hint is a permanent control that is not rebuilt with the cards, so it has to take
+       its colours again on a theme change */
     NSString *themeLabel = [RDTheme cur].label ?: @"";
     if (![self.themeBtn.titleLabel.text isEqualToString:themeLabel]) {
         [self.themeBtn setTitle:themeLabel forState:UIControlStateNormal];
-        [self layoutTopBar];   /* 名字变长变短，胶囊宽度跟着变，左边的链路胶囊一起让位 */
+        [self layoutTopBar];   /* the name got longer or shorter, so the pill resizes and the link pill
+                                  gives way */
     }
     self.raHint.textColor = RD_SUB;
     self.raHint.layer.borderColor = RD_LINE.CGColor;
     self.raHint.layer.backgroundColor = RD_CARD2.CGColor;
-    [self refreshLatencyPill];   /* 放在 return 之前，空状态也要更新 */
+    [self refreshLatencyPill];   /* before the return, so the empty state updates too */
 
-    /* 掉线不立刻摘卡：2 秒没包只把这张卡降级成「离线」——位置不动、按键与摇杆停在最后一帧、
-       柱图压平。以前是直接摘掉，四台手柄时整面墙跟着重排，看起来像"手柄自己跳走了"，
-       而且虚拟手柄只要手机端被系统杀一次，iPad 上就整张卡消失，用户根本分不清是断连还是没接。
-       但灰卡不能留一辈子：过了离线时限还没包，就是真的没了（手机被关、屏幕手柄收了却没来得及
-       说 GONE），它只会占着那一格，让用户以为还能连。名字缓存 gGone 留着，回来还认得出它 */
+    /* A dropped link does not pull the card at once: two seconds without a packet only demotes it
+       to offline — same position, buttons and stick frozen on the last frame, bars flattened. The
+       card used to be removed outright, which rearranged the whole wall with four pads and looked
+       like "the pad jumped away by itself"; and one kill of the phone app made the whole virtual-pad
+       card vanish on the iPad, leaving no way to tell a drop from a pad never connected.
+       A grey card cannot stay forever, though: past the offline limit with no packet it is really
+       gone (phone switched off, on-screen pad dismissed without GONE), and it would only hold the
+       cell while suggesting it can still connect. The name cache in gGone keeps it recognisable */
     NSMutableArray *expired = [NSMutableArray array];
     for (NSString *k in gDevices) {
         NSMutableDictionary *i = gDevices[k];
@@ -2891,7 +3020,7 @@ static UIImage *DSIGearIcon(CGFloat size) {
     for (NSString *k in expired) {
         int p = [gDevices[k][@"padNo"] intValue];
         [gDevices removeObjectForKey:k];
-        /* 收包快照也要清：8fps 的泵会拿它把卡立刻建回来 */
+        /* The receive snapshot has to go too: the 8 fps pump would rebuild the card from it */
         for (int i = 0; i < 16; i++) {
             DsSnap *s = &gSnap[i];
             if (s->padNo != p) continue;
@@ -2906,8 +3035,9 @@ static UIImage *DSIGearIcon(CGFloat size) {
     }
     if (expired.count) writeStateJSON();
 
-    /* 卡片先清：设备已经没了就淡出、移走。放在空列表 return 之前，
-       否则最后一张卡会变成看不见的僵尸，下支手柄上线时它再冒出来 */
+    /* Cards are cleared first: a device that is gone fades out and is removed. This happens before
+       the empty-list return, or the last card becomes an invisible zombie that resurfaces when the
+       next pad comes online */
     NSMutableArray *gone = [NSMutableArray array];
     for (NSString *k in self.cards) if (!gDevices[k]) [gone addObject:k];
     for (NSString *k in gone) {
@@ -2928,8 +3058,9 @@ static UIImage *DSIGearIcon(CGFloat size) {
     self.listWrap.hidden = NO;
 
     CGFloat w = self.view.bounds.size.width;
-    /* 固定四格 2×2：按安卓分配的端口号 P1..P4 入位，没人占的格子摆虚线「未接」。
-       手柄增减时位置不动，只有那一格在"卡 ↔ 未接"之间换，看起来才是插拔而不是重排 */
+    /* A fixed 2x2 of four cells: cards take the slot Android assigned, P1..P4, and an unused cell
+       shows a dashed 「未接」. Adding or removing a pad moves nothing; only that cell swaps between
+       card and empty, which reads as a plug event rather than a reshuffle */
     const NSInteger SLOTS = 4;
     NSMutableDictionary *slotKey = [NSMutableDictionary dictionary];
     NSMutableArray *extraKeys = [NSMutableArray array];
@@ -2942,19 +3073,20 @@ static UIImage *DSIGearIcon(CGFloat size) {
     [extraKeys sortUsingComparator:^(id a, id b) { return [(NSString *)a compare:(NSString *)b]; }];
 
     if (!self.empties) self.empties = [NSMutableDictionary dictionary];
-    /* 先把上一轮的虚线卡全部收起来，下面谁被排到哪位再放出来。按位号存，不按创建顺序存：
-       以前存进数组又拿槽号当下标，第二轮回填时下标对不上，同一个格子里叠了两张「未接」 */
+    /* Hide every dashed card from the previous round first and reveal the ones that get a slot
+       below. They are keyed by slot, not by creation order: stored in an array and indexed by slot,
+       the second round filled the wrong entries and stacked two 「未接」 in one cell */
     for (NSNumber *k in self.empties) ((EmptyCard *)self.empties[k]).hidden = YES;
     CGFloat cwid = RDCardW(w);
-    double best = -1;   /* 全场只报一个延时：取活着的手柄里最小的那个 */
+    double best = -1;   /* one latency for the whole screen: the smallest among live pads */
     NSInteger idx = 0;
-    NSMutableArray *ips = [NSMutableArray array];   /* 这一轮画了卡的设备，用来收尾杀僵尸 */
+    NSMutableArray *ips = [NSMutableArray array];   /* devices drawn this round, used to kill zombies */
     for (NSInteger slot = 0; slot <= SLOTS; slot++) {
         NSString *ip;
         BOOL isSlot = (slot < SLOTS);
         if (isSlot) ip = slotKey[@(slot)];
         else {
-            /* 超过四路的：接在后面继续排，不做第二套规则 */
+            /* Beyond four: keep laying them out behind, no second set of rules */
             for (NSString *k in extraKeys) { ip = k; break; }
             if (!ip) break;
             [extraKeys removeObjectAtIndex:0];
@@ -2963,7 +3095,7 @@ static UIImage *DSIGearIcon(CGFloat size) {
         idx++;
 
         if (!ip) {
-            /* 未接位：固定四格里的虚线卡，按位号缓存，不重建 */
+            /* An empty cell: the dashed card of the fixed four, cached by slot and not rebuilt */
             EmptyCard *e = self.empties[@(slot)];
             if (!e) {
                 e = [[EmptyCard alloc] initWithFrame:fr];
@@ -2990,14 +3122,16 @@ static UIImage *DSIGearIcon(CGFloat size) {
         c.frame = fr;
         double age = -[info[@"last"] timeIntervalSinceNow];
         BOOL online = (age <= 2.0);
-        /* 徽标用安卓真实分配的端口号（报文里的 pad 号），不是按来源猜的槽位。
-           安卓那边实体挂在 P3，这里就必须显示 P3 */
+        /* The badge shows the port Android really assigned (the pad number in the packet), not a
+           slot guessed from the source. A physical pad on P3 over there must read P3 here */
         int padNo = [info[@"padNo"] intValue];
         int badgeNo = (info[@"padNo"] != nil) ? (padNo + 1) : 1;
         NSString *tag = info[@"srcTag"] ?: @"";
-        /* 徽标只留 "P3"：名字要占右边那条，"P3 实体" 会把位置吃掉 */
+        /* The badge keeps just "P3": the name needs the row to its right, and "P3 实体" would eat
+           the space */
         c.badge.text = [NSString stringWithFormat:@"P%d", badgeNo];
-        /* 这一行是安卓透传的手柄真名；刚回来的老面孔先从 gGone 里取上次的名字 */
+        /* This line is the pad's real name passed through by Android; a familiar face that just
+           came back takes its last name from gGone first */
         NSString *nm = info[@"name"];
         if (!nm.length) nm = gGone[ip][@"name"];
         if (!nm.length && [tag isEqualToString:T(@"屏幕", @"Screen")]) nm = T(@"屏幕手柄", @"On-screen pad");
@@ -3005,11 +3139,12 @@ static UIImage *DSIGearIcon(CGFloat size) {
             if (![info[@"name"] isEqualToString:nm]) info[@"name"] = nm;
             c.ip.text = nm;
         } else if (!c.ip.text.length) {
-            c.ip.text = [NSString stringWithFormat:@"P%d", badgeNo];   /* 从没见过名字的兜底 */
+            c.ip.text = [NSString stringWithFormat:@"P%d", badgeNo];   /* fallback for a name never seen */
         }
         double rtt = [info[@"rtt"] doubleValue];
         if (online && rtt > 0 && (best < 0 || rtt < best)) best = rtt;
-        /* 副标题先写状态，再写搬来的计数：离线时数字冻在最后一帧，别让人以为还在动 */
+        /* The subtitle says the state first, then the carried count: when offline the number is
+           frozen on the last frame, and it must not look alive */
         NSString *stateTxt = online ? T(@"在线", @"online") : T(@"离线", @"offline");
         c.meta.text = gZh
             ? [NSString stringWithFormat:@"%@%@ · %ld 次变化",
@@ -3022,7 +3157,7 @@ static UIImage *DSIGearIcon(CGFloat size) {
                (long)([info[@"n"] longValue] - [info[@"nb"] longValue])];
         [c setHexText:info[@"hex"] pulse:(age < 0.4)];
         [c setOnline:online];
-        /* 离线就把按键/摇杆留在最后一帧：不喂新值，卡面自然静止 */
+        /* Offline leaves buttons and stick on the last frame: no new values, so the card is still */
         if (online) {
             [c setButtons:[info[@"btn"] intValue]];
             [c setDpadX:[info[@"fA"] intValue] y:[info[@"fB"] intValue]];
@@ -3032,13 +3167,16 @@ static UIImage *DSIGearIcon(CGFloat size) {
         [c setLatency:rtt online:online];
         NSString *kkey = ip;
         c.onForget = ^{ [self forgetDevice:kkey]; };
-        /* 卡上那个 ✕ 按设备临时给个名字：每张卡都不一样，自检口子要能精确点到某一张 */
+        /* The ✕ on a card gets a per-device name: every card differs, and the self-tap hook has to
+           reach one specific card */
         c.forget.accessibilityIdentifier = [@"forget:" stringByAppendingString:kkey];
     }
-    /* 虚线卡的收尾在上面统一做过了：进这个循环之前全收起来，排到谁再放出来。
-       以前这里按数组下标补一刀，位号一挪就藏错卡，同一格叠两张「未接」 */
+    /* The dashed cards were already handled above: all hidden before this loop and revealed as
+       they get a slot. This used to patch by array index, so a shifted slot hid the wrong card and
+       stacked two 「未接」 in one cell */
 
-    /* 卡片总高即内容高；手柄增减时 contentSize 跟着变，否则多出来的卡片滚不到 */
+    /* Total card height is the content height; it follows pad changes, or the extra cards cannot
+       be scrolled to */
     NSInteger rowsN = (idx + 1) / 2;
     self.listWrap.contentSize = CGSizeMake(w, 6 + rowsN * 316 + 8);
 
@@ -3064,27 +3202,29 @@ static UIImage *DSIGearIcon(CGFloat size) {
                            : best <= 70 ? RDt(@"warn", 1)
                                         : RDt(@"bad", 1))
                      text:latTxt2];
-        [self layoutPills];   /* 数字位数变化会把宽度撐开，后面几个要跟着挪 */
+        [self layoutPills];   /* a change in digit count widens the pill, so the others shift along */
     }
 }
 
-/* 延时胶囊单独刷新：原来写在 renderInner 末尾，而"没有设备"会在前面直接 return，
-   于是空状态、刚启动、设备刚掉线这三种情况胶囊一直是空壳 */
+/* The latency pill refreshes on its own: it used to sit at the end of renderInner, but "no device"
+   returns early, so the pill stayed an empty shell in three cases — empty state, just started, and
+   a device that had only just dropped */
 - (void)refreshLatencyPill {
     double best = -1;
     for (NSString *k in gDevices) {
         double rtt = [gDevices[k][@"rtt"] doubleValue];
         if (rtt > 0 && (best < 0 || rtt < best)) best = rtt;
     }
-    /* 文案跟设计稿一致：链路 18 ms。没有任何设备时是「链路 —」，不是一句空壳 */
+    /* The wording follows the design: 「链路 18 ms」. With no device it is 「链路 —」, never an empty
+       shell */
     NSString *latTxt = best > 0
             ? (gZh ? [NSString stringWithFormat:@"链路 %.0f ms", best]
                    : [NSString stringWithFormat:@"link %.0f ms", best])
             : (gZh ? @"链路 —" : @"link —");
     if ([latTxt isEqualToString:self.latTxt ?: @""]) return;
     self.latTxt = latTxt;
-    /* 延时每 0.12s 跳一次，逐次记日志会把事件流冲成一片"链路 155 ms"：
-       10 秒最多记一行，调试时看趋势足够 */
+    /* The latency moves every 0.12 s and logging each change floods the event stream with
+       "链路 155 ms": one line every 10 s at most, enough to read a trend while debugging */
     {
         static CFTimeInterval lastLog = 0;
         CFTimeInterval t = CACurrentMediaTime();
@@ -3117,17 +3257,18 @@ static UIImage *DSIGearIcon(CGFloat size) {
 }
 - (void)applicationWillEnterForeground:(UIApplication *)app {
     logLine(T(@"回到前台", @"back to foreground"));
-    /* 被系统挂起过之后，原来的 UDP 绑定就收不到包了（表现：插着手柄但界面一直没有卡）。
-       回前台把这条监听整条重建，日志里会看到一条新的「开始监听」 */
+    /* After a suspension the old UDP binding no longer receives (symptom: a pad is plugged in but
+       no card ever appears). Coming back to the foreground rebuilds the whole listener, and the log
+       shows a new 「开始监听」 */
     listen_on(gLisPort > 0 ? gLisPort : PORT_APP);
-    /* 探针那条 UDP socket 在挂起后同样收不到回包，延时就会一直卡在「—」。
-       回前台重开一条，老线程靠 generation 自行退出 */
+    /* The probe socket is equally dead after a suspension, which pins the latency at 「—」. It is
+       reopened in the foreground and the old thread exits on its own through the generation check */
     startLatencyProbe();
 }
 @end
 
-/* 安卓端换了主题：落到 NSUserDefaults、清缓存、整页重建。
-   这里刻意不再回发 THEME，否则两端会互相触发来回换 */
+/* Android changed the theme: persist to NSUserDefaults, drop the cache, rebuild the whole screen.
+   THEME is deliberately not echoed back here, or the two ends would keep triggering each other */
 static NSString *currentThemeKey(void) {
     NSArray *all = [RDTheme all];
     NSUInteger i = [RDTheme index];
@@ -3149,7 +3290,8 @@ static void applyRemoteTheme(NSString *key) {
     logLine([NSString stringWithFormat:T(@"主题跟随安卓 · %@", @"theme synced from Android · %@"), key]);
 }
 
-/* 换语言等于换整套文案，重建根控制器最省事；设备状态存在全局，重建不丢 */
+/* A language change swaps the whole set of strings, so rebuilding the root controller is the
+   simplest route; device state lives in globals and survives the rebuild */
 static void setLangMode(NSString *m) {
     gLangMode = (m.length ? m : @"auto");
     langSave(gLangMode);
@@ -3165,21 +3307,3 @@ int main(int argc, char *argv[]) {
         return UIApplicationMain(argc, argv, nil, NSStringFromClass([AppDelegate class]));
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

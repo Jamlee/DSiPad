@@ -1,6 +1,6 @@
-/* 自动生成，不要手改。
- * 源：devices.json    生成器：test/gen_devices.py
- * 认不出来的标识符原样返回：宁可丑，也别编一个错的名字。 */
+/* Generated, do not edit by hand.
+ * Source: devices.json    Generator: test/gen_devices.py
+ * An unknown identifier is returned as it is: ugly beats inventing a wrong name. */
 #ifndef DSIPAD_DEVICES_H
 #define DSIPAD_DEVICES_H
 

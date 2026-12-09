@@ -1,17 +1,17 @@
-// rdmfi.m v5 —— RetroArch 进程内的虚拟 MFi 手柄（最多 4 个，对应 1P–4P）
+// rdmfi.m v5 — a fake MFi controller inside the RetroArch process (up to 4, one per player).
 //
-// 对齐 RetroArch 1.22.2 input/drivers_joypad/mfi_joypad.m 的 iOS<13 分支：
-//   - 只读 extendedGamepad（microGamepad / gamepad 必须 nil）
-//   - dpad.{up,down,left,right}.pressed、buttonA/B/X/Y.pressed、
-//     leftShoulder/rightShoulder.pressed、leftTrigger/rightTrigger.pressed + .value、
+// Matches RetroArch 1.22.2 input/drivers_joypad/mfi_joypad.m, the iOS<13 branch:
+//   - reads only extendedGamepad (microGamepad / gamepad must be nil)
+//   - dpad.{up,down,left,right}.pressed, buttonA/B/X/Y.pressed,
+//     leftShoulder/rightShoulder.pressed, leftTrigger/rightTrigger.pressed + .value,
 //     leftThumbstick/rightThumbstick.{xAxis,yAxis}.value
-//   - @available(iOS 12.1) 会读 leftThumbstickButton/rightThumbstickButton.pressed
-//   - iOS<13 register 只设 controllerPausedHandler（Start/Select 靠这个回调出脉冲）
+//   - @available(iOS 12.1) reads leftThumbstickButton/rightThumbstickButton.pressed
+//   - on iOS<13 it only sets controllerPausedHandler (Start/Select pulse through that callback)
 //
-// 输入来源：本机 UDP 9003（DsiPad 在 9000 收包后转发过来）
+// Input comes from UDP 9003 on this machine; DsiPad receives on 9000 and forwards here.
 //   DS4P <port> <seq> <bits_hex> <lx> <ly> <rx> <ry> <l2> <r2> <hatX> <hatY>
-//   兼容旧格式 DS4 <seq> <bits> <lx> <ly> <rx> <ry> <l2> <r2> <hatX> <hatY>（按 port 0）
-// 端口按“首次收到包”动态创建，避免给 RetroArch 塞 4 个空手柄。
+//   the old DS4 <seq> <bits> <lx> <ly> <rx> <ry> <l2> <r2> <hatX> <hatY> is still accepted, port 0
+// A port is created on its first packet, so RetroArch is never handed four empty controllers.
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -35,7 +35,7 @@
 #define N_PORTS    RD_MAX_PORTS
 #define STALL_SEC  RD_STALL_SEC
 
-/* ---------------- 日志 ---------------- */
+/* ---------------- logging ---------------- */
 static int gLogFD = -1;
 
 static void rdlog_raw(const char *s, size_t n) { if (gLogFD >= 0) write(gLogFD, s, n); }
@@ -67,7 +67,8 @@ static void rd_open_log(void)
     NSString *d = rd_docs_path();
     if (d) {
         NSString *p = [d stringByAppendingPathComponent:@"/rd_mfi.log"];
-        /* 超过 2MB 就留一份 .1 重新开始：watchdog 每 5 秒一行，长期挂机会把磁盘吃满 */
+        /* Past 2 MB keep one .1 and start over: the watchdog writes a line every 5 s, so a long
+           session would otherwise fill the disk. */
         NSFileManager *fm = [NSFileManager defaultManager];
         NSDictionary *at = [fm attributesOfItemAtPath:p error:NULL];
         if (at && [at fileSize] > 2 * 1024 * 1024) {
@@ -105,7 +106,7 @@ static void rd_write_mode(NSString *m)
     [m writeToFile:rd_mode_path() atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 }
 
-/* ---------------- 每个端口的状态 ---------------- */
+/* ---------------- per-port state ---------------- */
 typedef struct {
     volatile uint32_t bits;
     volatile int   hatX, hatY;
@@ -113,18 +114,19 @@ typedef struct {
     volatile int   have;
     volatile int   reads;
     volatile int   pkts;
-    volatile time_t lastPkt;   /* 最后一次收到包的时间：用来收掉没人用的端口 */
+    volatile time_t lastPkt;   /* last packet: drives recycling of an unused port */
 } RDPort;
 
 static RDPort gPorts[N_PORTS];
-static volatile double gRtt[N_PORTS];   /* dsipadd 按端口推来的平滑 RTT(ms)，0 = 未知 */
+static volatile double gRtt[N_PORTS];   /* smoothed RTT per port, pushed by dsipadd; 0 = unknown */
 static volatile int gUseFake;
 static volatile int gForceLS[N_PORTS];
 static volatile int gStartPrev[N_PORTS], gSelPrev[N_PORTS];
 
-/* ---------------- 连招：整包下发，本机时钟重放 ---------------- */
-/* 手机只发一个 MTRIG 包，里面是整张帧表；之后每一帧什么时候生效，
-   由 RetroArch 进程里的这个时钟决定，和 WiFi 抖动、蓝牙组包彻底解耦。
+/* ---------------- macros: whole table at once, replayed on this clock ---------------- */
+/* The phone sends one MTRIG packet carrying the whole frame table; when each frame becomes
+   active is decided by this clock inside RetroArch, so Wi-Fi jitter and Bluetooth batching drop
+   out of the timing entirely.
    The frame table, its parser and the replay clock live in rdlogic.h so the same
    arithmetic gets host-compiled cases; only the wall clock stays here. */
 #define MFrm  RDMacroFrame
@@ -138,7 +140,7 @@ static double rd_now_ms(void)
     return ts.tv_sec * 1000.0 + ts.tv_nsec / 1000000.0;
 }
 
-/* 当前该生效的那一帧；没在播或已经播完返回 NULL */
+/* The frame that ought to be active now; NULL when nothing plays or the table is done. */
 static MFrm *rd_cur(int p)
 {
     return RDMacroCurrent(&gMs[p], rd_now_ms());
@@ -151,7 +153,7 @@ static unsigned rd_bits(int p)
 
 #define BP(p, i) ((rd_bits(p) >> (i)) & 1u)
 
-/* ---------------- 元素对象 ---------------- */
+/* ---------------- element objects ---------------- */
 @interface RDBtn : NSObject
 { @public int _port; int _bit; }
 - (instancetype)initPort:(int)p bit:(int)b;
@@ -198,8 +200,8 @@ static unsigned rd_bits(int p)
 {
     RDPort *s = &gPorts[_port];
     s->reads++;
-    /* 存储里一律保留协议原方向（推上 = 负），只在交给 RetroArch 的这一步翻 Y。
-       GCController 的 yAxis 向上为正，和 evdev 的 ABS_Y 相反。 */
+    /* Storage keeps the protocol's own direction (push up = negative); Y is flipped only here, on
+       the way into RetroArch. GCController's yAxis is positive up, evdev's ABS_Y is the opposite. */
     return RDAxisForGamepad(_axis, s->lx, s->ly, s->rx, s->ry);
 }
 - (BOOL)isAnalog { return YES; }
@@ -298,12 +300,13 @@ static BOOL rd_dir_pressed(int p, int kind, int dir)
         _dpad = [[RDStick alloc] initPort:p kind:0];
         _ls   = [[RDStick alloc] initPort:p kind:1];
         _rs   = [[RDStick alloc] initPort:p kind:2];
-        /* 早先 _x 接的是 △、_y 接的是 □，RetroArch 里看着三角和 X 颠倒。
-           DS4 上 □ 是 X、△ 是 Y，交换回来；A/B 保持原样不动，别把已经调好的映射带歪。 */
-        _a    = [[RDBtn alloc] initPort:p bit:0];   /* ✕ */
-        _b    = [[RDBtn alloc] initPort:p bit:1];   /* ○ */
-        _x    = [[RDBtn alloc] initPort:p bit:3];   /* □ → X */
-        _y    = [[RDBtn alloc] initPort:p bit:2];   /* △ → Y */
+        /* These two used to be wired the other way round, and RetroArch showed triangle and X
+           swapped. On a DS4, square is X and triangle is Y; A/B stay as they were so the mapping
+           that already works does not move. */
+        _a    = [[RDBtn alloc] initPort:p bit:0];   /* cross */
+        _b    = [[RDBtn alloc] initPort:p bit:1];   /* circle */
+        _x    = [[RDBtn alloc] initPort:p bit:3];   /* square -> X */
+        _y    = [[RDBtn alloc] initPort:p bit:2];   /* triangle -> Y */
         _l1   = [[RDBtn alloc] initPort:p bit:4];
         _r1   = [[RDBtn alloc] initPort:p bit:5];
         _l2   = [[RDBtn alloc] initPort:p bit:6];
@@ -322,10 +325,12 @@ static BOOL rd_dir_pressed(int p, int kind, int dir)
 - (id)buttonB { return _b; }
 - (id)buttonX { return _x; }
 - (id)buttonY { return _y; }
-/* 肩键/扳机不给：安卓那边 L1/L2/R1/R2 已经改成连招组合键，位根本不发过来。
-   右肩和两个扳机返回 nil，RetroArch 建输入表时就拿不到这三个键。
-   左肩留着：模拟 Select 要靠它——gForceLS 置位时让这一位瞬间报“按下”，
-   再配合 controllerPausedHandler 出脉冲；置 nil 会把 Select 一起弄没。 */
+/* Shoulder and triggers are withheld: on the Android side L1/L2/R1/R2 became the combo keys and
+   those bits never arrive. Returning nil for the right shoulder and both triggers keeps RetroArch
+   from building input entries for them.
+   The left shoulder stays, because it is what fakes Select: gForceLS makes that bit report
+   "pressed" for a moment while controllerPausedHandler delivers the pulse. Returning nil there
+   would take Select with it. */
 - (id)leftShoulder { return _l1; }
 - (id)rightShoulder { return nil; }
 - (id)leftTrigger { return nil; }
@@ -343,7 +348,7 @@ static BOOL rd_dir_pressed(int p, int kind, int dir)
 - (NSString *)description { return [NSString stringWithFormat:@"<RDGamepad p%d>", _port]; }
 @end
 
-/* ---------------- 假 GCController ---------------- */
+/* ---------------- fake GCController ---------------- */
 static id gCtls[N_PORTS];
 static void (^gPaused[N_PORTS])(id);
 
@@ -362,7 +367,7 @@ static void (^gPaused[N_PORTS])(id);
     return self;
 }
 - (NSInteger)playerIndex { gPorts[_port].reads++; return _port; }
-- (void)setPlayerIndex:(NSInteger)i { (void)i; }   /* 固定绑定 port，不接受重排 */
+- (void)setPlayerIndex:(NSInteger)i { (void)i; }   /* bound to the port, never reordered */
 - (NSString *)vendorName { return @"Wireless Controller"; }
 - (NSString *)productCategory { return @"MFi"; }
 - (BOOL)isAttachedToDevice { return NO; }
@@ -422,13 +427,14 @@ static void rd_post_connect(int p)
                                                         object:gCtls[p]];
 }
 
-/** 收掉一个端口的假手柄：先从列表里摘掉，再广播断开，RetroArch 才会删卡 */
+/** Take a port's fake controller away: drop it from the list first, then announce the
+    disconnect, which is what makes RetroArch remove the entry. */
 static void rd_post_disconnect(int p)
 {
     id c = gCtls[p];
     if (!c) return;
     gCtls[p] = nil;
-    RDLog("[v5] 收掉 P%d 假手柄（端口空闲）", p + 1);
+    RDLog("[v5] dropped the fake pad on P%d (port idle)", p + 1);
     dispatch_async(dispatch_get_main_queue(), ^{
         [[NSNotificationCenter defaultCenter] postNotificationName:@"GCControllerDidDisconnectNotification"
                                                             object:c];
@@ -443,13 +449,14 @@ static void rd_fire_pause(int p)
     dispatch_async(dispatch_get_main_queue(), ^{ if (h) h(gCtls[p]); });
 }
 
-/* ---------------- 延时悬浮条 ---------------- */
-/* 装在 RetroArch 进程里，所以能直接盖一个高 level 的 UIWindow 在游戏画面上。
-   内容形如：
-       P1  9.8ms
-       P2 11.2ms
-   数据来自 dsipadd 的 "RTT <port> <ms>"，那是按端口各发探针量出来的。
-   窗口只在自己的矩形内吃触摸，其余位置返回 nil 穿透给 RetroArch。 */
+/* ---------------- latency pill ---------------- */
+/* Installed inside the RetroArch process, so it can put a high-level UIWindow over the game.
+   Content looks like:
+       P1   9.8ms
+       P2  11.2ms
+   The numbers come from dsipadd's "RTT <port> <ms>", measured per port.
+   The window only takes touches inside its own rectangle; anywhere else hitTest returns nil and
+   the touch goes through to RetroArch. */
 @interface RDHudWindow : UIWindow
 - (void)handlePan:(UIPanGestureRecognizer *)g;
 @end
@@ -463,7 +470,8 @@ static void rd_fire_pause(int p)
     return hit;
 }
 
-/* 拖动：整块跟着手指走，夹在屏幕内。刷新只改尺寸，不改 origin，所以位置能留住 */
+/* Dragging: the whole box follows the finger, clamped to the screen. A refresh only changes the
+   size and never the origin, so the position survives. */
 - (void)handlePan:(UIPanGestureRecognizer *)g
 {
     CGPoint d = [g translationInView:nil];
@@ -475,7 +483,7 @@ static void rd_fire_pause(int p)
     CGRect scr = [UIScreen mainScreen].bounds;
     CGFloat maxX = scr.size.width - f.size.width;
     CGFloat maxY = scr.size.height - f.size.height;
-    /* 横竖屏切换后 maxX/maxY 可能小于 0 */
+    /* after a rotation maxX/maxY can go negative */
     if (maxX < 0) maxX = 0;
     if (maxY < 0) maxY = 0;
     if (f.origin.x < 0) f.origin.x = 0;
@@ -490,8 +498,9 @@ static RDHudWindow *gHudWin;
 static UIView     *gHudBox;
 static UILabel    *gHudLabel;
 
-/* 只报一个数字：链路就这一条，逐端口列出来既占地方又互相打架。
-   取活着的手柄里最小的那个 RTT —— 端口顺序造成的测量伪影不该显示给用户 */
+/* One number only: there is one link, and a per-port list both takes space and contradicts itself.
+   The pill shows the smallest RTT among live pads — a measurement artefact caused by port order
+   should not be shown to the user. */
 static void rd_hud_refresh(void)
 {
     if (!gHudWin || !gHudLabel) return;
@@ -502,13 +511,14 @@ static void rd_hud_refresh(void)
     double best = 0;
     RDHudState st = RDHudPick(have, rtt, &best);
     if (st == RDHudHidden) {
-        gHudWin.hidden = YES;          /* 一个手柄都没有就别占着屏幕 */
+        gHudWin.hidden = YES;          /* no pad, no pill */
         return;
     }
     gHudWin.hidden = NO;
 
-    /* 浅绿 <10 / 黄 ≤16 / 红 >16。这里是手柄链路延迟，不是宽带测速：
-       16.7ms 就是 60Hz 的一帧，过了这条线手感就开始"粘"。档位判定在 rdlogic.h。 */
+    /* light green <10 / yellow <=16 / red >16. This is pad-link latency, not a broadband test:
+       16.7 ms is one frame at 60 Hz, and past that line the controls start to feel sticky. The
+       band decision lives in rdlogic.h. */
     UIColor *c;
     if (st == RDHudUnknown)     c = [UIColor colorWithRed:0.72 green:0.72 blue:0.78 alpha:1];
     else if (st == RDHudRed)    c = [UIColor colorWithRed:1.00 green:0.36 blue:0.30 alpha:1];
@@ -521,8 +531,9 @@ static void rd_hud_refresh(void)
     gHudLabel.textColor = c;
 
     CGFloat h = 28;
-    /* 只改尺寸、保持 origin：拖动后的位置不能被每 0.3 秒的刷新拉回左上角。
-       内容就一个 "8 ms"，条子按文字收窄，不再预留原来多行时的宽度 */
+    /* Size only, origin kept: the 0.3 s refresh must not drag a moved pill back to the corner.
+       The content is one "8 ms", so the box narrows to the text instead of keeping the width the
+       old multi-line layout needed. */
     CGFloat tw = [s sizeWithAttributes:@{NSFontAttributeName: gHudLabel.font}].width;
     CGFloat wd = ceil(tw) + 20;
     if (wd < 56) wd = 56;
@@ -550,7 +561,7 @@ static void rd_hud_start(void)
         RDHudWindow *w = [[RDHudWindow alloc] initWithFrame:CGRectMake(14, 14, 126, 28)];
         w.windowLevel = UIWindowLevelStatusBar + 10;
         w.backgroundColor = [UIColor clearColor];
-        w.userInteractionEnabled = YES;   /* 只用来拖，命中范围由 hitTest 收窄 */
+        w.userInteractionEnabled = YES;   /* only for dragging; hitTest narrows the area */
         w.hidden = YES;
 
         UIViewController *vc = [[UIViewController alloc] init];
@@ -574,14 +585,14 @@ static void rd_hud_start(void)
 
         [vc.view addSubview:box];
         w.rootViewController = vc;
-        /* 不 makeKeyAndVisible：那会把 RetroArch 的 key window 抢走，
-           可能影响它的键盘/手柄可视化；只把 hidden 打开、level 抬高就够显示 */
-        w.hidden = YES;                   /* 等真有手柄再显示 */
+        /* Not makeKeyAndVisible: that would take RetroArch's key window, which may disturb its
+           keyboard and controller overlay. Turning hidden off and raising the level is enough. */
+        w.hidden = YES;                   /* stays hidden until a pad shows up */
 
         gHudWin = w;
         gHudBox = box;
         gHudLabel = l;
-        RDLog("[v5] 延时悬浮条已创建（可拖动）");
+        RDLog("[v5] latency pill created (draggable)");
         rd_hud_tick();
     });
 }
@@ -598,8 +609,8 @@ static void rd_udp_thread(void)
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;
-    /* 只收本机回环：dsipadd 和 RetroArch 都在同一台 iPad 上，
-       绑 INADDR_ANY 会让局域网里的扫描包也进这条热路径 */
+    /* Loopback only: dsipadd and RetroArch run on the same iPad, and binding INADDR_ANY would let
+       LAN scan packets into this hot path. */
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     a.sin_port = htons(UDP_PORT);
     if (bind(fd, (struct sockaddr *)&a, sizeof(a)) < 0) {
@@ -617,7 +628,7 @@ static void rd_udp_thread(void)
 
         RDPadPacket pk;
 
-        /* dsipadd 按端口推进来的 RTT，只给悬浮条用，不进手柄通路 */
+        /* RTT pushed per port by dsipadd; the pill reads it, the pad path does not */
         if (buf[0] == 'R' && buf[1] == 'T' && buf[2] == 'T') {
             double rv = 0;
             int rp = RDParseRtt(buf, &rv);
@@ -625,9 +636,9 @@ static void rd_udp_thread(void)
             continue;
         }
 
-        /* GONE <port> —— 手机把那一路的位号挪走了（或置成 P空），这一号不要了。
-           不处理的话 iPad 上会留一只永远不走的假手柄：界面上同一个格子里两个「未接」，
-           RetroArch 里也多出一只没人用的手柄。 */
+        /* GONE <port> — the phone moved that slot elsewhere (or muted it), so this port is done.
+           Left unhandled, the iPad keeps a fake pad that never leaves: two "not connected" chips
+           in the same cell on screen, and an unused pad inside RetroArch. */
         if (!strncmp(buf, "GONE ", 5)) {
             int gp = RDParseGone(buf);
             if (gp >= 0) {
@@ -638,25 +649,26 @@ static void rd_udp_thread(void)
                 gPorts[gp].lx = gPorts[gp].ly = gPorts[gp].rx = gPorts[gp].ry = 0;
                 if (gUseFake && gCtls[gp]) {
                     rd_post_disconnect(gp);
-                    gCtls[gp] = nil;              /* 真删掉，下次这个位号再来包才会重建 */
+                    gCtls[gp] = nil;              /* really gone; a later packet rebuilds it */
                 }
-                RDLog("[v5] GONE P%d 释放假手柄", gp + 1);
+                RDLog("[v5] GONE P%d released the fake pad", gp + 1);
             }
             continue;
         }
 
         if (!strncmp(buf, "MTRIG ", 6)) {
-            /* MTRIG <port> hx,hy,bits,ms;hx,hy,bits,ms;…  —— 整条连招一次收完，
-               从这里开始按本机时钟重放，不再受 Wi-Fi 逐帧抖动影响 */
+            /* MTRIG <port> hx,hy,bits,ms;hx,hy,bits,ms;… — a whole combo arrives at once and is
+               replayed on this clock from here, no longer at the mercy of per-frame Wi-Fi jitter */
             int mp = -1, off = 0;
             if (sscanf(buf, "MTRIG %d %n", &mp, &off) == 1 && mp >= 0 && mp < N_PORTS) {
                 MSched *s = &gMs[mp];
-                /* 同一个包手机端会重发一次防丢，60ms 内的第二份直接丢掉，别把时间轴拉回起点 */
+                /* The phone resends the same packet against loss; a second copy inside 60 ms is
+                   dropped, or the timeline would jump back to its start. */
                 if (RDMacroIsDuplicate(s->act != 0, rd_now_ms(), s->t0)) continue;
                 RDParseMacro(buf + off, s);
                 s->t0 = rd_now_ms();
                 s->act = (s->n > 0);
-                RDLog("[v5] MTRIG P%d %d 帧", mp + 1, s->n);
+                RDLog("[v5] MTRIG P%d %d frames", mp + 1, s->n);
             }
             continue;
         }
@@ -667,25 +679,26 @@ static void rd_udp_thread(void)
 
         RDPort *s = &gPorts[p];
         s->bits = bits; s->hatX = pk.hatX; s->hatY = pk.hatY;
-        /* 用户口径「前就是前」：安卓侧已把 ABS_X/ABS_Y 归一化成 -1..1，
-           这里原样交给 RetroArch，不再翻 Y（翻了街机里推上会变成下）。 */
+        /* "Forward is forward", as the user puts it: the Android side already normalised ABS_X
+           and ABS_Y to -1..1, so the values go to RetroArch as they are. Flipping Y here made
+           push-up read as down in arcade titles. */
         s->lx = pk.lx; s->ly = pk.ly; s->rx = pk.rx; s->ry = pk.ry;
         s->l2 = pk.l2; s->r2 = pk.r2;
         s->have = 1;
         s->lastPkt = time(NULL);
         int cnt = ++s->pkts;
 
-        /* 首次收到该端口的包 → 创建手柄并通知 RetroArch */
+        /* First packet on a port: build the controller and tell RetroArch about it */
         if (gUseFake && !gCtls[p]) {
             gCtls[p] = [[RDController alloc] initPort:p];
-            RDLog("[v5] 创建 P%d 假手柄", p + 1);
+            RDLog("[v5] created the fake pad on P%d", p + 1);
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ rd_post_connect(p); });
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ rd_post_connect(p); });
         }
 
-        /* iOS12：Start / Select 只能通过 controllerPausedHandler 出脉冲 */
+        /* iOS 12: Start / Select can only pulse through controllerPausedHandler */
         int st = (bits >> 10) & 1;
         if (RDRisingEdge(st, gStartPrev[p])) rd_fire_pause(p);
         gStartPrev[p] = st;
@@ -707,14 +720,14 @@ static void rd_udp_thread(void)
     }
 }
 
-/* ---------------- 看门狗 ---------------- */
+/* ---------------- watchdog ---------------- */
 static void rd_watchdog(void)
 {
     time_t t0 = time(NULL);
     for (;;) {
         sleep(5);
         if (!gUseFake) continue;
-        RDLog("[v5] watchdog: %.0fs，读取计数 %d/%d/%d/%d，controllers 查询 %d",
+        RDLog("[v5] watchdog: %.0fs, reads %d/%d/%d/%d, controllers queries %d",
               (double)(time(NULL) - t0),
               gPorts[0].reads, gPorts[1].reads, gPorts[2].reads, gPorts[3].reads, gQueries);
         int any = 0;
@@ -722,8 +735,9 @@ static void rd_watchdog(void)
             if (gPorts[p].have) any = 1;
         }
 
-        /* 端口没人用了：把假手柄收掉并通知断开，免得 RetroArch
-           里一直挂着空端口（P1 留着不删，它是常驻的那只；判定在 rdlogic.h） */
+        /* A port nobody uses any more: drop the fake pad and announce the disconnect, so RetroArch
+           does not keep an empty slot around. P1 is never recycled — it is the resident one; the
+           decision itself lives in rdlogic.h. */
         for (int p = 1; p < N_PORTS; p++) {
             if (RDShouldRecycle(p, gCtls[p] != nil, gPorts[p].have != 0,
                                 gPorts[p].lastPkt, time(NULL), 8)) {
@@ -741,7 +755,8 @@ static void rd_watchdog(void)
             if (gPorts[p].reads > 0) stall = 0;
         }
         if (stall && (time(NULL) - t0) > STALL_SEC) {
-            RDLog("[v5] 注意：%ds 无读取，但保留 fake（回滚会让手柄消失）", STALL_SEC);
+            RDLog("[v5] note: %ds without a read, fake pads kept (rolling back would lose the pad)",
+                  STALL_SEC);
         }
     }
 }
@@ -755,10 +770,10 @@ static void rd_spawn(void (*fn)(void))
     pthread_create(&th, &at, (void *(*)(void *))fn, NULL);
 }
 
-/* ---------------- 兜底 ---------------- */
+/* ---------------- last resort ---------------- */
 static void rd_exception_handler(NSException *e)
 {
-    RDLog("[v5] 未捕获异常: %s / %s", [[e name] UTF8String], [[e reason] UTF8String]);
+    RDLog("[v5] uncaught exception: %s / %s", [[e name] UTF8String], [[e reason] UTF8String]);
     void *cs[32];
     int n = backtrace(cs, 32);
     backtrace_symbols_fd(cs, n, gLogFD);
@@ -775,7 +790,7 @@ static void rd_signal_handler(int sig)
     _exit(1);
 }
 
-/* ---------------- 入口 ---------------- */
+/* ---------------- entry ---------------- */
 __attribute__((constructor))
 static void rdmfi_init(void)
 {
@@ -790,7 +805,7 @@ static void rdmfi_init(void)
     dlopen("/System/Library/Frameworks/GameController.framework/GameController", RTLD_NOW);
 
     NSString *mode = rd_read_mode();
-    RDLog("[v5] 模式 = %s", [mode UTF8String]);
+    RDLog("[v5] mode = %s", [mode UTF8String]);
     if ([mode isEqualToString:@"off"]) return;
 
     rd_install_hook();
@@ -798,14 +813,14 @@ static void rdmfi_init(void)
 
     if ([mode isEqualToString:@"fake"]) {
         gUseFake = 1;
-        /* 关键：RetroArch 的 mfi 驱动在初始化时缓存控制器列表，
-           等首包才创建就太晚了，所以启动先把 P1/P2 建出来并反复补通知 */
-        /* 只预建 P1：多建的端口 RetroArch 会当成「多了个手柄」，
-           真的插第二只时再按首包新建（见收包处） */
+        /* RetroArch's mfi driver caches the controller list at init, so waiting for the first
+           packet would be too late: P1 is built up front and the notification is repeated.
+           Only P1: an extra port reads as "one more pad" to RetroArch, and a real second pad
+           builds its own port on its first packet (see the receive loop). */
         for (int p = 0; p < 1; p++) {
             if (!gCtls[p]) {
                 gCtls[p] = [[RDController alloc] initPort:p];
-                RDLog("[v5] 启动预建 P%d 假手柄", p + 1);
+                RDLog("[v5] pre-built the fake pad on P%d at startup", p + 1);
             }
         }
         for (double d = 1.0; d <= 9.0; d += 1.5) {
@@ -814,10 +829,10 @@ static void rdmfi_init(void)
                 rd_post_connect(0);
             });
         }
-        RDLog("[v5] fake 已启用（预建 P1，其余端口按首包新建）");
+        RDLog("[v5] fake enabled (P1 pre-built, other ports on their first packet)");
         rd_spawn(rd_watchdog);
         rd_hud_start();
     } else {
-        RDLog("[v5] probe：只挂钩与收包");
+        RDLog("[v5] probe: hook and receive only");
     }
 }

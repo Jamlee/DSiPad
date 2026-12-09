@@ -1,20 +1,21 @@
-"""从 assets/themes/ 的源文件生成两端发布的主题图。
+"""Generate the theme art both ends ship from the sources in assets/themes/.
 
-用法：
-  python tools/make_themes.py          # 生成（Android + iPad）
-  python tools/make_themes.py --check   # 只核对：磁盘上的图是不是和源一致（门禁用）
+Usage:
+  python scripts/make_themes.py           # generate (Android + iPad)
+  python scripts/make_themes.py --check   # verify only: does the art on disk match the sources
 
-源文件命名（放在 assets/themes/）：
-  <key>.jpg            两端共用一张源图
-  <key>.android.jpg    Android 专用（手机竖屏构图）
-  <key>.ios.jpg        iPad 专用（横屏构图）
-  <key>.png 也可以，扩展名随意。
+Source naming (place in assets/themes/):
+  <key>.jpg            one source for both ends
+  <key>.android.jpg    Android only (phone, upright framing)
+  <key>.ios.jpg        iPad only (landscape framing)
+  <key>.png works too; the extension does not matter.
 
-输出：
-  android/app/res/drawable-nodpi/t_<key>.jpg   宽 1080（default 是 bg.jpg）
-  ios/DsiPad/assets/bg_<key>.jpg               宽 1600（default 是 ios/DsiPad/bg.jpg）
+Output:
+  android/app/res/drawable-nodpi/t_<key>.jpg   width 1080 (default is bg.jpg)
+  ios/DsiPad/assets/bg_<key>.jpg               width 1600 (default is assets/bg.jpg)
 
-只按宽度等比缩放，不裁切——构图由源图决定。换主题 = 换源图 + 跑一条命令。
+Scales by width only and never crops: the framing belongs to the source. Changing a theme means
+replacing the source and running one command.
 """
 
 import os
@@ -37,7 +38,7 @@ EXTS = (".jpg", ".jpeg", ".png", ".webp")
 
 
 def discover():
-    """返回 {key: {"android": path?, "ios": path?, "shared": path?}}"""
+    """Return {key: {"android": path?, "ios": path?, "shared": path?}}"""
     out = {}
     for name in sorted(os.listdir(SRC_DIR)):
         stem, ext = os.path.splitext(name)
@@ -77,16 +78,16 @@ def main():
     check = "--check" in sys.argv
     themes = discover()
     if not themes:
-        print("assets/themes/ 里没有源图")
+        print("no source art in assets/themes/")
         return 1
 
     bad = []
-    print("%-10s %-8s %-22s %s" % ("主题", "端", "输出", "尺寸 / 大小"))
+    print("%-10s %-8s %-22s %s" % ("theme", "side", "output", "size"))
     for key in sorted(themes):
         for side in ("android", "ios"):
             src = source_for(themes[key], side)
             if not src:
-                bad.append("%s/%s: 没有源图" % (key, side))
+                bad.append("%s/%s: no source art" % (key, side))
                 continue
             dst = target(key, side)
             width = ANDROID_W if side == "android" else IOS_W
@@ -95,11 +96,12 @@ def main():
 
             if check:
                 if not os.path.exists(dst):
-                    bad.append("%s 缺失（跑 python tools/make_themes.py）" % os.path.relpath(dst, ROOT))
+                    bad.append("%s missing (run python scripts/make_themes.py)"
+                               % os.path.relpath(dst, ROOT))
                     continue
                 have = Image.open(dst).size
                 if abs(have[0] - want[0]) > 2 or abs(have[1] - want[1]) > 2:
-                    bad.append("%s 尺寸 %s，按源应为 %s（跑 python tools/make_themes.py）"
+                    bad.append("%s is %s, the source scales to %s (run python scripts/make_themes.py)"
                                % (os.path.relpath(dst, ROOT), have, want))
                 else:
                     print("%-10s %-8s %-22s %sx%s" % (key, side, os.path.relpath(dst, ROOT), have[0], have[1]))
@@ -114,10 +116,10 @@ def main():
     if bad:
         print("")
         for b in bad:
-            print("  [问题] " + b)
+            print("  [PROBLEM] " + b)
         return 1
     if check:
-        print("\n%d 套主题，两端资源与源图一致" % len(themes))
+        print("\n%d themes, both ends match their sources" % len(themes))
     return 0
 
 

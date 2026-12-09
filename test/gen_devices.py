@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-# 从 devices.json 生成设备标识符 → 市场名查表：唯一真相只此一份。
+# Generate the device identifier -> market name lookup from devices.json: one source of truth.
 #
-#   python test\gen_devices.py            # 生成并写盘
-#   python test\gen_devices.py --check    # 只比对，过期就返回 1（门禁用这个）
+#   python test\gen_devices.py            # generate and write
+#   python test\gen_devices.py --check    # compare only, exit 1 when stale (the gate runs this)
 #
-# 产物：ios/devices.h（iPad App 与 dsipadd 共用）
-# 产物进仓库：iPad 上没有 python，C 侧不该在运行时解析 JSON。
+# Output: ios/devices.h (shared by the iPad app and dsipadd)
+# The output is committed: the iPad has no python, and the C side should not parse JSON at run
+# time.
 
 import json
 import sys
@@ -22,9 +23,9 @@ def c_literal(s):
 def header_text(p):
     dev = p["devices"]
     lines = [
-        "/* 自动生成，不要手改。",
-        " * 源：devices.json    生成器：test/gen_devices.py",
-        " * 认不出来的标识符原样返回：宁可丑，也别编一个错的名字。 */",
+        "/* Generated, do not edit by hand.",
+        " * Source: devices.json    Generator: test/gen_devices.py",
+        " * An unknown identifier is returned as it is: ugly beats inventing a wrong name. */",
         "#ifndef DSIPAD_DEVICES_H",
         "#define DSIPAD_DEVICES_H",
         "",
@@ -60,13 +61,14 @@ def main():
     if "--check" in sys.argv:
         cur = path.read_text(encoding="utf-8") if path.exists() else ""
         if cur.replace("\r\n", "\n").rstrip() != text.rstrip():
-            print("   [FAIL] devices.h 与 devices.json 不一致（跑 python test\\gen_devices.py）")
+            print("   [FAIL] devices.h disagrees with devices.json "
+                  "(run python test\\gen_devices.py)")
             return 1
-        print("   [ ok ] devices.h 与 devices.json 一致")
+        print("   [ ok ] devices.h matches devices.json")
         return 0
 
     path.write_text(text, encoding="utf-8", newline="\n")
-    print("生成 %s  (%d 个机型)" % (path, len(p["devices"])))
+    print("generated %s  (%d models)" % (path, len(p["devices"])))
     return 0
 
 

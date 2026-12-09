@@ -2,7 +2,7 @@
 # 发版门禁。一个入口，三档强度：
 #
 #   --level pre-commit   ~15s  静态检查 + 单元 + 自动化测试              （提交前跑）
-#   --level pre-push     ~30s  再加整包构建（dex/aapt/签名）        （推之前跑）
+#   --level pre-push     ~5min 再加整包构建（dex/aapt/签名）+ iPad 界面 XCUITest（要 Mac）  （推之前跑）
 #   --level pre-release  ~70s  再加产物校验、模拟器、真机场景、归档  （打 tag 前跑）
 #
 # pre-release 不是 git 的钩子名，是本项目给「发版前」这一档起的名字。
@@ -47,6 +47,9 @@ for i, a in enumerate(args):
 skip_build = "--skip-build" in args
 skip_device = "--skip-device" in args
 skip_emulator = "--skip-emulator" in args
+# The iPad UI layer builds the Xcode project and drives it on a simulator, so it lives on the Mac.
+# --skip-ipad-ui is the explicit waiver; without it a missing Mac is a SKIP like any other.
+skip_ipad_ui = "--skip-ipad-ui" in args
 # `dist/v<version>/` holds the artefact people download. Re-running the device layers must not
 # quietly replace it with a build nobody tested; cutting a release stays a separate, deliberate act.
 skip_archive = "--skip-archive" in args
@@ -362,7 +365,9 @@ def android_label():
 
 
 # 必须插着手机或点亮 iPad 才跑得动的层。用来把「这台机器上就能跑」和「设备在场才跑」两个分母分开。
-NEEDS_DEVICE = ("bdd-single", "bdd-cross", "device-emulator", "device-real", "ui")
+# ui-ipad rides on a simulator, but it is still a screen: it needs the Mac and Xcode, and nothing
+# about it runs on the machine that types the commit.
+NEEDS_DEVICE = ("bdd-single", "bdd-cross", "device-emulator", "device-real", "ui", "ui-ipad")
 
 
 def layer_rows():
@@ -393,10 +398,10 @@ def print_layers():
         "loopback": "环回 · 守护进程/弱网", "bdd-single": "BDD · 单机",
         "bdd-module": "BDD · 模块", "bdd-cross": "BDD · 跨端",
         "device-emulator": "设备 · 模拟器", "device-real": "设备 · 真机",
-        "build": "构建产物", "ui": "UI · 屏幕",
+        "build": "构建产物", "ui": "UI · 屏幕", "ui-ipad": "UI · iPad 屏幕",
     }
     order = ("unit", "contract", "loopback", "bdd-module", "bdd-single", "bdd-cross",
-             "build", "device-emulator", "device-real", "ui")
+             "build", "device-emulator", "device-real", "ui", "ui-ipad")
     keys = sorted(agg, key=lambda k: (order.index(k) if k in order else len(order), k))
     total = {"n": 0, "ok": 0, "skip": 0, "bad": 0, "s": 0.0}
     print("\n== 按层 ==")
@@ -415,8 +420,13 @@ def print_layers():
     print("   可离线 | %d 条（提交前跑得动）" % off)
     print("   需在场 | %d 条（手机 / iPad / 模拟器在场才跑得动）" % need)
     if level != "pre-release":
-        print("   本阶段未执行：手机界面（instrumented）· iPad 界面 · 真机 E2E —— pre-release 才跑，"
-              "所以「0 失败」只代表上面这几层")
+        # Name only what this level really did not run. The iPad UI layer moved into pre-push, so a
+        # fixed sentence that still lists it would tell the reader the opposite of what happened.
+        absent = ["手机界面（instrumented）", "真机 E2E"]
+        if level == "pre-commit":
+            absent.insert(0, "iPad 界面")
+        print("   本阶段未执行：%s —— 更高档位才跑，所以「0 失败」只代表上面这几层"
+              % " · ".join(absent))
 
 
 def verdict():
@@ -578,6 +588,30 @@ if level != "pre-commit" and not skip_build:
     else:
         run("实体手柄的热插拔（small）：插上出卡、拔掉收卡、另一只不动",
             lambda s=bench_dev: suite("-m", "bench", "bdd", env={"ANDROID_SERIAL": s}))
+
+    head("iPad 界面")
+    # XCUITest is the only suite that taps a control on the iPad build: the self-tap hook answers a
+    # verdict, it does not press anything. The project is compiled and driven on the Mac, so this
+    # fails for one of exactly two reasons -- the code is broken, or the Mac/Xcode/simulator is not
+    # there (exit 2, recorded as a SKIP that names what is missing).
+    def ipad_ui():
+        r = subprocess.run([PY, "-X", "utf8", str(ROOT / "test" / "ipad_ui.py")],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        out = (r.stdout or "") + (r.stderr or "")
+        for line in out.strip().splitlines()[-8:]:
+            print("          " + line)
+        if r.returncode == 2:
+            why = [l.split("—", 1)[1].strip() for l in out.splitlines()
+                   if "—" in l and "SKIP" in l.upper()]
+            raise Absent(why[0] if why else "iPad UI environment absent")
+        if r.returncode != 0:
+            raise RuntimeError("not every iPad UI case passed")
+
+    if skip_ipad_ui:
+        skip("UI · iPad 屏幕（medium）：齿轮开设置页 / 主题页列出全部主题",
+             "指定了 --skip-ipad-ui")
+    else:
+        run("UI · iPad 屏幕（medium）：齿轮开设置页 / 主题页列出全部主题", ipad_ui)
 
 # 4) 产物校验 + 真机 + 归档
 if level == "pre-release":

@@ -61,6 +61,9 @@ python test\gate.py --level pre-release
 python -m pytest test\test_contract.py
 python -m pytest test\test_device.py
 
+# iPad UI cases on the Mac's simulator: zips, pushes, runs xcodebuild, writes the rows
+python test\ipad_ui.py
+
 # put four known defects back one at a time; each must turn its own cases red
 python test\mutate.py --check
 python test\mutate.py --check --only 2
@@ -81,7 +84,7 @@ process dies, so a killed run leaves nothing to clean up.
 | Level | Runs | Time |
 |---|---|---|
 | `pre-commit` | static checks, compile, unit and behaviour cases | ~1 min |
-| `pre-push` | + APK and androidTest builds (instrumented cases reach the compiler), mutation check | ~4 min |
+| `pre-push` | + APK and androidTest builds (instrumented cases reach the compiler), mutation check, iPad UI cases on the Mac's simulator | ~5 min |
 | `pre-release` | + device suites, archive, report | ~25 min |
 
 `fast`, `push` and `release` are the old names and still work.
@@ -181,6 +184,7 @@ own boundary (see "Report"), decided by what it needs to run.
 | medium | two machines: the theme reaches the phone, a cold-started or restarted end is re-adopted through HELLO, a pick made in the background is caught up | `test/bdd/features/theme_cross.feature` |
 | medium | two machines: a card turns grey when the phone app dies, lights up again when it is back, and only an already-offline card can be thrown away with its ✕ | `test/bdd/features/devices_cross.feature` |
 | medium | two machines: reset drops the link (and stops sending), the scan finds the iPad again and binds it | `test/bdd/features/phone_cross.feature` |
+| medium | the iPad's own screen under a real touch: the gear opens the settings sheet, the theme page lists every theme as a tappable tile | `ios/DsiPadUITests`, run by `test/ipad_ui.py` |
 | medium | package installs and boots on the lab AVD | `test/test_emulator.py`, `test/test_apk.py` |
 | large | the hardware answers: daemon alive, port replies, the phone runs this build | `test/test_device.py` |
 | large | pixels and texts on a real screen | `test/device_ui.py`, `android/app/appTest` |
@@ -246,8 +250,9 @@ What the cases follow:
   `settings get secure` instead of trusting either one. `test/test_contract.py` pins both files.
   A behaviour that only lives in a unit case leaves regressions like "iPad switched, the phone did
   not follow" free to come back.
-- The iPad has no test target (no Mac, no Xcode), so a scenario reaches its buttons through a
-  self-tap hook instead of a pointer: it drops `Documents/tap.json` (`{"id":"<identifier>"}`), the
+- A scenario on the real iPad reaches its buttons through a self-tap hook instead of a pointer
+  (XCUITest needs USB and a signed runner; the device is jailbroken and has neither), so it drops
+  `Documents/tap.json` (`{"id":"<identifier>"}`), the
   app reads it on its 3 s tick, finds the view by `accessibilityIdentifier`, converts the centre into
   window coordinates, `hitTest`s to prove nothing covers it, and calls
   `sendActionsForControlEvents:`. It writes `Documents/tap.out.json` — `found`, `landed`, `sent`,
@@ -263,14 +268,31 @@ What the cases follow:
   looks fine. A tap that is supposed to change something passes `probe=("field", before)` to
   `Pad.tap`; the case then needs both the landing and a different value in the probe afterwards.
   `test/test_hook.py` pins both halves offline.
-- The iPad has no Xcode project, so its small cases are plain Objective-C:
+- The iPad's small cases are plain Objective-C:
   `ios/DsiPad/dslogic.h` holds the pure decisions as `static inline` (theme index from the saved
   text, key lookup, the probe's `bg` field, language mode, theme recipients), the app and
   `ios/test/LogicTest.m` compile the same header, and `test/test_ipad_small.py` compiles and runs
   it on the Mac over SSH (keys under `mac.*` in `AGENTS.local.md`). Nothing here touches the iPad;
-  with no Mac answering the cases skip with that reason. Cases compile as a host binary because
-  there is no test target to build — if the app ever gets an Xcode project, move them into XCTest
-  rather than keeping both.
+  with no Mac answering the cases skip with that reason. Cases compile as a host binary because the
+  header is C, not a bundle XCUITest could load — the arithmetic stays out of the UI tests.
+- `ios/DsiPad.xcodeproj` builds the app for the simulator and runs `DsiPadUITests` there. It is the
+  only part Xcode builds: `rdmfi.dylib` and the `dsipadd` daemon come from `clang` on the iPad
+  (`ios/DsiPad/build.sh`), because Xcode has no product type for a jailbreak daemon and the device
+  needs no Mac. The project carries `CODE_SIGNING_ALLOWED = NO`; the real iPad still gets its
+  `ldid -S` from `ios/install_ipad.sh`.
+- `test/ipad_ui.py` is the runner for that target, and the gate calls it at `pre-push`: it zips
+  `ios/`, pushes it to the Mac, runs `xcodebuild test` and writes `out/test-results/ipad-ui.jsonl`
+  in layer `ui-ipad`. The case list lives in two places on purpose — the method in
+  `DsiPadUITests.m` and a row with its description in `ipad_ui.py` — so a case that disappears is a
+  failure instead of a shorter green run. Exit 2 means the environment is absent (no Mac, no Xcode,
+  no simulator named by `mac.simulator`), recorded as a SKIP that names it; `--skip-ipad-ui` is the
+  explicit waiver for a gate run that cannot reach the Mac.
+
+  ```sh
+  xcodebuild test -project ios/DsiPad.xcodeproj -scheme DsiPad \
+    -destination 'platform=iOS Simulator,name=iPad (8th generation)'
+  python test\ipad_ui.py            # the same run, writing test-results/v1 rows
+  ```
 
 Book: <https://qiangmzsx.github.io/Software-Engineering-at-Google/>
 
@@ -451,6 +473,7 @@ risk rather than a missing detail. A suite that exists but has no case at this s
 | `device-real` | large | iPad daemon, port answers, phone version | no |
 | `build` | medium | APK package and version checks | n/a |
 | `ui` | large | 26 device UI cases, texts and layout | no, pixels are the subject |
+| `ui-ipad` | medium | `ios/DsiPadUITests` on a simulator, driven by `test/ipad_ui.py`: a control is found, tapped, and the screen read back | no, a real tap |
 
 `suite` is the machine (`iPad 12.5.8`, `PBDM00 / 10 (API 29) / <serial>`,
 `Android 8.0.0 (API 26)`), and every case also carries a `device` parameter. `test/conftest.py`
@@ -491,9 +514,9 @@ phone in hand.
 - One class, one job in `core/`. Pure functions, no `android.*` imports — that is what lets unit
   tests run on the desktop.
 - The UI may touch widgets but never decides protocol details; it calls `core/`.
-- Generated files (`core/Proto.java`, `ios/proto.h`, `ios/devices.h`, `t_*.jpg`, `bg_*.jpg`,
-  reports) are never
-  hand-edited and never committed. Change the source and regenerate.
+- Generated files are never hand-edited. `core/Proto.java`, `ios/proto.h` and `ios/devices.h`
+  stay committed because the iPad has no Python to regenerate them at install time; `t_*.jpg`,
+  `bg_*.jpg` and reports are generated and not committed. Change the source and regenerate.
 - Naming: `PascalCase` classes, `camelCase` methods, `SCREAMING_SNAKE` constants. Wire tokens live
   only in `protocol.json`.
 - Comments explain why — what broke, what was tried — not what the line does. No dead code, no
@@ -509,6 +532,7 @@ android/app/src/**/core/   pure logic: stick, protocol, key dedupe, outbound pla
 android/app/src/**/        UI: PadBus, pages, themes, accessibility service
 android/test/              unit and integration cases
 ios/DsiPad/                UI app (UIKit, port 9000, theme images)
+ios/DsiPad.xcodeproj       app target plus DsiPadUITests; simulator only, see below
 ios/rdmfi.m                RetroArch tweak
 ios/proto.h                generated, do not hand-edit
 ios/devices.h              generated, do not hand-edit
