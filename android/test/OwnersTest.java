@@ -143,4 +143,26 @@ class OwnersTest {
         assertEquals("", out[1]);
         assertEquals("", out[3]);
     }
+
+    @Test
+    @DisplayName("谁占着这一位：实体、虚拟、空位都分得出来")
+    @Description("实体手柄要指到某一位时，界面先问这一句：占着的是屏幕手柄就得先让它收摊。"
+            + "不问就写进去，两份包顶着同一个位号，游戏里按什么都没反应。")
+    void occupantTellsWhoHoldsTheSlot() {
+        String[] own = slots("virt", "phys:aa", "", "");
+        assertEquals("virt", Owners.occupant(own, 1));
+        assertEquals("phys:aa", Owners.occupant(own, 2));
+        assertEquals("", Owners.occupant(own, 3));
+        assertEquals("", Owners.occupant(own, 9), "越界的号当成空位，不能读崩");
+    }
+
+    @Test
+    @DisplayName("实体手柄接手屏幕手柄那一位：表里不再留虚拟主人")
+    @Description("接手是覆盖，不是并存。留下两份主人，PadBus 会因为「屏幕手柄还占着这一位」把实体"
+            + "手柄挡住，而 iPad 上两张卡都写着同一个位号。")
+    void physicalTakesOverVirtualSlot() {
+        String[] next = Owners.bind(slots("virt", "phys:aa", "", ""), "bb", 1);
+        assertArrayEquals(slots("phys:bb", "phys:aa", "", ""), next);
+        assertTrue(Owners.virtPorts(next).isEmpty(), "P1 已经归实体手柄，不该再算虚拟位");
+    }
 }

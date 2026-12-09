@@ -34,7 +34,10 @@ public class PadBus {
     private Thread thread;
     private long[] lastName = new long[HardwarePad.MAX];
     /** 每一路上一轮从哪个位号发过：换位时要拿它去放开旧位号，-1 = 还没发过 */
-    private final int[] lastWire = {-1, -1, -1, -1};
+    /* 每一路自己的出站记账：只有报文真的交出去，位号 / 状态 / 时间戳才往前走 */
+    private final com.jamlee.ds4ipad.core.PadBook[] books = {
+            new com.jamlee.ds4ipad.core.PadBook(), new com.jamlee.ds4ipad.core.PadBook(),
+            new com.jamlee.ds4ipad.core.PadBook(), new com.jamlee.ds4ipad.core.PadBook()};
     /* 屏幕手柄正占着哪几路：占着就让出，免得实体手柄与它抢同一个位号 */
     private final boolean[] virtHeld = new boolean[HardwarePad.MAX];
     /* PS / Xbox 键现在是开关（iPad 上开 RA 或退回界面），同一次按下被两条路各送一遍
@@ -240,11 +243,15 @@ public class PadBus {
 
         HardwarePad.Slot s = slotFor(e.getDeviceId());
         if (s == null) return false;
+        int port = portOf(s);
         android.util.Log.i("DSiPad", "hw key dev=" + e.getDeviceId()
                 + " code=" + e.getKeyCode() + " act=" + e.getAction());
-        boolean used = HardwarePad.onKey(s, e, portOf(s), new HardwarePad.OnMacro() {
+        /* 映射按这位手柄读：位号就是 Cfg 里存表用的那个下标（映射页拿的也是它）。
+           每按一次读一遍，用户存完表立刻生效，不用重启、不用重连 */
+        String map = cfg() == null ? com.jamlee.ds4ipad.core.KeyMap.IDENTITY : cfg().map(port);
+        boolean used = HardwarePad.onKey(s, e, port, new HardwarePad.OnMacro() {
             public void macro(int port, int slot, boolean flip) { trigger(port, slot, flip); }
-        });
+        }, map);
         return used;
     }
 
@@ -348,13 +355,14 @@ public class PadBus {
 
     /** 手柄拔了：把槽还回去 */
     public void release(int deviceId) {
-        for (HardwarePad.Slot s : slots) {
+        for (int i = 0; i < slots.length; i++) {
+            HardwarePad.Slot s = slots[i];
             if (s.occupied && s.deviceId == deviceId) {
                 s.occupied = false;
                 s.name = "";
                 s.bits = 0; s.hatX = 0; s.hatY = 0;
                 s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0; s.l2 = 0; s.r2 = 0;
-                s.key = "";
+                books[i].reset();
             }
         }
     }
@@ -393,6 +401,10 @@ public class PadBus {
         /* 连招整表发两遍：UDP 丢一个包，iPad 上这一套连招就断在半截 */
         udp.send(pkt, udpPort);
         udp.send(pkt, udpPort);
+        /* 屏幕上按肩键、卡片一切正常，但这一句没出现就说明招根本没出包。
+           连招没有别的可观测点：iPad 那头重放是它自己的时钟，手机这边只剩这条日志能证明发了 */
+        android.util.Log.i("DSiPad", "padbus macro p" + port + " s" + slot
+                + " n" + steps.size() + " flip=" + flip);
     }
 
     /* ---------------- 发送 ---------------- */
@@ -465,7 +477,7 @@ public class PadBus {
                         + " sock=" + (sock != null)
                         + " acc=" + (PadAccessibilityService.lastEventMs() == 0 ? -1
                             : (System.currentTimeMillis() - PadAccessibilityService.lastEventMs()) / 1000)
-                        + "s key0=[" + slots[0].key + "]");
+                        + "s key0=[" + books[0].sentState() + "]");
             }
             long spent = System.currentTimeMillis() - t0;
             long wait = 16 - spent;
@@ -605,23 +617,30 @@ public class PadBus {
         if (virtHeld[slot]) return;
         /* 卡片上写的那个位号才是包里的位号；P空 就一条都不发 */
         int port = shownPort(slot, s);
-        /* 换位（或置空）时先把旧位号放掉：iPad 那边一个位号就是一只手柄，
-           不说这一句，旧位号会留一只永远不走的幽灵，界面上就是两个「未接」 */
-        int gone = com.jamlee.ds4ipad.core.PortMove.release(lastWire[slot], port);
-        if (gone != com.jamlee.ds4ipad.core.PortMove.NONE) sendGone(gone);
-        lastWire[slot] = port;
-        if (port == com.jamlee.ds4ipad.core.SlotPort.MUTED) return;
-
         long now = System.currentTimeMillis();
         String state = com.jamlee.ds4ipad.core.PadState.of(
                 s.bits, s.lx, s.ly, s.rx, s.ry, s.l2, s.r2, s.hatX, s.hatY);
 
-        /* 发不发由 core 里的规则定：变了立刻发，没变每 200ms 补一拍 */
-        boolean changed = !state.equals(s.key);
-        if (!com.jamlee.ds4ipad.core.FrameCadence.due(state, s.key, now, s.lastSendMs)) return;
+        /* 这一拍发哪几条由 core 里的规则给出，顺序也在里面：换位时先放旧位号，再发新帧。
+           以前这段判断长在这里，只有插着手柄、iPad 在线才走得到，于是「旧位号没放掉」和
+           「P空 挡不住帧」两个缺陷只能靠看卡片颜色发现——卡片是绿的照样错。
 
-        String msg = com.jamlee.ds4ipad.core.PadFrame.packet(port, seq.getAndIncrement(), state);
-        udp.send(msg, udpPort);
+           记账也搬进了 core（PadBook）：每发一条就把 Transport 的返回值报回去，只有真的交出去
+           报文才算数。以前是「先推进 lastWire 再发、返回值不要」，一次发送失败就永久丢一句
+           GONE，旧位号在 iPad 上那只假手柄再也不走，后来的手柄占了同位号就被它接住。 */
+        com.jamlee.ds4ipad.core.PadBook book = books[slot];
+        boolean sentFrame = false;
+        for (String msg : book.plan(port, state, now, seq.get())) {
+            boolean ok = udp.send(msg, udpPort);
+            book.accept(msg, ok, port, state, now);
+            if (msg.startsWith(com.jamlee.ds4ipad.core.PadFrame.TOK)) {
+                seq.getAndIncrement();
+                sentFrame = true;
+            }
+            if (!ok) android.util.Log.w("DSiPad", "padbus drop " + msg);
+        }
+        /* P空、或这一拍还没到补帧点：只有报文列表为空时才走到这里，名字与时间戳也不该动 */
+        if (!sentFrame) return;
 
         /* 名字与稳定 id 每 5 秒补一次：iPad 重启后也能自己长出来，卡片也不会换口就重建 */
         if (now - lastName[slot] > 5000) {
@@ -632,9 +651,7 @@ public class PadBus {
             lastName[slot] = now;
         }
 
-        s.key = state;
-        s.lastSendMs = now;
-        if (changed) android.util.Log.i("DSiPad", "padbus tx " + port + " "
+        if (!state.equals(book.sentState())) android.util.Log.i("DSiPad", "padbus tx " + port + " "
                 + System.identityHashCode(s) + " " + state);
     }
 
@@ -655,11 +672,30 @@ public class PadBus {
         if (slot >= 0 && slot < virtHeld.length) virtHeld[slot] = on;
     }
 
-    /** 告诉 iPad「这个位号不要了」：它会把那只假手柄断开并删掉，不留幽灵 */
-    private void sendGone(int port) {
-        if (udp.send(com.jamlee.ds4ipad.core.PadFrame.gone(port), udpPort)) {
-            android.util.Log.i("DSiPad", "padbus gone " + port);
-        }
+    /**
+     * 主动放弃一个位号（1 起），屏幕手柄关掉或被接手时用。
+     *
+     * 平时只有 send() 换位时才会说 GONE；关屏幕手柄走的是另一条路，没人经过 send()，
+     * 不说这一句 iPad 上就留一张永远离线的卡，位号还被当着。
+     */
+    public void dropPort(final int port) {
+        if (port < 1 || port > com.jamlee.ds4ipad.core.Owners.MAXP) return;
+        /* 这一句多半从界面上来（关屏幕手柄、改位号），主线程发 UDP 会被
+           NetworkOnMainThreadException 拦下——GONE 根本出不去，iPad 上就留一张
+           永远离线的卡，而手机这边已经当它让位了。发不出去只记一行，不挡界面。 */
+        new Thread(new Runnable() {
+            public void run() {
+                if (udp.send(com.jamlee.ds4ipad.core.PadFrame.gone(port - 1), udpPort)) {
+                    android.util.Log.i("DSiPad", "padbus gone " + (port - 1));
+                    return;
+                }
+                /* 没发出去：记在占过这个位号的那一路账上，下一拍由它补发，否则 iPad 上那张卡永远在 */
+                for (com.jamlee.ds4ipad.core.PadBook b : books) {
+                    if (b.wire() == port - 1) b.abandon(port - 1);
+                }
+                android.util.Log.w("DSiPad", "padbus gone " + (port - 1) + " failed; queued");
+            }
+        }, "pad-gone").start();
     }
 
     private HardwarePad.Slot slotFor(int deviceId) {
@@ -681,7 +717,7 @@ public class PadBus {
         s.name = HardwarePad.nameOf(deviceId);
         s.bits = 0; s.hatX = 0; s.hatY = 0;
         s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0; s.l2 = 0; s.r2 = 0;
-        s.key = ""; s.lastSendMs = 0;
+        books[i].reset();
         s.lastMs = System.currentTimeMillis();
         android.util.Log.i("DSiPad", "padDev id=" + deviceId + " name=" + s.name
                 + " slot=" + i + " ok=" + (s.name != null && s.name.length() > 0));

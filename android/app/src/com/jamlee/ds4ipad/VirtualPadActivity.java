@@ -23,9 +23,6 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
     private String ip;
     private int udpPort;
     private volatile int bits, hatX, hatY;
-    /* 连招执行期间的覆盖层：方向用宏的，按键与手按的叠加 */
-    private volatile int macroBits, macroHatX, macroHatY;
-    private volatile boolean macroActive;
     private PadView pad;
     private volatile float lx, ly;
     private volatile boolean running = true;
@@ -42,6 +39,16 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
     private int sentN;                       /* 只给上面那三行诊断日志用 */
     private long lastNameMs;
     private boolean sendFailLogged;
+    /* 连招包由发送线程发：这根手指是在 UI 线程上抬起来的，
+       在这儿 send 会撞 NetworkOnMainThreadException，异常被吞掉就成了"按了不出招" */
+    private volatile String pendingMacro;
+    /* 发出去的连招包数、失败的次数：失败以前只留一行日志，而「没发出去」和
+       「发了 iPad 没接」在现场看起来一模一样。数写进 files/vpad.json，测试和人都读得到。 */
+    private static final java.util.concurrent.atomic.AtomicInteger txCount =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicInteger failCount =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private static volatile String lastErr = "";
 
     /* 前台时手柄事件本来就在这个窗口里，顺手接一层，和后台的无障碍通道共用同一份状态 */
     @Override
@@ -166,27 +173,26 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
         String seq = MacroStore.seq(this, port, slot);
         java.util.List<MacroStore.Step> steps = MacroStore.parse(seq);
         if (steps.isEmpty()) return;
-        DatagramSocket s = sock;
-        InetAddress d = dst;
-        if (s == null || d == null) return;
-        StringBuilder sb = new StringBuilder(320);
-        sb.append(com.jamlee.ds4ipad.core.Proto.TOK_MTRIG).append(port - 1).append(' ');
+        int[][] frames = new int[steps.size()][4];
         for (int i = 0; i < steps.size(); i++) {
             MacroStore.Step st = steps.get(i);
-            if (i > 0) sb.append(';');
-            /* 按住 R1 触发就是镜像：只翻左右（hat 的 X），上下和按键不动 */
-            int hx = flip ? -st.hatX : st.hatX;
-            sb.append(hx).append(',').append(st.hatY).append(',')
-              .append(Integer.toHexString(st.bits)).append(',')
-              .append(st.ms + st.gap);
+            frames[i][0] = st.hatX;
+            frames[i][1] = st.hatY;
+            frames[i][2] = st.bits;
+            frames[i][3] = st.ms + st.gap;
         }
-        try {
-            byte[] out = sb.toString().getBytes("UTF-8");
-            /* 连发两次防丢；iPad 侧 60ms 内只认第一份 */
-            DatagramPacket dp1 = new DatagramPacket(out, out.length, d, udpPort);
-            s.send(dp1);
-            s.send(new DatagramPacket(out, out.length, d, udpPort));
-        } catch (Exception ignored) { }
+        /* 拼装只有一处：和实体手柄共用 core/MacroWire，「按住 R1 只翻左右」那条规则
+           两边各写一份时，屏幕手柄出招不翻而实体手柄正常，两边的用例还是绿的。
+           port 到这一层已经是 0 起（MainActivity 传进来时减过 1），报文里也是 0 起，
+           再减一次就把 P1 的招发成 -1，守护按 mp>=0 直接丢掉。 */
+        String pkt = com.jamlee.ds4ipad.core.MacroWire.packet(port, frames, flip);
+        if (pkt == null) return;
+        /* 只排进队列：发包是发送线程的活，UI 线程碰 socket 会被 StrictMode 打断 */
+        pendingMacro = pkt;
+        synchronized (wake) {
+            dirty = true;
+            wake.notifyAll();
+        }
     }
 
     /** 构造并发送当前状态；状态没变就按心跳节流。只由发送线程调用。 */
@@ -194,6 +200,26 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
         DatagramSocket s = sock;
         InetAddress d = dst;
         if (s == null || d == null || !running) return;
+
+        /* 连招排在队列里：UI 线程只放包，真正的 send 在本线程做。连发两次防丢，
+           iPad 侧 60ms 内只认第一份 */
+        String macro = pendingMacro;
+        if (macro != null) {
+            pendingMacro = null;
+            try {
+                byte[] out = macro.getBytes("UTF-8");
+                s.send(new DatagramPacket(out, out.length, d, udpPort));
+                s.send(new DatagramPacket(out, out.length, d, udpPort));
+                txCount.incrementAndGet();
+                android.util.Log.i("DSiPad", "vpad macro -> " + macro);
+            } catch (Exception e) {
+                /* 吞掉就只剩"按了没出招"，日志里至少留一句 */
+                failCount.incrementAndGet();
+                lastErr = e.getClass().getSimpleName() + ": " + e.getMessage();
+                android.util.Log.w("DSiPad", "vpad macro send failed: " + e);
+            }
+            Probe.send(this, txCount.get(), failCount.get(), lastErr);
+        }
 
         /* 名字也要告诉 iPad，否则那边卡片只有 "P1" 没有标题。
            每 5 秒补一次：丢一个不影响，iPad 重启后也能自愈 */
@@ -206,18 +232,11 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
             lastNameMs = now0;
         }
 
-        /* 连招期间：方向由宏接管，按键与手按的叠加；
-           L1/R1/L2/R2（bit4–7）在这台手机上是纯组合键，任何时候都不带给游戏 */
-        int outBits = (bits & ~0xF0) | (macroActive ? macroBits : 0);
-        int outHx = macroActive ? macroHatX : hatX;
-        int outHy = macroActive ? macroHatY : hatY;
-        float outLx = macroActive ? 0f : lx;
-        float outLy = macroActive ? 0f : ly;
-
         /* 这一行的拼法与实体手柄共用同一份（core.PadState），整包也共用 core.PadFrame：
-           末尾只有 K / V 一个字符的差别，各拼一份就会各自漂 */
+           末尾只有 K / V 一个字符的差别，各拼一份就会各自漂。
+           组合键位（L1/R1/L2/R2）由 PadState 抹掉，这里不再自己掩一次 */
         String state = com.jamlee.ds4ipad.core.PadState.of(
-                outBits, outLx, outLy, 0f, 0f, 0f, 0f, outHx, outHy);
+                bits, lx, ly, 0f, 0f, 0f, 0f, hatX, hatY);
 
         long now = System.currentTimeMillis();
         if (state.equals(lastState) && now - lastSendMs < 33) return;
@@ -281,6 +300,14 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
         running = false;
         open.remove(port);
         PadBus.get().setVirtHeld(port, false);
+        /* 关掉就是让位：这一格还记着「virt」时，iPad 那张卡要跟着走，否则它永远停在离线，
+           位号还被占着。这一格已经被实体手柄接手时不发——那是别人的位号，发 GONE 会连
+           实体手柄的卡一起删掉。 */
+        Cfg c = new Cfg(this);
+        if (com.jamlee.ds4ipad.core.Owners.isVirt(c.owner(port))) {
+            c.freePortOf(port + 1);
+            PadBus.get().dropPort(port + 1);
+        }
         synchronized (wake) { wake.notifyAll(); }
         super.onDestroy();
     }

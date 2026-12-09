@@ -51,6 +51,19 @@ public final class Owners {
     }
 
     /**
+     * Who holds slot {@code port} (1..4) right now: {@code ""} when nobody, {@code "virt"} for the
+     * on-screen pad, {@code "phys:<id>"} for a physical one. Out of range reads as empty.
+     *
+     * The picker asks this before writing a slot: a physical pad about to take the on-screen pad's
+     * slot has to close that pad first, otherwise both sides keep writing the same port.
+     */
+    public static String occupant(String[] own, int port) {
+        if (port < 1 || port > MAXP || own == null || port - 1 >= own.length) return "";
+        String v = own[port - 1];
+        return v == null ? "" : v;
+    }
+
+    /**
      * Put {@code id} on {@code port} (1..4), freeing every slot it held before.
      * Returns a new table; the caller writes back the slots that changed.
      */

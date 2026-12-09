@@ -299,14 +299,47 @@ public class MainActivity extends Activity {
         titleRow.addView(gear, sp2);
         root.addView(titleRow);
 
+        /* 说明在前，待办在后：先一句「接上手柄就用」告诉人这 App 是干什么的，
+           紧跟一条「还差一步」的提示。反过来的话那句待办会当标题被扫过去。 */
         TextView sub = Ui.label(this,
                 L.s("接上手柄就用，拔掉自动消失",
                     "Plug a pad in and it just works"),
                 12, Ui.SUB, false);
-        sub.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 16));
+        sub.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 4));
         sub.setShadowLayer(Ui.dp(this, 4), 0, Ui.dp(this, 1),
                 Ui.DARK ? 0xCC000000 : 0x99FFFFFF);
         root.addView(sub);
+
+        /* ---- 后台接收：无障碍被清掉时留一条，点它去系统设置 ----
+           这一条以前只有「每个版本提示一次」的弹框，同一个构建重装十几次就再也不出声，
+           而遥控档、装包、强杀都会把这个开关清掉。开关一没，熄屏和后台两条路都不通，
+           界面上却一切正常。挂着的那条按当前状态在 onResume 里亮灭。
+           文案只说「要开什么」，不说「后台接收已关闭」——后者像是描述一个已死的功能，
+           人会去找怎么"打开后台接收"，而这台设备上根本没有那个开关。 */
+        accBar = Ui.label(this,
+                L.s("需要开启无障碍接受手柄消息",
+                        "Turn on Accessibility to receive pad input"),
+                13, Ui.BAD_INK, false);
+        accBar.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        accBar.setBackground(Ui.round(Ui.mix(Ui.CARD, Ui.BAD, 0.18), 12, this));
+        accBar.setVisibility(View.GONE);
+        accBar.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                } catch (Exception e) {
+                    tip(L.s("打不开无障碍设置", "Cannot open Accessibility"),
+                            L.s("这条 ROM 上没有响应这个入口，只能手动去「设置 → 无障碍 → 已下载的服务 → DSiPad」。",
+                                    "This ROM did not answer the entry; open Settings -> Accessibility -> Downloaded services -> DSiPad by hand."),
+                            L.s("知道了", "OK"), null, null);
+                }
+            }
+        });
+        LinearLayout.LayoutParams accLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        accLp.topMargin = Ui.dp(this, 4);
+        accLp.bottomMargin = Ui.dp(this, 12);
+        root.addView(accBar, accLp);
 
         root.addView(buildNetCard());
         root.addView(spacer(18));
@@ -428,10 +461,13 @@ public class MainActivity extends Activity {
     private void refreshAccBar() {
         if (accBar == null) return;
         boolean on = PadAccessibilityService.isEnabled(this);
+        /* 判断结果写下来：提示条按它亮灭，用例拿它和系统设置对一遍，
+           两边不一样就说明提示是假信号（该响不响，或者一直响） */
+        Probe.acc(this, on);
         accBar.setVisibility(on ? View.GONE : View.VISIBLE);
         if (!on) {
-            accBar.setText(L.s("后台接收已关闭 · 锁屏后手柄会断，点这里去开启",
-                    "Background input is off - tap to enable"));
+            accBar.setText(L.s("需要开启无障碍接受手柄消息",
+                    "Turn on Accessibility to receive pad input"));
         }
     }
 
@@ -637,25 +673,11 @@ public class MainActivity extends Activity {
     }
 
     /** 无障碍有没有真的挂在系统上：重装 APK、被系统清理都会悄悄失效，
-        表现就是「熄屏后手柄没反应」。只提示一次，点「去打开」直接跳设置 */
+        表现就是「熄屏后手柄没反应」。顶栏那条常驻，这里只在第一次装完弹一次框 */
     private void checkAcc() {
         if (accChecked) return;
-        boolean on = false;
-        try {
-            android.view.accessibility.AccessibilityManager am =
-                    (android.view.accessibility.AccessibilityManager)
-                            getSystemService(ACCESSIBILITY_SERVICE);
-            if (am != null) {
-                java.util.List<android.accessibilityservice.AccessibilityServiceInfo> l =
-                        am.getEnabledAccessibilityServiceList(
-                                android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK);
-                for (int i = 0; i < l.size(); i++) {
-                    android.content.pm.ResolveInfo ri = l.get(i).getResolveInfo();
-                    if (ri != null && ri.serviceInfo != null
-                            && getPackageName().equals(ri.serviceInfo.packageName)) { on = true; break; }
-                }
-            }
-        } catch (Exception ignored) { }
+        /* 和提示条、探针读同一个判断：三处各写一份查询，迟早会有一处说「开着」另一处说「关着」 */
+        boolean on = PadAccessibilityService.isEnabled(this);
         if (on) { accChecked = true; return; }
         /* 同一个版本只提示一次：换主题会重建界面，每次都弹框太烦人 */
         if (askedVer() == verCode()) { accChecked = true; return; }
@@ -1502,6 +1524,9 @@ public class MainActivity extends Activity {
         TextView b = Ui.label(this, badge, 13, cur ? Ui.ACCENT_INK : Ui.SUB, true);
         b.setGravity(Gravity.CENTER);
         b.setBackground(Ui.round(cur ? Ui.mix(Ui.CARD, Ui.ACCENT, 0.16) : Ui.CARD_HI2, 8, this));
+        /* 面板里这一行点哪都是它，所以把位号挂成内容描述：卡片上也写着 P1，光按文字找会
+           点回卡片那个方块上；带上前缀之后，测试只认面板里这一行，与屏幕高度无关 */
+        b.setContentDescription("slot:" + badge);
         row.addView(b, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 28)));
 
         LinearLayout mid = new LinearLayout(this);
@@ -1550,9 +1575,15 @@ public class MainActivity extends Activity {
                 cfg.freePortOf(e.port);
                 cfg.setMuted(which, false);
                 if (e.virt) {
+                    /* 屏幕手柄自己换位：位号挪了，原来那个界面就不能再按老位号发，
+                       否则 iPad 上两张卡都写着同一个位号。收掉它，让用户在新位号上重开。 */
+                    if (e.port >= 1 && e.port - 1 != which) closeVirtualAt(e.port);
                     for (int p : cfg.virtPorts()) cfg.freePortOf(p);
                     cfg.setOwner(which, "virt");
                 } else {
+                    /* 这一位现在归屏幕手柄：先让它收摊并说 GONE，再让实体手柄顶上来。
+                       不收的话 virtHeld 会把实体手柄一路挡住，而 iPad 上两张卡写着同一个位号。 */
+                    if (cfg.virt(which)) removeVirtual(which + 1);
                     cfg.bind(e.id != null ? e.id : e.name, e.name, which + 1);
                 }
                 render();
@@ -1580,7 +1611,18 @@ public class MainActivity extends Activity {
         if (act != null) act.finish();
         cfg.freePortOf(port);
         cfg.setOff("虚拟手柄", false);      /* 历史上被误写进关闭名单的，顺手清掉 */
+        /* 先把这一位放空再说 GONE：onDestroy 会看到「已经不是 virt」而不再重复发，
+           界面根本没开着的时候（例如上一轮异常退出）也只有这里能说这一句 */
+        PadBus.get().dropPort(port);
         render();
+    }
+
+    /** 只关界面，不碰别人的位号：屏幕手柄换位时用 */
+    private void closeVirtualAt(int port) {
+        VirtualPadActivity act = VirtualPadActivity.open.get(port - 1);
+        if (act != null) act.finish();
+        cfg.freePortOf(port);
+        PadBus.get().dropPort(port);
     }
 
     /** 恢复：从关闭名单里拿掉，占一个空位 */

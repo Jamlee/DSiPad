@@ -23,7 +23,7 @@ import java.util.Set;
 public class Cfg {
     public static final int MAXP = 4;
     private static final String SP = "ds4ipad";
-    private static final String IDENTITY = "0,1,2,3,4,5,6,7,8,9,10,11";
+    private static final String IDENTITY = com.jamlee.ds4ipad.core.KeyMap.IDENTITY;
 
     private final Prefs sp;
     private final Context ctx;
@@ -204,11 +204,18 @@ public class Cfg {
         Prefs.Batch e = sp.edit();
         if (p > 0) {
             e.putString("own" + (p - 1), "");
+            /* 位号键是 0 基（setMapFor），ledger 里 p 是 1..4：两个都要清，
+               只清 "map"+p 会把 P1 那张表留在盘上，忘记等于没忘 */
+            e.remove("map" + (p - 1));
             e.remove("map" + p);
             e.remove("mute" + p);
         }
+        e.remove("map@" + id);
         e.remove("nm_" + idOrName);
-        if (!id.equals(idOrName)) e.remove("nm_" + id);
+        if (!id.equals(idOrName)) {
+            e.remove("nm_" + id);
+            e.remove("map@" + idOrName);
+        }
         Set<String> off = offIds();
         /* 名字与 id 两条老记录都要清，所以用非短路的 |，两边的 remove 都会跑 */
         boolean dirty = off.remove(idOrName) | off.remove(id);
@@ -240,10 +247,31 @@ public class Cfg {
 
     public void setMuted(int p, boolean v) { sp.edit().putBoolean("mute" + p, v).apply(); }
 
-    /* ---------------- 映射 ---------------- */
+    /* ---------------- 映射 ----------------
+       表按「哪台手柄」存：键是 own<p> 里那台设备的 id，不是位号。
+       页面顶上写着「映射与连招按手柄存，换到哪一位都跟着这台走」，所以换位号只能改 ownN，
+       表本身要留在原处 —— 先前键是 "map"+位号，换一次位号等于换了一张空表：页面上刚调好的
+       十二格全都白调，而界面从头到尾都是对的。 */
 
-    public String map(int p) { return sp.getString("map" + p, IDENTITY); }
-    public void setMap(int p, String v) { sp.edit().putString("map" + p, v).apply(); }
+    public String mapFor(int p) {
+        String o = owner(p);
+        if (o.isEmpty()) return sp.getString("map" + p, IDENTITY);
+        String v = sp.getString("map@" + o, null);
+        /* 老数据是按位号存的：这台手柄这一位还没自己那张表时，先认旧键，别让升级把表丢了 */
+        return v != null ? v : sp.getString("map" + p, IDENTITY);
+    }
+
+    public void setMapFor(int p, String v) {
+        String o = owner(p);
+        if (o.isEmpty()) {
+            sp.edit().putString("map" + p, v).apply();
+            return;
+        }
+        sp.edit().putString("map@" + o, v).apply();
+    }
+
+    public String map(int p) { return mapFor(p); }
+    public void setMap(int p, String v) { setMapFor(p, v); }
 
     /** 用于判断界面是否需要重建 */
     public String signature() {

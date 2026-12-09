@@ -533,6 +533,26 @@ public class PadView extends View {
         return bit;
     }
 
+    /**
+     * 这颗键此刻在画布里的中心点，量不到就 null（布局还没跑过）。
+     *
+     * <p>给真机用例用：肩键连招要两根手指同时按下去，只有投递触摸的那一侧知道该往哪儿落指，
+     * 而在用例里重算一遍布局（0.105 宽、0.06 高这些系数）就是第二份几何——布局一动，
+     * 用例点到的就是空地，红得莫名其妙。
+     */
+    public int[] centreOf(int bit) {
+        RectF r = null;
+        if (bit >= 0 && bit <= 3) r = face[bit];
+        else if (bit == BIT_L1) r = l1;
+        else if (bit == BIT_R1) r = r1;
+        else if (bit == BIT_L2) r = l2;
+        else if (bit == BIT_R2) r = r2;
+        else if (bit == BIT_START) r = start;
+        else if (bit == BIT_SEL) r = sel;
+        if (r == null || r.isEmpty()) return null;
+        return new int[]{Math.round(r.centerX()), Math.round(r.centerY())};
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         switch (e.getActionMasked()) {

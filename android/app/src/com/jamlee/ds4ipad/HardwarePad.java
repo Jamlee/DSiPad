@@ -31,8 +31,6 @@ public class HardwarePad {
         public float tx, ty;
         public boolean touching;
         public long lastMs;
-        public String key = "";        /* 上次发出去的状态串，用来判"有没有变" */
-        public long lastSendMs;
     }
 
     private static long lastStickLog = 0;
@@ -42,10 +40,16 @@ public class HardwarePad {
 
     public static Slot create() { return new Slot(); }
 
-    /** 返回 true 表示这个键归手柄，不再往上层（虚拟手柄按钮）传 */
-    public static boolean onKey(Slot s, KeyEvent e, int port, OnMacro cb) {
+    /**
+     * 返回 true 表示这个键归手柄，不再往上层（虚拟手柄按钮）传。
+     *
+     * @param mapCsv 这位手柄的映射表（{@link com.jamlee.ds4ipad.core.KeyMap}，十二格逗号分隔）。
+     *               按下和松开都走同一张表：只给按下做映射、松开照物理键码清位，会留下一个永远按着的键
+     */
+    public static boolean onKey(Slot s, KeyEvent e, int port, OnMacro cb, String mapCsv) {
         int code = e.getKeyCode();
         int bit = bitOf(code);
+        int phys = bit;
         int hx = 0, hy = 0;
         switch (code) {
             case KeyEvent.KEYCODE_DPAD_UP:    hy = -1; break;
@@ -55,6 +59,7 @@ public class HardwarePad {
             default: break;
         }
         if (bit < 0 && hx == 0 && hy == 0) return false;
+        if (bit >= 0) bit = com.jamlee.ds4ipad.core.KeyMap.target(mapCsv, bit);
 
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
         /* 按住会持续来 ACTION_DOWN，repeatCount 递增；那是同一个按下，不是新的按下 */
@@ -81,7 +86,9 @@ public class HardwarePad {
         }
         s.lastMs = System.currentTimeMillis();
         android.util.Log.i("DSiPad", "slot " + System.identityHashCode(s) + " dev=" + s.deviceId
-                + " code=" + code + " bits=0x" + Integer.toHexString(s.bits));
+                + " code=" + code
+                + (phys >= 0 && phys != bit ? " map=" + phys + "->" + bit : "")
+                + " bits=0x" + Integer.toHexString(s.bits));
         return true;
     }
 

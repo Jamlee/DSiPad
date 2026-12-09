@@ -50,6 +50,16 @@ public class MapActivity extends Activity {
     private TextView xyText, dirText, l2Text, r2Text;
     /** 标题右侧的「已保存」：只在真按过保存之后亮，进来时不亮 */
     private TextView saveChip;
+    /** 可见的映射行与「保存」，只为把落点报给 page.json（这一页读不到无障碍树） */
+    private final java.util.List<View> mapRows = new java.util.ArrayList<View>();
+    /** 连招页那四行：落点也报给 page.json，坐标不写在测试里 */
+    private final java.util.List<View> macroRows = new java.util.ArrayList<View>();
+    private String saveXy = "";
+    private String keyXy = "";
+    /** 连招弹层里每条招的落点，关掉弹层就清空 */
+    private String macroPickXy = "";
+    private LinearLayout pickList;
+    private View wipeBtn;
     private final Handler ticker = new Handler(Looper.getMainLooper());
     private static final float DEAD = 0.35f;
     private final TextView[] mName = new TextView[MacroStore.N];
@@ -81,7 +91,7 @@ public class MapActivity extends Activity {
         /* Xbox 手柄报上来的是 ABXY，界面上就别再画 ✕○△□ 了 */
         NAMES = PadSkin.all(own);
 
-        String[] parts = cfg.map(pad).split(",");
+        String[] parts = cfg.mapFor(pad).split(",");
         for (int i = 0; i < 12; i++) {
             try { cur[i] = Integer.parseInt(parts[i].trim()); } catch (Exception e) { cur[i] = i; }
         }
@@ -141,7 +151,72 @@ public class MapActivity extends Activity {
             if (i > 0) sb.append(',');
             sb.append(cur[i]);
         }
-        Probe.page(this, "map", tab, sb.toString(), saved);
+        Probe.page(this, "map", tab, sb.toString(), saved, rowYs(), saveXy, keyXy,
+                macroRowXys(), macroPickXy, macroNow(), wipeXyNow());
+    }
+
+    /** 「清空全部」在哪儿：每次问就现量，存下来会在换成可见之前量到 0。 */
+    private String wipeXyNow() {
+        int[] c = centre(wipeBtn);
+        return c == null ? "" : (c[0] + "," + c[1]);
+    }
+
+    /** 量落点要等这一趟布局跑完：刚换成可见、或者刚重建过行，宽度还是 0。
+        先按队列写一次，再挂一次全局布局回调写一次——后者拿到的一定是排完版的坐标。 */
+    private void reportSoon(final boolean saved) {
+        vMacro.post(new Runnable() {
+            public void run() {
+                report(saved);
+            }
+        });
+        vMacro.getViewTreeObserver().addOnGlobalLayoutListener(
+                new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+                    public void onGlobalLayout() {
+                        vMacro.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                        report(saved);
+                    }
+                });
+    }
+
+    /** 连招那四行的中心点，和 rowYs 一样由页面自己量。 */
+    private String macroRowXys() {
+        StringBuilder sb = new StringBuilder();
+        for (int k = 0; k < macroRows.size(); k++) {
+            int[] c = centre(macroRows.get(k));
+            if (c == null) return "";
+            if (k > 0) sb.append(',');
+            sb.append(c[0]).append(',').append(c[1]);
+        }
+        return sb.toString();
+    }
+
+    /** 四个槽现在绑的是哪条招；空着报空串，测试据此分清「绑上了」和「还是普通按键」。 */
+    private String macroNow() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < MacroStore.N; i++) {
+            if (i > 0) sb.append('|');
+            sb.append(MacroStore.name(this, pad, i));
+        }
+        return sb.toString();
+    }
+
+    /** 行与「保存」的落点：布局完了才有值，没量到就报空串，测试那边退回自己的常量。 */
+    private String rowYs() {
+        StringBuilder sb = new StringBuilder();
+        for (int k = 0; k < mapRows.size(); k++) {
+            int[] c = centre(mapRows.get(k));
+            if (c == null) return "";
+            if (k > 0) sb.append(',');
+            sb.append(c[1]);
+        }
+        return sb.toString();
+    }
+
+    private static int[] centre(View v) {
+        if (v == null || v.getWidth() == 0) return null;
+        int[] xy = new int[2];
+        v.getLocationOnScreen(xy);
+        return new int[]{xy[0] + v.getWidth() / 2, xy[1] + v.getHeight() / 2};
     }
 
     /* ---------------- 标签栏 ---------------- */
@@ -195,7 +270,7 @@ public class MapActivity extends Activity {
         tabMacro.setTextColor(map ? Ui.SUB : Ui.ON_ACCENT);
         tabMacro.setBackground(map ? Ui.round(Ui.CARD, 19, this) : Ui.accent(this, 19));
         if (!map) refreshMacroRows();
-        report(false);
+        reportSoon(false);
     }
 
     /* ---------------- 按钮映射 ---------------- */
@@ -228,7 +303,9 @@ public class MapActivity extends Activity {
            列一行"映射到哪儿"只会让人以为还能当普通按钮用 */
         int[] show = {0, 1, 2, 3, 8, 9, 10, 11};
         for (int k = 0; k < show.length; k++) {
-            card.addView(row(show[k]));
+            View r = row(show[k]);
+            mapRows.add(r);
+            card.addView(r);
             if (k < show.length - 1) {
                 View line = new View(this);
                 line.setBackgroundColor(Ui.LINE);
@@ -247,6 +324,14 @@ public class MapActivity extends Activity {
             public void onClick(View v) { save(); }
         });
         box.addView(echoCard());
+        /* 落点要等布局完：量一次，写进 page.json，测试不再自己算 1080×2400 还是 1080×2340 */
+        save.post(new Runnable() {
+            public void run() {
+                int[] c = centre(save);
+                saveXy = c == null ? "" : (c[0] + "," + c[1]);
+                report(false);
+            }
+        });
         return box;
     }
 
@@ -515,6 +600,7 @@ public class MapActivity extends Activity {
 
         GridLayout grid = new GridLayout(this);
         grid.setColumnCount(4);
+        final java.util.List<View> chips = new java.util.ArrayList<View>();
         for (int j = 0; j < 12; j++) {
             boolean on = (j == cur[i]);
             final int target = j;
@@ -523,12 +609,13 @@ public class MapActivity extends Activity {
             if (on) t.setAccent(true);
             t.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
-                    if (saveChip != null) saveChip.setVisibility(View.GONE);
                     cur[i] = target;
                     vals[i].setText(NAMES[target]);
                     vals[i].setAccent(true);
                     d.dismiss();
-                    report(false);
+                    /* 点了就落盘：这一页本来就写着「点一行就地改」，保存按钮只是把「已保存」
+                       亮一下。先前只有按钮写盘，用户改完按返回，页面对了、按键没变 */
+                    persist();
                 }
             });
             GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
@@ -537,6 +624,7 @@ public class MapActivity extends Activity {
             lp.columnSpec = GridLayout.spec(j % 4, 1f);
             lp.setMargins(Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3));
             grid.addView(t, lp);
+            chips.add(t);
         }
         panel.addView(grid, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -560,19 +648,38 @@ public class MapActivity extends Activity {
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
         d.show();
+        /* 弹层也是画出来的：十二格落在哪儿只有它自己知道，量完报给 page.json */
+        grid.post(new Runnable() {
+            public void run() {
+                StringBuilder sb = new StringBuilder();
+                for (int k = 0; k < chips.size(); k++) {
+                    int[] c = centre(chips.get(k));
+                    if (c == null) { sb.setLength(0); break; }
+                    if (k > 0) sb.append(',');
+                    sb.append(c[0]).append(',').append(c[1]);
+                }
+                keyXy = sb.toString();
+                report(false);
+            }
+        });
     }
 
-    private void save() {
+    /** 把十二格写盘，页面留着；「已保存」亮起来，谁写的都算数。 */
+    private void persist() {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < 12; i++) {
             if (i > 0) sb.append(',');
             sb.append(cur[i]);
         }
-        cfg.setMap(pad, sb.toString());
+        cfg.setMapFor(pad, sb.toString());
+        if (saveChip != null) saveChip.setVisibility(View.VISIBLE);
         report(true);
+    }
+
+    private void save() {
+        persist();
         /* 先让「已保存」亮一下再退：原来写完立刻 finish，这个 chip 永远没人看得到，
            反而一直在页面上挂着 */
-        if (saveChip != null) saveChip.setVisibility(View.VISIBLE);
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
                 new Runnable() { public void run() { if (!isFinishing()) finish(); } }, 650);
     }
@@ -605,6 +712,7 @@ public class MapActivity extends Activity {
             public void onClick(View v) { confirmWipe(); }
         });
         head.addView(wipe);
+        wipeBtn = wipe;
         box.addView(head);
 
         ScrollView sc = new ScrollView(this);
@@ -633,6 +741,7 @@ public class MapActivity extends Activity {
                     public void onClick(DialogInterface di, int w) {
                         MacroStore.clearAll(MapActivity.this);
                         refreshMacroRows();
+                        reportSoon(false);
                     }
                 })
                 .setNegativeButton(L.s("算了", "Cancel"), null)
@@ -674,6 +783,7 @@ public class MapActivity extends Activity {
         card.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { macroPick(slot); }
         });
+        macroRows.add(card);
         return card;
     }
 
@@ -780,6 +890,7 @@ public class MapActivity extends Activity {
             public void onClick(View v) {
                 MacroStore.clear(MapActivity.this, pad, slot);
                 refreshMacroRows();
+                reportSoon(false);
                 d.dismiss();
             }
         });
@@ -792,6 +903,14 @@ public class MapActivity extends Activity {
             w.setGravity(Gravity.BOTTOM);
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
+        /* 弹层关掉就把落点清空：留着上一次的坐标，下一次点名字会点到已经不存在的行上 */
+        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            public void onDismiss(DialogInterface di) {
+                macroPickXy = "";
+                pickList = null;
+                report(false);
+            }
+        });
         d.show();
     }
 
@@ -809,16 +928,19 @@ public class MapActivity extends Activity {
             }
         }
         list.removeAllViews();
-        java.util.List<String[]> presets = MacroStore.presetsOf(MacroStore.GAMES[g]);
+        pickList = list;
+        final java.util.List<String[]> presets = MacroStore.presetsOf(MacroStore.GAMES[g]);
         for (final String[] item : presets) {
-            list.addView(macroItem(item[1], item[2], new View.OnClickListener() {
+            View row = macroItem(item[1], item[2], new View.OnClickListener() {
                 public void onClick(View v) {
                     MacroStore.set(MapActivity.this, pad, slot, item[1], item[2]);
                     /* 不再存两份左右：要反过来打，按住 R1 触发，触发时整条镜像 */
                     refreshMacroRows();
                     d.dismiss();
                 }
-            }));
+            });
+            row.setTag(item[1]);
+            list.addView(row);
         }
         /* 招多了就让列表自己滚，别把弹层顶出屏幕 */
         ViewGroup.LayoutParams lp = sv.getLayoutParams();
@@ -827,6 +949,34 @@ public class MapActivity extends Activity {
                 : ViewGroup.LayoutParams.WRAP_CONTENT;
         sv.setLayoutParams(lp);
         sv.scrollTo(0, 0);
+        /* 弹层里每条招落在哪儿，也只有这一页自己知道：按名字报出来，测试点名字不点坐标常量。
+           量之前要等这一层窗布局完，addView 那一刻每一行的宽度还是 0。 */
+        measurePick(list);
+    }
+
+    /** 等 list 布局完再量一次它里面每一行的中心，写进 macroPick。 */
+    private void measurePick(final View list) {
+        list.getViewTreeObserver().addOnGlobalLayoutListener(
+                new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+                    public void onGlobalLayout() {
+                        list.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                        reportPickXy();
+                    }
+                });
+    }
+
+    private void reportPickXy() {
+        if (pickList == null) return;
+        StringBuilder sb = new StringBuilder();
+        for (int k = 0; k < pickList.getChildCount(); k++) {
+            View row = pickList.getChildAt(k);
+            int[] c = centre(row);
+            if (c == null) { sb.setLength(0); break; }
+            if (k > 0) sb.append(';');
+            sb.append(row.getTag()).append(':').append(c[0]).append(',').append(c[1]);
+        }
+        macroPickXy = sb.toString();
+        report(false);
     }
 
     private View macroItem(String name, String seq, View.OnClickListener l) {
@@ -874,6 +1024,7 @@ public class MapActivity extends Activity {
                         String name = s.length() > 0 ? L.s("自定义", "Custom") : "";
                         MacroStore.set(MapActivity.this, pad, slot, name, s);
                         refreshMacroRows();
+                        reportSoon(false);
                     }
                 })
                 .setNegativeButton(L.s("取消", "Cancel"), null)

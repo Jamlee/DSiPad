@@ -43,15 +43,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @DisplayName("帧黄金样本")
 class PadFrameGoldenTest {
 
-    /** 一行用例：变体、位号、序号、状态正文；期望的整行在基准文件里。 */
+    /**
+     * 一行用例：变体、位号、序号、状态那九个数字；期望的整行在基准文件里。
+     *
+     * <p>状态正文由 {@link PadState#of} 拼，不在用例里手写一份——手写的那份只证明「这一行长得像
+     * 报文」，证明不了「我们发出去的就是这一行」。同理，iPad 侧的解析用例读的是同一个文件，
+     * 于是「手机怎么拼」和「iPad 怎么拆」对着同一串字符，而不是各自对着自己写的字面量。
+     */
     private static final Object[][] CASES = {
-            {'K', 0, 0L, "0 0.000 0.000 0.000 0.000 0.000 0.000 0 0"},
-            {'K', 3, 42L, "3f 1.000 -1.000 0.500 -0.500 0.250 0.750 1 -1"},
-            {'K', 2, 3600000L, "f 0.123 0.456 -0.789 1.000 0.000 1.000 0 1"},
-            {'V', 0, 0L, "0 0.000 0.000 0.000 0.000 0.000 0.000 0 0"},
-            {'V', 1, 7L, "1f 0.000 0.000 0.000 0.000 0.000 0.000 0 0"},
-            {'G', 2, 0L, ""},
+            /* 变体, 位号, 序号, 位图, lx, ly, rx, ry, l2, r2, 十字x, 十字y */
+            {'K', 0, 0L, 0x0, 0f, 0f, 0f, 0f, 0f, 0f, 0, 0},
+            {'K', 3, 42L, 0x3f, 1f, -1f, 0.5f, -0.5f, 0.25f, 0.75f, 1, -1},
+            {'K', 2, 3600000L, 0xf, 0.123f, 0.456f, -0.789f, 1f, 0f, 1f, 0, 1},
+            {'V', 0, 0L, 0x0, 0f, 0f, 0f, 0f, 0f, 0f, 0, 0},
+            {'V', 1, 7L, 0x1f, 0f, 0f, 0f, 0f, 0f, 0f, 0, 0},
+            {'G', 2, 0L, null, 0f, 0f, 0f, 0f, 0f, 0f, 0, 0},
     };
+
+    /** 这一行的状态正文：G 行没有正文，其余由产物自己拼。 */
+    private static String state(Object[] c) {
+        if (c[3] == null) return "";
+        return PadState.of((Integer) c[3], (Float) c[4], (Float) c[5], (Float) c[6], (Float) c[7],
+                (Float) c[8], (Float) c[9], (Integer) c[10], (Integer) c[11]);
+    }
 
     private static String line(char variant, int port, long seq, String state) {
         if (variant == 'K') return PadFrame.packet(port, seq, state);
@@ -71,12 +85,12 @@ class PadFrameGoldenTest {
         sb.append("# DS4P 报文的逐字节基准。每行：变体|位号|序号|状态正文|期望的整行\n");
         sb.append("# 变体 K = 实体手柄（PadFrame.packet），V = 屏幕手柄（PadFrame.virtualPacket），\n");
         sb.append("# G = 放掉位号（PadFrame.gone）。末尾那个字母决定 iPad 卡片徽标写「实体」还是「屏幕」。\n");
-        sb.append("# 改格式必须同时改这里；重新冻结：-Dgolden.update=1\n");
+        sb.append("# 改格式必须同时改这里；重新冻结：-PgoldenUpdate=1\n");
         for (Object[] c : CASES) {
             char v = (Character) c[0];
             int port = (Integer) c[1];
             long seq = (Long) c[2];
-            String state = (String) c[3];
+            String state = state(c);
             sb.append(v).append('|').append(port).append('|').append(seq).append('|')
               .append(state).append('|').append(line(v, port, seq, state)).append('\n');
         }
@@ -99,6 +113,11 @@ class PadFrameGoldenTest {
             + "每一行基准各成一条记录：本条只比它自己那一行，期望 PadFrame 拼出的这一行与文件同位置的字节完全一致。"
             + "失败意味着手机发出的这一行字节变了——iPad 的卡片身份、位号、按键跟着错，而两端各自的用例仍会绿。")
     Collection<DynamicTest> 每行都对得上基准() throws IOException {
+        /* 重新冻结的那一轮不比：文件正要被隔壁那条用例改写，这一轮比的是改写前的字节。
+           正常情况下（没有 -PgoldenUpdate=1）这几条一定跑。 */
+        org.junit.jupiter.api.Assumptions.assumeFalse(
+                "1".equals(System.getProperty("golden.update")),
+                "这一轮是重新冻结，不比对；冻结完再跑一次");
         Path f = golden();
         assertTrue(Files.exists(f), "基准文件不存在：" + f);
         List<String> want = new ArrayList<>();
@@ -115,7 +134,7 @@ class PadFrameGoldenTest {
             out.add(DynamicTest.dynamicTest(
                     "第 %d 行 %c|%s".formatted(n, (Character) c[0], c[1]),
                     () -> {
-                        String expect = line((Character) c[0], (Integer) c[1], (Long) c[2], (String) c[3]);
+                        String expect = line((Character) c[0], (Integer) c[1], (Long) c[2], state(c));
                         assertEquals(expect, row.substring(row.lastIndexOf('|') + 1),
                                 "第 %d 行变了（基准 %s）：报文字节不许悄悄改".formatted(n, row));
                     }));

@@ -141,6 +141,24 @@ public class CfgTest {
     }
 
     @Test
+    @DisplayName("映射跟着手柄走：换位号之后还是它自己那张表")
+    @Description("前置：A 在 P1，第一格被改成 ○（表 1,1,2,…）。期望：把 A 挪到 P3 之后，P3 读出来是"
+            + "同一张表。失败说明表是按位号存的——用户换一次位号等于换了一张空表，"
+            + "页面上明明写着「映射与连招按手柄存」，按下去却全是错的键。")
+    void mapFollowsTheControllerAcrossSlots() {
+        cfg.bind("aa", "Pad A", 1);
+        cfg.setMap(0, "1,1,2,3,4,5,6,7,8,9,10,11");
+
+        cfg.setOwner(0, "");
+        cfg.setOwner(2, "phys:aa");
+
+        assertEquals("1,1,2,3,4,5,6,7,8,9,10,11", cfg.map(2),
+                "换到 P3 之后读出来的不是 A 自己那张表");
+        assertEquals("0,1,2,3,4,5,6,7,8,9,10,11", cfg.map(0),
+                "P1 空出来了，却还留着 A 的表：下一支手柄接在这位上会直接吃别人的映射");
+    }
+
+    @Test
     @DisplayName("老数据迁移：名字当年当 id 用，真 id 来了要把那条并过去")
     @Description("前置：老记录把显示名「Pad A」占在 P1，真 id aa 还没有位。期望：迁移后 P1 写成 "
             + "phys:aa、nameOf(aa) 是 Pad A、关闭名单里的名字换成 id、表里不再有 phys:Pad A。"
