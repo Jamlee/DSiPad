@@ -29,6 +29,7 @@ public class SettingsActivity extends Activity {
         getWindow().setNavigationBarColor(Ui.BG);
         Ui.immersive(this);
         setContentView(build());
+        Probe.track(this, "SettingsActivity");
     }
 
     private String langName(int i) {

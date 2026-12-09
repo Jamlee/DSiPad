@@ -30,7 +30,7 @@ public class PadBus {
     private volatile int udpPort = Proto.PORT_DATA;
     /** 当前 socket 朝着谁发：设置里换了 iPad 地址就靠这两个字段发现 */
     private volatile String dstIp;
-    private volatile boolean running;
+    /** 总线线程：非空就是已经起过一条，这也就是「在跑」的唯一判据 */
     private Thread thread;
     private long[] lastName = new long[HardwarePad.MAX];
     /** 每一路上一轮从哪个位号发过：换位时要拿它去放开旧位号，-1 = 还没发过 */
@@ -63,8 +63,7 @@ public class PadBus {
         ctx = c.getApplicationContext();
         Cfg cfg = new Cfg(ctx);
         udpPort = cfg.port();
-        if (running) return;
-        running = true;
+        if (thread != null) return;
         thread = new Thread(new Runnable() {
             public void run() { loop(); }
         }, "pad-bus");
@@ -79,7 +78,7 @@ public class PadBus {
         hello = new com.jamlee.ds4ipad.core.HelloBeacon(udp, android.os.Build.MODEL);
         new Thread(new Runnable() {
             public void run() {
-                while (running) {
+                while (true) {
                     hello.beat(android.os.SystemClock.elapsedRealtime());
                     try { Thread.sleep(1000); } catch (InterruptedException ignored) { }
                 }
@@ -161,7 +160,7 @@ public class PadBus {
         new Thread(new Runnable() {
             public void run() {
                 try {
-                    byte[] b = "THEME?".getBytes("UTF-8");
+                    byte[] b = Proto.TOK_THEMEQ.getBytes("UTF-8");
                     /* 问 App 层（9009），不是 9000：9000 是守护进程，它不认识 THEME? */
                     s.send(new DatagramPacket(b, b.length, d, com.jamlee.ds4ipad.core.Proto.PORT_APP));
                     android.util.Log.i("DSiPad", "THEME? asked");
@@ -202,11 +201,6 @@ public class PadBus {
                 pingSock = null;
             }
         }, "pad-ping").start();
-    }
-
-    public synchronized void stop() {
-        running = false;
-        thread = null;
     }
 
     /* ---------------- 事件入口 ---------------- */
@@ -424,7 +418,7 @@ public class PadBus {
      *         下拉提示条得调用方自己收，否则会永远停在同一句「重新扫描手柄…」
      */
     public boolean rescan() {
-        if (!running) return false;
+        if (thread == null) return false;
         scanNow = true;
         return true;
     }
@@ -451,7 +445,7 @@ public class PadBus {
     private void loop() {
         long lastTick = 0;
         long lastScan = 0;
-        while (running) {
+        while (true) {
             long t0 = System.currentTimeMillis();
             if (sock == null && ctx != null) open();
             /* 每秒照一遍系统里插着的设备：插上就占槽，拔掉就还槽。
@@ -485,7 +479,9 @@ public class PadBus {
                 try { Thread.sleep(wait); } catch (InterruptedException ignored) { }
             }
         }
-        close();
+        /* No stop path: this thread lives as long as the process, so there is nothing to tidy up here.
+           `close()` still runs when the address or the port changes, and that is the only moment the
+           socket has to be rebuilt. */
     }
 
     /**

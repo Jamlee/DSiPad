@@ -23,6 +23,7 @@ public class LogActivity extends Activity {
         getWindow().setNavigationBarColor(Ui.BG);
         Ui.immersive(this);
         setContentView(build());
+        Probe.track(this, "LogActivity");
         load();
     }
 

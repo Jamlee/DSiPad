@@ -5,11 +5,11 @@ package com.jamlee.ds4ipad.core;
  *
  * 为什么是 8 向而不是模拟量：RetroArch 那边是数字柄，缓动量只会让斜向和直向
  * 的边界变得含糊，玩家推杆手感反而"粘"。所以这里只输出 {-1,0,1}。
+ *
+ * 死区不在这里：RetroArch 有自己的死区设置，同一份漂移过滤两遍，玩家会觉得
+ * 杆要推很深才动。这里把非零输入照原样判成方向，只把原点当中性。
  */
 public final class Stick8 {
-
-    /** 半径 0.35 的径向死区（平方值）。DS4 用久了静止漂 0.1~0.3，0.1 那种会判成推到底 */
-    public static final float DEAD_R2 = 0.1225f;
 
     /** 分界角 22.5°：tan(67.5°)。落在任一轴 ±22.5° 内就只给那一轴，其余给对角 */
     public static final float RATIO = 2.4142f;
@@ -28,7 +28,7 @@ public final class Stick8 {
         if (y > 1f) y = 1f;
         if (y < -1f) y = -1f;
 
-        if (x * x + y * y < DEAD_R2) return;
+        if (x == 0f && y == 0f) return;
 
         float ax = Math.abs(x), ay = Math.abs(y);
         float ux = 0f, uy = 0f;

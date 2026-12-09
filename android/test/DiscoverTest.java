@@ -29,10 +29,10 @@ class DiscoverTest {
     }
 
     @Test
-    @DisplayName("本机 192.168.31.44：扫的就是 192.168.31.1 到 254")
-    @Description("前提：本机地址四段。期望：前缀 192.168.31.，最后一个点保留。")
+    @DisplayName("本机 10.1.2.44：扫的就是 10.1.2.1 到 254")
+    @Description("前提：本机地址四段。期望：前缀 10.1.2.，最后一个点保留。")
     void 网段前缀() {
-        assertEquals("192.168.31.", Discover.prefix("192.168.31.44"));
+        assertEquals("10.1.2.", Discover.prefix("10.1.2.44"));
     }
 
     @Test
@@ -41,7 +41,7 @@ class DiscoverTest {
     void 没地址不扫() {
         assertNull(Discover.prefix(null));
         assertNull(Discover.prefix(""));
-        assertNull(Discover.prefix("192.168.31"));
+        assertNull(Discover.prefix("10.1.2"));
     }
 
     @Test
@@ -71,11 +71,11 @@ class DiscoverTest {
 
     @Test
     @DisplayName("同一台回两次，只出现一条")
-    @Description("前提：192.168.31.123 回了两次 HERE。期望：候选里只有一条，名字保留先到的那个。")
+    @Description("前提：10.1.2.123 回了两次 HERE。期望：候选里只有一条，名字保留先到的那个。")
     void 同一台只算一次() {
         Discover.Found f = new Discover.Found();
-        f.add("192.168.31.123", "iPad · 12.5.8");
-        f.add("192.168.31.123", "别的名字");
+        f.add("10.1.2.123", "iPad · 12.5.8");
+        f.add("10.1.2.123", "别的名字");
         assertEquals(1, f.ips().size());
         assertEquals("iPad · 12.5.8", f.nameAt(0));
     }
@@ -85,8 +85,8 @@ class DiscoverTest {
     @Description("前提：A 先回、B 后回。期望：候选顺序是 A、B，名字各自对得上。")
     void 两台都收下() {
         Discover.Found f = new Discover.Found();
-        f.add("192.168.31.10", "A");
-        f.add("192.168.31.20", "B");
+        f.add("10.1.2.10", "A");
+        f.add("10.1.2.20", "B");
         assertEquals(2, f.ips().size());
         assertEquals("A", f.nameAt(0));
         assertEquals("B", f.nameAt(1));
@@ -105,11 +105,11 @@ class DiscoverTest {
             + "不能拿 192.168. 这种半截网段去扫 254 个空地址。")
     void prefixRejectsIncompleteAddress() {
         assertNull(Discover.prefix(null));
-        assertNull(Discover.prefix("192.168.31"));
-        assertNull(Discover.prefix("192.168.31.1.5"));
+        assertNull(Discover.prefix("10.1.2"));
+        assertNull(Discover.prefix("10.1.2.1.5"));
         assertNull(Discover.prefix("192.168..1"));
         assertNull(Discover.prefix("192.168.a.1"));
-        assertEquals("192.168.31.", Discover.prefix("192.168.31.176"));
+        assertEquals("10.1.2.", Discover.prefix("10.1.2.176"));
     }
 
     @Test
@@ -124,12 +124,12 @@ class DiscoverTest {
         found.add(null, "x");
         found.add("", "x");
         assertTrue(found.isEmpty());
-        found.add("192.168.31.123", null);
-        found.add("192.168.31.123", "iPad");
-        found.add("192.168.31.123", "iPad");
+        found.add("10.1.2.123", null);
+        found.add("10.1.2.123", "iPad");
+        found.add("10.1.2.123", "iPad");
         assertEquals(1, found.ips().size());
         assertEquals("iPad", found.nameAt(0));
-        found.add("192.168.31.9", "");
+        found.add("10.1.2.9", "");
         assertEquals(2, found.ips().size());
         assertEquals("iPad", found.nameAt(1));
     }
@@ -139,9 +139,9 @@ class DiscoverTest {
             + "不能把 null 存进去——界面拿 nameAt() 直接显示，null 会让列表里出现一行空白。")
     void repeatedBlankNameStaysBlank() {
         Discover.Found found = new Discover.Found();
-        found.add("192.168.31.5", "");
-        found.add("192.168.31.5", "");
-        found.add("192.168.31.5", null);
+        found.add("10.1.2.5", "");
+        found.add("10.1.2.5", "");
+        found.add("10.1.2.5", null);
         assertEquals(1, found.ips().size());
         assertEquals("iPad", found.nameAt(0));
     }
@@ -150,9 +150,9 @@ class DiscoverTest {
     @Description("探针每半秒一发，名字只在第一次回包里带一次；后面那些空名字的回包不能把已经拿到的名字抹掉。")
     void blankRepliesDoNotOverwrite() {
         Discover.Found found = new Discover.Found();
-        found.add("192.168.31.7", "iPad 12.5");
-        found.add("192.168.31.7", "");
-        found.add("192.168.31.7", null);
+        found.add("10.1.2.7", "iPad 12.5");
+        found.add("10.1.2.7", "");
+        found.add("10.1.2.7", null);
         assertEquals("iPad 12.5", found.nameAt(0));
     }
 }

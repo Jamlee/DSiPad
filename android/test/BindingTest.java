@@ -42,11 +42,11 @@ class BindingTest {
 
     @Test
     @DisplayName("扫描里选中一台，名字和地址一起记住")
-    @Description("前提：扫描返回 192.168.31.123，名字是「iPad · 12.5.8」。期望：已绑定，目标就是它。")
+    @Description("前提：扫描返回 10.1.2.123，名字是「iPad · 12.5.8」。期望：已绑定，目标就是它。")
     void 扫描选中就绑定() {
-        Binding b = Binding.none().choose("192.168.31.123", "iPad · 12.5.8");
+        Binding b = Binding.none().choose("10.1.2.123", "iPad · 12.5.8");
         assertTrue(b.bound());
-        assertEquals("192.168.31.123", b.target());
+        assertEquals("10.1.2.123", b.target());
         assertEquals("iPad · 12.5.8", b.name());
     }
 
@@ -55,18 +55,18 @@ class BindingTest {
     @Description("前提：地址填了，对方没回名字。期望：仍是未绑定。"
             + "失败会怎样：填错一个数字就把手柄数据全发到别人机器上。")
     void 手填没应答不算绑定() {
-        Binding b = Binding.none().manual("192.168.31.99", 9000, null);
+        Binding b = Binding.none().manual("10.1.2.99", 9000, null);
         assertFalse(b.bound());
         assertNull(b.target());
     }
 
     @Test
     @DisplayName("手填并且 WHOAMI 回了名字：绑定成立")
-    @Description("前提：地址 192.168.31.99、端口 9001、回包名字「书房 iPad」。期望：已绑定，端口照填的走。")
+    @Description("前提：地址 10.1.2.99、端口 9001、回包名字「书房 iPad」。期望：已绑定，端口照填的走。")
     void 手填有应答就绑定() {
-        Binding b = Binding.none().manual("192.168.31.99", 9001, "书房 iPad");
+        Binding b = Binding.none().manual("10.1.2.99", 9001, "书房 iPad");
         assertTrue(b.bound());
-        assertEquals("192.168.31.99", b.target());
+        assertEquals("10.1.2.99", b.target());
         assertEquals(9001, b.port());
     }
 
@@ -75,7 +75,7 @@ class BindingTest {
     @Description("前提：已经绑着一台。期望：重设后未绑定、目标为空。"
             + "失败会怎样：只清名字不清地址，闸门以为还指着旧 IP，重设完还在发。")
     void 重设清干净() {
-        Binding b = Binding.none().choose("192.168.31.123", "iPad").reset();
+        Binding b = Binding.none().choose("10.1.2.123", "iPad").reset();
         assertFalse(b.bound());
         assertNull(b.target());
         assertEquals("", b.name());
@@ -85,10 +85,10 @@ class BindingTest {
     @DisplayName("重设之后重新选一台，目标换成新的那台")
     @Description("前提：绑过 A，重设，再选 B。期望：目标是 B，A 的名字不留。")
     void 重设后再选换人() {
-        Binding b = Binding.none().choose("192.168.31.10", "A")
-                .reset().choose("192.168.31.20", "B");
+        Binding b = Binding.none().choose("10.1.2.10", "A")
+                .reset().choose("10.1.2.20", "B");
         assertTrue(b.bound());
-        assertEquals("192.168.31.20", b.target());
+        assertEquals("10.1.2.20", b.target());
         assertEquals("B", b.name());
     }
 
@@ -99,9 +99,9 @@ class BindingTest {
     void nullsAreNotABinding() {
         assertFalse(Binding.of(null, null, 9000).bound());
         assertFalse(Binding.of("iPad", null, 9000).bound());
-        assertFalse(Binding.of(null, "192.168.31.123", 9000).bound());
-        assertEquals("", Binding.of(null, "192.168.31.1", 9000).name());
-        assertEquals("192.168.31.1", Binding.of("iPad", "192.168.31.1", 9000).target());
+        assertFalse(Binding.of(null, "10.1.2.123", 9000).bound());
+        assertEquals("", Binding.of(null, "10.1.2.1", 9000).name());
+        assertEquals("10.1.2.1", Binding.of("iPad", "10.1.2.1", 9000).target());
     }
 
     @Test
@@ -109,9 +109,9 @@ class BindingTest {
     @Description("喝一句 WHOAMI 没人应答说明地址不对或对面没跑；这时把它当绑定会让界面显示「已连」而实际上没人接。")
     void manualWithoutReplyKeepsPrevious() {
         Binding before = Binding.none();
-        assertSame(before, before.manual("192.168.31.123", 9000, null));
-        assertSame(before, before.manual("192.168.31.123", 9000, ""));
-        Binding after = before.manual("192.168.31.123", 9000, "iPad");
+        assertSame(before, before.manual("10.1.2.123", 9000, null));
+        assertSame(before, before.manual("10.1.2.123", 9000, ""));
+        Binding after = before.manual("10.1.2.123", 9000, "iPad");
         assertTrue(after.bound());
         assertEquals("iPad", after.name());
         assertEquals(9000, after.port());

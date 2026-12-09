@@ -209,10 +209,4 @@ public final class Sim {
     public synchronized void closeAll() {
         for (int i = 0; i < 4; i++) detach(i);
     }
-
-    public synchronized List<String> attached() {
-        java.util.List<String> out = new java.util.ArrayList<String>();
-        for (int i = 0; i < 4; i++) if (devs[i] != null) out.add("P" + (i + 1));
-        return out;
-    }
 }

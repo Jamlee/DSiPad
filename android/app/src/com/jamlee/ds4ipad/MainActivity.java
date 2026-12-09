@@ -436,6 +436,7 @@ public class MainActivity extends Activity {
         } else {
             setContentView(pull);
         }
+        Probe.track(this, "MainActivity");
 
         sc.setFocusableInTouchMode(true);
         sc.requestFocus();
@@ -751,6 +752,7 @@ public class MainActivity extends Activity {
         box.addView(bar);
 
         dlg.setContentView(box);
+        Probe.track(this, box, "MainActivity");
         if (dlg.getWindow() != null) {
             dlg.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
             dlg.getWindow().setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.84f),
@@ -1506,6 +1508,7 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         dlg.setContentView(sheet);
+        Probe.track(this, sheet, "MainActivity");
         Window w = dlg.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(0x00000000));

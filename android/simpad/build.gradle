@@ -36,21 +36,8 @@ android {
         }
     }
 
-    signingConfigs {
-        // Same debug key as the product so a build can be replaced without uninstalling; the
-        // packages are different, so they still do not overlap.
-        local {
-            storeFile file("../ds4ipad.jks")
-            storePassword "android"
-            keyAlias "ds4ipad"
-            keyPassword "android"
-        }
-    }
-
     buildTypes {
-        debug { signingConfig signingConfigs.local }
         release {
-            signingConfig signingConfigs.local
             minifyEnabled false
         }
     }

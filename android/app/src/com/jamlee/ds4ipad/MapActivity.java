@@ -139,6 +139,7 @@ public class MapActivity extends Activity {
         vMacro.setVisibility(View.GONE);
 
         setContentView(page);
+        Probe.track(this, "MapActivity");
         refreshMacroRows();
         report(false);
         /* 这一页的落点要等排完版才量得到：刚 setContentView 时宽度还是 0，tabXy 会是空串。
@@ -650,6 +651,7 @@ public class MapActivity extends Activity {
         panel.addView(cancel, clp);
 
         d.setContentView(panel);
+        Probe.track(this, panel, "MapActivity");
         Window w = d.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -750,7 +752,7 @@ public class MapActivity extends Activity {
 
     /** 清空这一页的所有绑定（只动连招表，IP、端口那些设置不动） */
     private void confirmWipe() {
-        new AlertDialog.Builder(this)
+        AlertDialog box = new AlertDialog.Builder(this)
                 .setTitle(L.s("清空全部连招", "Clear all combos"))
                 .setMessage(L.s("这台手柄四个端口上绑过的连招全部清掉，恢复成普通按键。清了就不能撤销。",
                         "Removes every combo bound on this pad. This cannot be undone."))
@@ -763,6 +765,7 @@ public class MapActivity extends Activity {
                 })
                 .setNegativeButton(L.s("算了", "Cancel"), null)
                 .show();
+        Probe.track(this, box.getWindow().getDecorView(), "MapActivity");
     }
 
     private View macroRow(final int slot) {
@@ -914,6 +917,7 @@ public class MapActivity extends Activity {
         panel.addView(clear);
 
         d.setContentView(panel);
+        Probe.track(this, panel, "MapActivity");
         Window w = d.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -1026,7 +1030,7 @@ public class MapActivity extends Activity {
         ed.setSelection(ed.getText().length());
         ed.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
 
-        new AlertDialog.Builder(this)
+        AlertDialog custom = new AlertDialog.Builder(this)
                 .setTitle(L.s("自定义连招", "Custom combo"))
                 .setMessage(L.s("用 | 分帧，一格 = 那一帧的全部按键。A 攻击 B 跳 C 道具 D 换剑，"
                                 + "2468 下左右上（向斜 1379）。· 是空帧（这帧没按键），@5 是上一格再延续 5 帧"
@@ -1046,6 +1050,7 @@ public class MapActivity extends Activity {
                 })
                 .setNegativeButton(L.s("取消", "Cancel"), null)
                 .show();
+        Probe.track(this, custom.getWindow().getDecorView(), "MapActivity");
     }
 }
 

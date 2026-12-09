@@ -60,12 +60,6 @@ public class Cfg {
     public int timeout() { return sp.getInt("timeout", 10); }
     public void setTimeout(int v) { sp.edit().putInt("timeout", v).apply(); }
 
-    /** 转发是否开着：关掉时原生端会放开手柄，手柄回到系统（能操作安卓界面） */
-    /** 转发恒开：接上手柄就转发，界面上不再有「启动/停止」这个状态 */
-    public boolean running() { return true; }
-    /** 老版本遗留的开关，保留签名以免旧调用点编译不过；写入无效 */
-    public void setRunning(boolean v) { }
-
     /* ---------------- 设备 id ↔ 名字 ---------------- */
 
     /** id 对应的显示名；没登记过就认为 id 本身就是名字（老数据） */

@@ -27,7 +27,7 @@ Opening `/dev/uinput` needs root and, on a stock SELinux build, a permissive pol
 domain. On an emulator image:
 
 ```
-python test\uipad.py prep
+python test/uipad.py prep
 ```
 
 This runs `adb root`, makes `/dev/uinput` world-writable and sets SELinux permissive. A retail phone
@@ -36,11 +36,11 @@ cannot be prepared this way, and this tool is not meant for one.
 ## Driving it
 
 ```
-python test\uipad.py install android\simpad\build\outputs\apk\debug\simpad-debug.apk
-python test\uipad.py run "attach 1 ds4; attach 2 xbox"
-python test\uipad.py run "down 1 cross; tap 1 options 120"
-python test\uipad.py state
-python test\uipad.py devices
+python test/uipad.py install android\simpad\build\outputs\apk\debug\simpad-debug.apk
+python test/uipad.py run "attach 1 ds4; attach 2 xbox"
+python test/uipad.py run "down 1 cross; tap 1 options 120"
+python test/uipad.py state
+python test/uipad.py devices
 ```
 
 The same line works as a broadcast, which is what an automated case uses:
@@ -102,8 +102,8 @@ reproduces the numbering the layout was written for — the one an Android 10 ph
 physical pad instead of assuming:
 
 ```
-python test\uipad.py devices                  # find the physical node
-python test\uipad.py compare /dev/input/event3
+python test/uipad.py devices                  # find the physical node
+python test/uipad.py compare /dev/input/event3
 ```
 
 It prints the key and axis names only one of the two devices has, which is the fastest way to see a

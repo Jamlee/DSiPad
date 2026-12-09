@@ -47,7 +47,6 @@ public class PadView extends View {
 
     private static final int DPAD_UP = 100, DPAD_DOWN = 101, DPAD_LEFT = 102, DPAD_RIGHT = 103;
     private static final int STICK = 200;
-    private static final float DEAD = 0.12f;
 
     /* 四个面键各一个主题色：绿 / 红 / 蓝 / 紫，跟手游技能键一个路子 */
     private static final int C_TRI = 0xFF3DDC97;
@@ -669,8 +668,6 @@ public class PadView extends View {
                 float dy = p[1] - stickOY;
                 float len = (float) Math.hypot(dx, dy);
                 if (len < 1) continue;
-                float mag = Math.min(1.0f, len / (stickR * 0.75f));
-                if (mag < DEAD) { ax = 0; ay = 0; continue; }
                 /* 街机口径：只要方向，不要"推了几成"。
                    分量按 22.5° 量化成 -1/0/1，正好切出 8 向；
                    斜向给双满值，跟真摇杆压到两个微动开关一样 */

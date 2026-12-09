@@ -13,8 +13,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * 摇杆 → 8 方向。单元测试，规模 small：纯计算，不碰 IO、不碰设备。
  *
- * 守的是历史上真实复活过的两类问题：
- *   1. DS4 老化后静止漂 0.1~0.3，被当成"一直往左推"；
+ * 守的是两类问题：
+ *   1. 原点与方向的边界：这一层只有 (0,0) 算中性，死区交给 RetroArch；
  *   2. 22.5° 边界上直向与对角的判定。
  *
  * 期望/实际都写进断言的失败信息里 —— 只写 ok 看不出这条到底验了什么。
@@ -33,7 +33,7 @@ class Stick8Test {
         assertEquals(wantY, out[1], 1e-6f, at + " 纵轴");
     }
 
-    /* ---------------- 死区 ---------------- */
+    /* ---------------- 没有死区，只有原点 ---------------- */
 
     @Test
     @DisplayName("停在原点不输出方向")
@@ -43,31 +43,18 @@ class Stick8Test {
     }
 
     @Test
-    @DisplayName("轻推 0.30 不算推")
-    @Description("手指轻搭，输入 0.30，小于死区 0.35。必须输出 0，轻微的接触抖动不该让角色动。")
-    void lightPushIsIgnored() {
-        assertMap(0.30f, 0f, 0f, 0f);
+    @DisplayName("轻推 0.30 就算推出右")
+    @Description("死区不在这一层。0.30 必须给出纯右 (1,0)：手机再滤一遍，RetroArch 那边的死区就成了第二道，"
+            + "玩家会觉得杆要推很深才有反应。")
+    void lightPushIsRight() {
+        assertMap(0.30f, 0f, 1f, 0f);
     }
 
     @Test
-    @DisplayName("死区内侧 0.34 仍是中性")
-    @Description("0.34 差一点到死区边界。仍算中性，说明死区判据是「大于 0.35」，不是「大于等于」。")
-    void insideDeadZoneIsNeutral() {
-        assertMap(0.34f, 0f, 0f, 0f);
-    }
-
-    @Test
-    @DisplayName("死区外侧 0.36 推出右")
-    @Description("0.36 刚过死区。应立刻给出纯右 (1,0)，不用等推满。")
-    void justOutsideDeadZoneIsRight() {
-        assertMap(0.36f, 0f, 1f, 0f);
-    }
-
-    @Test
-    @DisplayName("老化漂移 (0.12,-0.28) 不许变成方向")
-    @Description("老摇杆静止时残留 (0.12,-0.28)，合力约 0.30 还在死区内。不加补偿、不做归零，也不该出方向。")
-    void driftDoesNotSteer() {
-        assertMap(0.12f, -0.28f, 0f, 0f);
+    @DisplayName("老化漂移原样给出方向")
+    @Description("老摇杆静止残留 (0.10,-0.30)，合力约 0.32。这一层照原样判成「上」，要不要动由 RetroArch 的死区决定。")
+    void driftIsPassedThrough() {
+        assertMap(0.10f, -0.30f, 0f, -1f);
     }
 
     /* ---------------- 四个正方向（y 负为上） ---------------- */

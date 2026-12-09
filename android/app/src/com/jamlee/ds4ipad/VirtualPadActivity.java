@@ -137,6 +137,7 @@ public class VirtualPadActivity extends Activity implements PadView.Listener {
         root.addView(bar, barLp);
 
         setContentView(root);
+        Probe.track(this, "VirtualPadActivity");
         startSender();
     }
 

@@ -33,6 +33,7 @@ public class ThemeActivity extends Activity {
         L.init(cfg.lang());
         paintWindow();
         setContentView(build());
+        Probe.track(this, "ThemeActivity");
     }
 
     /** Window chrome in the current palette. Painting it before the rebuild keeps the

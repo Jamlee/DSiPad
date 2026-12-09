@@ -37,16 +37,6 @@ public class PadAccessibilityService extends AccessibilityService {
         return false;
     }
 
-    /** 把用户送到「无障碍」设置页，让他自己把开关拨回去 */
-    public static void openSettings(android.content.Context c) {
-        try {
-            android.content.Intent i = new android.content.Intent(
-                    android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS);
-            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-            c.startActivity(i);
-        } catch (Throwable ignored) { }
-    }
-
     /* Android 11 起才有"把摇杆/扳机也发给无障碍服务"，值固定为 0x400，
        老系统的 android.jar 里没有这个常量，所以直接写数值 */
     private static final int FLAG_SEND_MOTION_EVENTS = 0x00000400;

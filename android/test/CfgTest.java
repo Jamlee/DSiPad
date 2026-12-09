@@ -243,13 +243,13 @@ public class CfgTest {
     @Description("前置：空设置。期望：set 什么 get 什么。失败说明某一项没落盘，"
             + "用户重进 App 又得改一遍。")
     void plainValuesRoundTrip() {
-        cfg.setIp("192.168.31.123");
+        cfg.setIp("10.1.2.123");
         cfg.setIpadName("iPad mini 2 · iOS 12.5.8");
         cfg.setLang("zh");
         cfg.setPort(9999);
         cfg.setTimeout(30);
 
-        assertEquals("192.168.31.123", cfg.ip());
+        assertEquals("10.1.2.123", cfg.ip());
         assertEquals("iPad mini 2 · iOS 12.5.8", cfg.ipadName());
         assertTrue(cfg.isBound(), "写了 iPad 名字却还是没绑定");
         assertEquals("zh", cfg.lang());

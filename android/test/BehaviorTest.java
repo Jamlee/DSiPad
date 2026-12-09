@@ -92,16 +92,16 @@ class BehaviorTest {
     }
 
     @Test
-    @DisplayName("手指搭在摇杆上没推：不能算操作")
+    @DisplayName("老化漂移 (0.20,0.10)：照原样上报，死区交给 RetroArch")
     @Feature("摇杆")
-    @Description("手指搭在摇杆上但没推。映射出来的方向必须是中性，不能出方向。"
-            + "失败会怎样：手一搭上去角色就往一个方向走，而用户什么都没做。")
-    void stickAtRestIsNeutral() {
+    @Description("DS4 用久了静止时摇杆会漂 0.2 左右。这一层不做死区，漂出来的方向原样给出去，"
+            + "要不要让角色动由 RetroArch 的死区决定。失败会怎样：手机再滤一次，玩家会觉得杆要推很深才有反应。")
+    void stickDriftIsPassedThrough() {
         float[] out = new float[2];
         假设("DS4 用久了静止时摇杆会漂 0.2 左右");
         当("采样到 x=0.20 y=0.10");
         Stick8.map(0.20f, 0.10f, out);
-        那么("方向", "0,0", pairs(out));
+        那么("方向", "1,1", pairs(out));
     }
 
     @Test

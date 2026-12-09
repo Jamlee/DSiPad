@@ -20,11 +20,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 public class AddrTest {
 
     @Test
-    @DisplayName("中文输入法的句号：192。168。31。123 要变成正常的点分地址")
-    @Description("前置：地址格被中文输入法打了全角句号。期望：清洗后是 192.168.31.123。"
+    @DisplayName("中文输入法的句号：10。1。2。123 要变成正常的点分地址")
+    @Description("前置：地址格被中文输入法打了全角句号。期望：清洗后是 10.1.2.123。"
             + "失败说明手填这条路对中文用户彻底不通，且界面不会告诉他为什么。")
     void chineseFullStop() {
-        assertEquals("192.168.31.123", Addr.ip("192。168。31。123"));
+        assertEquals("10.1.2.123", Addr.ip("10。1。2。123"));
     }
 
     @Test
@@ -46,7 +46,7 @@ public class AddrTest {
     @DisplayName("本来就干净的地址和主机名不动它")
     @Description("前置：输入已经是半角、或者用户填的是主机名。期望：原样返回。失败说明清洗把正常值改坏。")
     void cleanInputUntouched() {
-        assertEquals("192.168.31.123", Addr.ip("192.168.31.123"));
+        assertEquals("10.1.2.123", Addr.ip("10.1.2.123"));
         assertEquals("ipad.local", Addr.ip("ipad.local"));
         assertEquals("", Addr.ip(null));
     }
@@ -69,7 +69,7 @@ public class AddrTest {
             + "它们全都当点用；空格、制表符、不换行空格只是手滑，直接丢。")
     void everyDotVariantAndWhitespace() {
         for (String dot : new String[]{"。", "．", "｡", "·", "、", "▪"}) {
-            assertEquals("192.168.31.123", Addr.ip("192" + dot + "168" + dot + "31" + dot + "123"), dot);
+            assertEquals("10.1.2.3", Addr.ip("10" + dot + "1" + dot + "2" + dot + "3"), dot);
         }
         assertEquals("192.168.1.5", Addr.ip(" 192.168.1.5 "));
         assertEquals("192.168.1.5", Addr.ip("	192.168.1.5"));

@@ -1,12 +1,23 @@
 package com.jamlee.ds4ipad;
 
+import android.app.Activity;
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * Test probe: the current theme as a fixed-format file under files/state.json.
@@ -17,6 +28,129 @@ import java.io.FileOutputStream;
  */
 final class Probe {
     private Probe() {}
+
+    /* ---- What is on screen, so a test can read it without uiautomator ----
+
+       `uiautomator dump` starts a JVM per call: 1.7 s on the phone, 4.6 s on an AVD. A scenario
+       taps ten labelled controls, so the suite spent its time in that JVM rather than in the app.
+       These windows already know their own text, so they say it themselves in files/ui.json:
+       every visible `TextView` and every non-empty content description, with the centre a tap has
+       to hit. The reader is test/bdd/domain.py `Phone.snapshot()`.
+
+       The file is rewritten on a 300 ms tick while a tracked window is attached, whether or not the
+       text moved: `ts` is the reader's proof that the tick is alive, and a value older than a
+       couple of seconds means "this file no longer describes the screen". Every page calls
+       track() once; a dialog calls it on its own content view, and the newest attached root wins. */
+    private static final List<View> ROOTS = new ArrayList<View>();
+    private static final Map<View, String> PAGE_OF = new IdentityHashMap<View, String>();
+    private static Handler tick;
+
+    /** Start reporting this window's tree as `page`. Safe to call again; the root is kept once. */
+    static void track(Context c, View root, String page) {
+        if (root == null) {
+            return;
+        }
+        if (!ROOTS.contains(root)) {
+            ROOTS.add(root);
+        }
+        PAGE_OF.put(root, page);
+        final Context app = c.getApplicationContext();
+        if (tick != null) {
+            return;
+        }
+        tick = new Handler(Looper.getMainLooper());
+        tick.post(new Runnable() {
+            public void run() {
+                write(app);
+                tick.postDelayed(this, 300);
+            }
+        });
+    }
+
+    private static void write(Context c) {
+        View root = null;
+        for (int i = ROOTS.size() - 1; i >= 0; i--) {
+            View r = ROOTS.get(i);
+            if (r.isAttachedToWindow()) {
+                root = r;
+                break;
+            }
+        }
+        if (root == null) {
+            return;                       // nothing of ours on screen: keep the last file as it is
+        }
+        /* A render that has not laid out yet is a screen nobody is looking at: `render()` clears
+           the list and adds the new rows, and a tick landing in between photographs a page whose
+           buttons are missing. The reader then taps at nothing and calls it "the label changed".
+           Skipping the beat keeps the last consistent frame, which is what the screen still shows. */
+        if (root.isLayoutRequested()) {
+            return;
+        }
+        JSONArray texts = new JSONArray();
+        JSONArray desc = new JSONArray();
+        collect(root, texts, desc, new int[]{0, 0});
+        try {
+            JSONObject o = new JSONObject();
+            o.put("page", PAGE_OF.get(root));
+            o.put("texts", texts);
+            o.put("desc", desc);
+            // A window that is attached but behind the launcher has no focus: the reader uses this
+            // to answer "is the app in front" without a 0.4 s `dumpsys window`.
+            o.put("focus", root.hasWindowFocus() ? 1 : 0);
+            o.put("ts", System.currentTimeMillis());
+            File f = new File(c.getFilesDir(), "ui.json");
+            // Written beside the real file and renamed, because the reader asks for it three times
+            // a second and a `cat` that lands mid-rewrite parses as "the screen has no text".
+            File tmp = new File(c.getFilesDir(), "ui.json.tmp");
+            FileOutputStream out = new FileOutputStream(tmp);
+            try {
+                out.write(o.toString().getBytes("UTF-8"));
+                out.flush();
+                out.getFD().sync();
+            } finally {
+                out.close();
+            }
+            if (!tmp.renameTo(f)) {
+                Log.w("DSiPad", "ui.json 改名失败");
+            }
+        } catch (Exception e) {
+            Log.w("DSiPad", "ui.json 写不出去: " + e);
+        }
+    }
+
+    /** Walk one tree: `[text, x, y]` for visible labels, `[desc, x, y]` for descriptions. */
+    private static void collect(View v, JSONArray texts, JSONArray desc, int[] tmp) {
+        // `isShown`, not `getVisibility`: a label inside a GONE parent reports VISIBLE and is not on
+        // the screen, and a test that reads it would pass on text nobody can see.
+        if (v == null || !v.isShown() || v.getWidth() <= 0 || v.getHeight() <= 0) {
+            return;
+        }
+        v.getLocationOnScreen(tmp);
+        int x = tmp[0] + v.getWidth() / 2;
+        int y = tmp[1] + v.getHeight() / 2;
+        String d = v.getContentDescription() == null ? "" : v.getContentDescription().toString().trim();
+        if (d.length() > 0) {
+            desc.put(new JSONArray().put(d).put(x).put(y));
+        }
+        if (v instanceof TextView) {
+            CharSequence t = ((TextView) v).getText();
+            String s = t == null ? "" : t.toString().trim();
+            if (s.length() > 0) {
+                texts.put(new JSONArray().put(s).put(x).put(y));
+            }
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                collect(g.getChildAt(i), texts, desc, tmp);
+            }
+        }
+    }
+
+    /** Report this activity's window and keep it in the tick. */
+    static void track(Activity a, String page) {
+        track(a, a.getWindow().getDecorView(), page);
+    }
 
     /** Record what this side is showing now. {@code source} says who asked: ipad, local, start. */
     static void theme(Context c, String key, int idx, String source) {
