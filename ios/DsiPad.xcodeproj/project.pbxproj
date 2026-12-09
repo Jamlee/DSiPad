@@ -1,0 +1,442 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 50;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		1B0000000000000000000001 /* DsiPad.m in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000001 /* DsiPad.m */; };
+		1B0000000000000000000002 /* bg.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000007 /* bg.jpg */; };
+		1B0000000000000000000003 /* bg_abyss.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000008 /* bg_abyss.jpg */; };
+		1B0000000000000000000004 /* bg_aliang.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000009 /* bg_aliang.jpg */; };
+		1B0000000000000000000005 /* bg_blood.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 1A000000000000000000000A /* bg_blood.jpg */; };
+		1B0000000000000000000006 /* bg_galaxy.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 1A000000000000000000000B /* bg_galaxy.jpg */; };
+		1B0000000000000000000007 /* bg_ink.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 1A000000000000000000000C /* bg_ink.jpg */; };
+		1B0000000000000000000008 /* bg_jianma.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 1A000000000000000000000D /* bg_jianma.jpg */; };
+		1B0000000000000000000009 /* bg_jianqi.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 1A000000000000000000000E /* bg_jianqi.jpg */; };
+		1B000000000000000000000A /* bg_qingshan.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 1A000000000000000000000F /* bg_qingshan.jpg */; };
+		1B000000000000000000000B /* bg_swordgod.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000010 /* bg_swordgod.jpg */; };
+		1B000000000000000000000C /* bg_yuanying.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000011 /* bg_yuanying.jpg */; };
+		1B000000000000000000000D /* bg_zhenhun.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000012 /* bg_zhenhun.jpg */; };
+		1B000000000000000000000E /* bg_zixu.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000013 /* bg_zixu.jpg */; };
+		1B000000000000000000000F /* Icon.png in Resources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000003 /* Icon.png */; };
+		1B0000000000000000000010 /* Icon@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000004 /* Icon@2x.png */; };
+		1B0000000000000000000011 /* Icon@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000005 /* Icon@3x.png */; };
+		1B0000000000000000000012 /* DsiPadUITests.m in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000014 /* DsiPadUITests.m */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		1C0000000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = BB0000000000000000000001;
+			remoteInfo = DsiPad;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		1A0000000000000000000001 /* DsiPad.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = DsiPad.m; sourceTree = "<group>"; };
+		1A0000000000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		1A0000000000000000000003 /* Icon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = Icon.png; sourceTree = "<group>"; };
+		1A0000000000000000000004 /* Icon@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "Icon@2x.png"; sourceTree = "<group>"; };
+		1A0000000000000000000005 /* Icon@3x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "Icon@3x.png"; sourceTree = "<group>"; };
+		1A0000000000000000000006 /* dslogic.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = dslogic.h; sourceTree = "<group>"; };
+		1A0000000000000000000007 /* bg.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = bg.jpg; sourceTree = "<group>"; };
+		1A0000000000000000000008 /* bg_abyss.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = bg_abyss.jpg; sourceTree = "<group>"; };
+		1A0000000000000000000009 /* bg_aliang.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = bg_aliang.jpg; sourceTree = "<group>"; };
+		1A000000000000000000000A /* bg_blood.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = bg_blood.jpg; sourceTree = "<group>"; };
+		1A000000000000000000000B /* bg_galaxy.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = bg_galaxy.jpg; sourceTree = "<group>"; };
+		1A000000000000000000000C /* bg_ink.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = bg_ink.jpg; sourceTree = "<group>"; };
+		1A000000000000000000000D /* bg_jianma.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = bg_jianma.jpg; sourceTree = "<group>"; };
+		1A000000000000000000000E /* bg_jianqi.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = bg_jianqi.jpg; sourceTree = "<group>"; };
+		1A000000000000000000000F /* bg_qingshan.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = bg_qingshan.jpg; sourceTree = "<group>"; };
+		1A0000000000000000000010 /* bg_swordgod.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = bg_swordgod.jpg; sourceTree = "<group>"; };
+		1A0000000000000000000011 /* bg_yuanying.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = bg_yuanying.jpg; sourceTree = "<group>"; };
+		1A0000000000000000000012 /* bg_zhenhun.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = bg_zhenhun.jpg; sourceTree = "<group>"; };
+		1A0000000000000000000013 /* bg_zixu.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = bg_zixu.jpg; sourceTree = "<group>"; };
+		1A0000000000000000000014 /* DsiPadUITests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = DsiPadUITests.m; sourceTree = "<group>"; };
+		1A0000000000000000000015 /* proto.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "proto.h"; path = "../proto.h"; sourceTree = "<group>"; };
+		1A0000000000000000000016 /* devices.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "devices.h"; path = "../devices.h"; sourceTree = "<group>"; };
+		CC0000000000000000000001 /* DsiPad.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DsiPad.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		CC0000000000000000000002 /* DsiPadUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DsiPadUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		DD0000000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DD0000000000000000000005 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		AA0000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000004 /* DsiPad */,
+				AA0000000000000000000006 /* DsiPadUITests */,
+				AA0000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				CC0000000000000000000001 /* DsiPad.app */,
+				CC0000000000000000000002 /* DsiPadUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000004 /* DsiPad */ = {
+			isa = PBXGroup;
+			children = (
+				1A0000000000000000000001 /* DsiPad.m */,
+				1A0000000000000000000006 /* dslogic.h */,
+				1A0000000000000000000015 /* proto.h */,
+				1A0000000000000000000016 /* devices.h */,
+				1A0000000000000000000005 /* Icon@3x.png */,
+				1A0000000000000000000004 /* Icon@2x.png */,
+				1A0000000000000000000003 /* Icon.png */,
+				1A0000000000000000000002 /* Info.plist */,
+				AA0000000000000000000005 /* assets */,
+			);
+			path = DsiPad;
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000005 /* assets */ = {
+			isa = PBXGroup;
+			children = (
+				1A0000000000000000000007 /* bg.jpg */,
+				1A0000000000000000000008 /* bg_abyss.jpg */,
+				1A0000000000000000000009 /* bg_aliang.jpg */,
+				1A000000000000000000000A /* bg_blood.jpg */,
+				1A000000000000000000000B /* bg_galaxy.jpg */,
+				1A000000000000000000000C /* bg_ink.jpg */,
+				1A000000000000000000000D /* bg_jianma.jpg */,
+				1A000000000000000000000E /* bg_jianqi.jpg */,
+				1A000000000000000000000F /* bg_qingshan.jpg */,
+				1A0000000000000000000010 /* bg_swordgod.jpg */,
+				1A0000000000000000000011 /* bg_yuanying.jpg */,
+				1A0000000000000000000012 /* bg_zhenhun.jpg */,
+				1A0000000000000000000013 /* bg_zixu.jpg */,
+			);
+			path = assets;
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000006 /* DsiPadUITests */ = {
+			isa = PBXGroup;
+			children = (
+				1A0000000000000000000014 /* DsiPadUITests.m */,
+			);
+			path = DsiPadUITests;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		BB0000000000000000000001 /* DsiPad */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EE0000000000000000000001 /* Build configuration list for PBXNativeTarget "DsiPad" */;
+			buildPhases = (
+				DD0000000000000000000001 /* Sources */,
+				DD0000000000000000000002 /* Frameworks */,
+				DD0000000000000000000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DsiPad;
+			productName = DsiPad;
+			productReference = CC0000000000000000000001 /* DsiPad.app */;
+			productType = "com.apple.product-type.application";
+		};
+		BB0000000000000000000002 /* DsiPadUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EE0000000000000000000002 /* Build configuration list for PBXNativeTarget "DsiPadUITests" */;
+			buildPhases = (
+				DD0000000000000000000004 /* Sources */,
+				DD0000000000000000000005 /* Frameworks */,
+				DD0000000000000000000006 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				1D0000000000000000000001 /* PBXTargetDependency */,
+			);
+			name = DsiPadUITests;
+			productName = DsiPadUITests;
+			productReference = CC0000000000000000000002 /* DsiPadUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		AA0000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 1250;
+				TargetAttributes = {
+					BB0000000000000000000001 = {
+						CreatedOnToolsVersion = 12.5.1;
+					};
+					BB0000000000000000000002 = {
+						CreatedOnToolsVersion = 12.5.1;
+						TestTargetID = BB0000000000000000000001;
+					};
+				};
+			};
+			buildConfigurationList = EE0000000000000000000003 /* Build configuration list for PBXProject "DsiPad" */;
+			compatibilityVersion = "Xcode 9.3";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = AA0000000000000000000002;
+			productRefGroup = AA0000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				BB0000000000000000000001 /* DsiPad */,
+				BB0000000000000000000002 /* DsiPadUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		DD0000000000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1B000000000000000000000F /* Icon.png in Resources */,
+				1B0000000000000000000010 /* Icon@2x.png in Resources */,
+				1B0000000000000000000011 /* Icon@3x.png in Resources */,
+				1B0000000000000000000002 /* bg.jpg in Resources */,
+				1B0000000000000000000003 /* bg_abyss.jpg in Resources */,
+				1B0000000000000000000004 /* bg_aliang.jpg in Resources */,
+				1B0000000000000000000005 /* bg_blood.jpg in Resources */,
+				1B0000000000000000000006 /* bg_galaxy.jpg in Resources */,
+				1B0000000000000000000007 /* bg_ink.jpg in Resources */,
+				1B0000000000000000000008 /* bg_jianma.jpg in Resources */,
+				1B0000000000000000000009 /* bg_jianqi.jpg in Resources */,
+				1B000000000000000000000A /* bg_qingshan.jpg in Resources */,
+				1B000000000000000000000B /* bg_swordgod.jpg in Resources */,
+				1B000000000000000000000C /* bg_yuanying.jpg in Resources */,
+				1B000000000000000000000D /* bg_zhenhun.jpg in Resources */,
+				1B000000000000000000000E /* bg_zixu.jpg in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DD0000000000000000000006 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		DD0000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1B0000000000000000000001 /* DsiPad.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DD0000000000000000000004 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1B0000000000000000000012 /* DsiPadUITests.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		1D0000000000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = BB0000000000000000000001 /* DsiPad */;
+			targetProxy = 1C0000000000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		FF0000000000000000000005 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = NO;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Debug;
+		};
+		FF0000000000000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = NO;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 2;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		FF0000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "";
+				INFOPLIST_FILE = DsiPad/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.dsipad;
+				PRODUCT_NAME = DsiPad;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Debug;
+		};
+		FF0000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "";
+				INFOPLIST_FILE = DsiPad/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.dsipad;
+				PRODUCT_NAME = DsiPad;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Release;
+		};
+		FF0000000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.dsipad.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = 2;
+				TEST_TARGET_NAME = DsiPad;
+			};
+			name = Debug;
+		};
+		FF0000000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.dsipad.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = 2;
+				TEST_TARGET_NAME = DsiPad;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		EE0000000000000000000001 /* Build configuration list for PBXNativeTarget "DsiPad" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FF0000000000000000000001 /* Debug */,
+				FF0000000000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EE0000000000000000000002 /* Build configuration list for PBXNativeTarget "DsiPadUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FF0000000000000000000003 /* Debug */,
+				FF0000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EE0000000000000000000003 /* Build configuration list for PBXProject "DsiPad" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FF0000000000000000000005 /* Debug */,
+				FF0000000000000000000006 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = AA0000000000000000000001 /* Project object */;
+}

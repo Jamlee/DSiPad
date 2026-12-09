@@ -1,5 +1,5 @@
 {
-  "note": "设备标识符（hw.machine）→ 市场名。iPad/iPhone/iPod 共用一张表，iPad 端界面与守护进程都从这里取。认不出来的原样返回标识符：宁可丑，也别编一个错的名字。新增机型只改这里，然后跑 python test\\gen_devices.py。",
+  "note": "Device identifier (hw.machine) -> market name. iPad, iPhone and iPod share one table; both the iPad UI and the daemon read it. An unknown identifier is returned as it is: ugly beats inventing a wrong name. A new model is added here only, then run python test\\gen_devices.py.",
   "devices": {
     "iPad1,1": "iPad",
 
