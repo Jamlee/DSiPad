@@ -222,6 +222,28 @@ def ipad_state(docs):
 PHONE_PKG = "com.jamlee.ds4ipad"
 
 
+def accessibility_on(serial):
+    """Whether this app's accessibility service is switched on right now: 1 or 0.
+
+    Only two places feed the bus — the activity's window and this service. With the service off the
+    pad still reads "online" (the heartbeat keeps going) while every button does nothing, so a
+    bench check has to read the switch itself.
+    """
+    svc = adb(serial, "shell", "settings get secure enabled_accessibility_services")
+    on = adb(serial, "shell", "settings get secure accessibility_enabled")
+    served = "PadAccessibilityService" in (svc or "") and (on or "").strip() == "1"
+    return 1 if served else 0
+
+
+def phone_acc(serial):
+    """What the app believes about its own accessibility service: {"on": 0|1, "ts": ...}.
+
+    Written on the same resume pass that decides whether the top bar shows, so a scenario can hold
+    the app's opinion next to `settings get secure` instead of trusting either one alone.
+    """
+    return _json_of(adb(serial, "shell", "run-as %s cat files/acc.json 2>/dev/null" % PHONE_PKG))
+
+
 def phone_state(serial):
     """Same probe on the phone. A debug build allows `run-as`, so files/ is readable over adb."""
     return _json_of(adb(serial, "shell", "run-as %s cat files/state.json 2>/dev/null" % PHONE_PKG))
@@ -232,6 +254,24 @@ def phone_page_state(serial):
     comes back as the previous window). The app writes page.json instead: tab, the twelve values
     it would save, and whether save ran."""
     return _json_of(adb(serial, "shell", "run-as %s cat files/page.json 2>/dev/null" % PHONE_PKG))
+
+
+def phone_cfg_ip(serial):
+    """The address the phone sends to, as the app has it saved.
+
+    Read from the preferences rather than the screen: a card can say "connected" while the target
+    is loopback, and that is exactly the state a killed instrumented run leaves behind.
+    """
+    out = adb(serial, "shell",
+              "run-as %s cat shared_prefs/ds4ipad.xml 2>/dev/null" % PHONE_PKG) or ""
+    m = re.search(r'name="ip">([^<]*)<', out)
+    return (m.group(1) if m else "").strip()
+
+
+def phone_running(serial):
+    """Whether the app process exists. `am kill` on this ROM is refused, so a kill is only real
+    when this says so."""
+    return bool((adb(serial, "shell", "pidof %s" % PHONE_PKG) or "").strip())
 
 
 def clear_flags(docs):

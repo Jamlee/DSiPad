@@ -88,10 +88,10 @@ public class MainScreenTest {
         }
         List<UiObject2> before = portChips();
         assertFalse("首页上一个位号按钮都没有，卡片没画出来", before.isEmpty());
-        String from = before.get(0).getText();
+        String from = chipTexts(before).get(0);
         String to = "P3".equals(from) ? "P4" : "P3";
 
-        before.get(0).click();
+        portChips().get(0).click();
         UiObject2 row = Screen.findText(to, 4000);
         assertNotNull("点位号按钮后没有出现「" + to + "」这一行", row);
         row.click();
@@ -108,9 +108,33 @@ public class MainScreenTest {
         List<UiObject2> after = portChips();
         assertEquals("换位号后位号按钮的个数变了：换位不该多出或少掉卡片",
                 before.size(), after.size());
-        boolean seen = false;
-        for (UiObject2 c : after) if (to.equals(c.getText())) seen = true;
-        assertTrue("换到 " + to + " 之后卡片上仍然没有写 " + to + "，界面没跟着改", seen);
+        /* Read the texts, do not hold the objects: a node re-created between findObjects and
+           getText answers StaleObjectException, and that says nothing about the code. */
+        assertTrue("换到 " + to + " 之后卡片上仍然没有写 " + to + "，界面没跟着改",
+                chipTexts(after).contains(to));
+    }
+
+    /**
+     * The text of each chip, re-found once if a node went stale mid-read.
+     *
+     * <p>The card redraws itself whenever the bus reports a new slot, so a list captured a moment
+     * earlier can point at nodes that no longer exist. The chip set is what the assertion is
+     * about; which object instance answers is not.
+     */
+    private static List<String> chipTexts(List<UiObject2> chips) {
+        List<String> out = new ArrayList<String>();
+        for (int i = 0; i < chips.size(); i++) {
+            for (int attempt = 0; attempt < 3; attempt++) {
+                try {
+                    out.add(chips.get(i).getText());
+                    break;
+                } catch (androidx.test.uiautomator.StaleObjectException stale) {
+                    chips = portChips();
+                    SystemClock.sleep(120);
+                }
+            }
+        }
+        return out;
     }
 
     /** 首页上所有「P1」…「P4」文字的节点，按排版顺序；端口面板关着时它们就是卡片上的位号按钮。 */

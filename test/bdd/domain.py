@@ -24,6 +24,39 @@ WENT_BACKGROUND = "进入后台"
 _ASLEEP = {}
 
 
+def tap_verdict(rep, ident):
+    """读一份自点报告，说清它意味着什么；空字符串才是「真的按到了、也发出去了」。
+
+    钩子找不到控件时不报错、只写 `found: 0`，`landed: false` 表示上面盖着别的东西，
+    `sent: false` 表示控件没有处理函数。这三种以前都要调用方自己记得去看，
+    忘了看就变成一条「没崩」的绿——判断只写在这一处，Pad.tap 默认就用它。
+    """
+    if not rep:
+        return "自点钩子没有报告（%s）：App 没在跑，或者这一版没有自点口子" % ident
+    if not rep.get("found"):
+        return "找不到控件 %s：identifier 写错了、这一版没有它，或者界面还停在上一页" % ident
+    if rep.get("landed") is False:
+        return "控件 %s 在，但点没落到它身上：最上层是 %r" % (ident, rep.get("topmost"))
+    if rep.get("sent") is False:
+        return "控件 %s 在、也点到了，但没有处理函数（sent: false）" % ident
+    return ""
+
+
+def ui_verdict(rep, ident, before, after, field):
+    """一次点击算不算真的做成了：钩子说点到了，**并且**探针说那个字段变了。
+
+    只信钩子就是自证——钩子和被测的无障碍树在同一侧，控件换个位置、handler 挂空、界面上什么都没
+    发生，钩子照样报 `sent: true`。二十六条 UI 用例曾经全都停在这一层，红了才知道，绿了不算数。
+    这里要求第二个来源：点完之后 App 自己写下的数字必须跟点之前不一样，两种说法都对上才算过。
+    """
+    why = tap_verdict(rep, ident)
+    if why:
+        return why
+    if before == after:
+        return ("点到了 %s，但探针 %s 没变（还是 %r）：点到了不等于生效" % (ident, field, after))
+    return ""
+
+
 class Pad:
     """The iPad side: one app, one theme index, one log."""
 
@@ -98,9 +131,31 @@ class Pad:
         D.pick_theme(self.docs, key)
         assert D.app_running(), "选完 %s 之后 App 没了（选了皮肤就退出，背景当然不跟）" % key
 
-    def tap(self, ident, segment=None):
-        """Press one control by accessibilityIdentifier and keep the app's report."""
+    def tap(self, ident, segment=None, must_land=True, probe=None):
+        """Press one control by accessibilityIdentifier and keep the app's report.
+
+        `must_land` is on by default: a control that was not found, was covered by something else,
+        or has no handler is a failure, not a report to look at later. Twenty-six UI cases ride on
+        this hook, and a hook that answers "found: 0" while the scenario goes on to pass means the
+        whole screen suite is measuring nothing but "the app did not crash". The three places that
+        genuinely need to look at a missing control pass `must_land=False` and poll.
+
+        `probe=(field, before)` adds the second source: after the tap the app's own probe field must
+        have changed from `before`. A click that lands on a control whose handler does nothing looks
+        identical to a working one from the hook's side, and `probe` is how a scenario tells them
+        apart. Pass it wherever the tap is supposed to change something.
+        """
         self._tap = D.tap(self.docs, ident, segment=segment)
+        if must_land:
+            why = tap_verdict(self._tap, ident)
+            if why:
+                raise AssertionError(why)
+        if probe is not None and must_land:
+            field, before = probe
+            after = (D.ipad_state(self.docs) or {}).get(field)
+            why = ui_verdict(self._tap, ident, before, after, field)
+            if why:
+                raise AssertionError(why)
         return self._tap
 
     def tapped(self):
@@ -137,7 +192,7 @@ class Pad:
         assert label in segments, "界面上没有 %r 这一段（只有 Auto / 中文 / English）" % label
         deadline = time.time() + 12
         while True:
-            r = self.tap("langPick", segment=segments[label])
+            r = self.tap("langPick", segment=segments[label], must_land=False)
             if r.get("found"):
                 return r
             if time.time() > deadline:
@@ -254,8 +309,29 @@ class Pad:
 class Phone:
     """The Android side: one app, one logcat tag, one focus state."""
 
+    # How long a hierarchy may be reused without asking again. Every read is `uiautomator dump`
+    # (1.6s) + `cat` (0.1s) on this handset; a scenario asks for the screen a dozen times, so
+    # reading it again inside one step was most of the wall clock. Input clears it immediately.
+    CACHE_TTL = 0.35
+
+    # Every Phone built in this process, so a run can total where its seconds went without
+    # threading a statistics object through the step fixtures.
+    INSTANCES = []
+
     def __init__(self):
+        Phone.INSTANCES.append(self)
         self._serial = None
+        self._raw = ""
+        self._raw_ts = 0.0
+        self._raw_focus = ""
+        self._dirty = True
+        self.acc_off = False
+        self.acc_lost = False
+        # Where the wall clock went: a scenario is a dozen reads of a 1.7s dump, and a claim about
+        # "it is faster now" needs those numbers, not the total (which also moves with the device).
+        self.n_dump = 0
+        self.t_dump = 0.0
+        self.t_move = 0.0
 
     @property
     def serial(self):
@@ -270,21 +346,37 @@ class Phone:
         UDP listener stops replying while the process still exists — the probe stays empty and the
         failure would look like "the phone never got the theme" instead of "the phone was asleep".
         """
-        D.adb(self.serial, "shell", "input keyevent 224")   # KEYCODE_WAKEUP
-        time.sleep(1.5)
+        if not self.awake():
+            D.adb(self.serial, "shell", "input keyevent 224")   # KEYCODE_WAKEUP
+            self._wait(lambda: self.awake(), 2.0)
         if not self.in_front():
             self._start()
         if not self.in_front():
             pytest.skip("手机上的 App 起不到前台（锁屏或被 ROM 拦了），换肤同步无从观察")
         self.home()
-        # Installing a new build clears the accessibility switch, and the app opens on a dialog
-        # saying so. Without this check every later assertion fails as "no theme", "no card" — a
-        # device-setup problem dressed up as a product bug.
-        if self.has("需要打开无障碍", "Accessibility needed"):
-            pytest.skip("手机刚装过新版本，无障碍开关被系统清掉了：在手机上点「去打开」→ 设置 → "
-                        "无障碍 → 已下载的服务 → DSiPad，再重跑")
+        # The accessibility switch is off after every install (a new build clears it) and nothing
+        # on adb can put it back: ColorOS refuses `settings put secure` with WRITE_SECURE_SETTINGS.
+        # Skipping every scenario on it made the whole suite unrunnable in exactly the state a run
+        # starts in, and the phone's own home screen already says what is missing — the bar these
+        # scenarios assert on. Record the state and keep going; the pad-input layer is covered by
+        # the instrumented cases, which inject events instead of pressing keys.
+        if self.acc() == 0:
+            self.acc_off = True
+            print("\n  [phone] 无障碍关着：首页挂着提示条，手柄按键收不到（这条不阻断界面场景）")
         self.clear_events()
         return self
+
+    def awake(self):
+        out = D.adb(self.serial, "shell", "dumpsys power | grep mWakefulness")
+        return "Awake" in (out or "")
+
+    def _wait(self, cond, timeout):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if cond():
+                return True
+            time.sleep(0.1)
+        return False
 
     def home(self):
         """退到首页。上一轮可能把手机留在映射页/设置页，前置依赖「首页上有什么」的用例
@@ -307,17 +399,67 @@ class Phone:
         return D.phone_focused(self.serial)
 
     def _start(self):
+        """Raise the app and clear whatever sits on top of it.
+
+        `am start` on an already-resumed app only hands the intent over: the window above it stays
+        and every wake-up waits out its full timeout for a screen that is the file manager, the
+        installer or the settings page. That is the state a run starts in right after an install,
+        so dismiss the cover instead of waiting for it to leave.
+        """
         D.adb(self.serial, "shell", "am start -n com.jamlee.ds4ipad/.MainActivity")
-        time.sleep(3)
+        self.touched()
+        for _ in range(3):
+            if self._wait_front(2.0):
+                break
+            D.adb(self.serial, "shell", "input keyevent 4")
+            self.touched()
+        self._settle(floor=0.3)
+
+    def _wait_front(self, timeout):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if self.in_front():
+                return True
+            time.sleep(0.2)
+        return False
 
     def to_background(self):
         D.adb(self.serial, "shell", "input keyevent 3")
-        time.sleep(2)
+        self.touched()
+        time.sleep(0.6)
 
     def to_front(self):
         self.clear_events()
         self._start()
         time.sleep(1)
+
+    def _kill_process(self):
+        """Kill the app for real, and prove it died.
+
+        `am kill` is refused on this ROM — the shell uid has no KILL_BACKGROUND_PROCESSES, and it
+        prints the SecurityException as ordinary output. The step used to look done while the app
+        kept sending, so every "the card goes grey" scenario failed 15 s later as though the
+        offline rule were broken. `am force-stop` is the one that works; it also clears this app's
+        accessibility service, so the switch is read either side and a run that lost it says so
+        rather than leaving a bench where the card reads online and no key arrives.
+        """
+        self.to_background()
+        was = D.accessibility_on(self.serial)
+        D.adb(self.serial, "shell", "am", "force-stop", D.PHONE_PKG)
+        if not self._wait(lambda: not D.phone_running(self.serial), 5.0):
+            pytest.fail("App 还在跑（force-stop 没生效）：后面那些「卡片变灰」的断言验不出东西")
+        if was:
+            self.acc_lost = True
+
+    def _check_acc_survived(self):
+        """After a kill-and-restart, the switch has to still be on, or every later scenario reads
+        a green card while no key reaches the app."""
+        if not self.acc_lost:
+            return
+        self.acc_lost = False
+        if D.accessibility_on(self.serial) < 1:
+            pytest.fail("强杀 App 之后无障碍开关被系统清掉了：这台 ROM 上只能人手动打开"
+                        "（设置 → 无障碍 → 已下载的服务 → DSiPad），再重跑这一组")
 
     def restart(self):
         """Cold start: kill the process, wipe the probe, start again.
@@ -325,25 +467,116 @@ class Phone:
         Wiping matters: a theme the app wrote before the restart would answer for the run and the
         scenario would pass without the HELLO reunion ever happening.
         """
-        D.adb(self.serial, "shell", "am force-stop %s" % D.PHONE_PKG)
-        time.sleep(1)
+        self._kill_process()
         self.clear_events()
         self._start()
         if not self.in_front():
             pytest.skip("手机上的 App 重启后没回到前台（锁屏或被 ROM 拦了）")
+        self._check_acc_survived()
 
     def stop(self):
         """Kill the app and leave it dead — the iPad then has nothing sending it pad state."""
-        D.adb(self.serial, "shell", "am force-stop %s" % D.PHONE_PKG)
-        time.sleep(1)
+        self._kill_process()
 
     # ---------- 界面 ----------
+
+    def _dump(self):
+        """The accessibility hierarchy, read once and reused until something changes it.
+
+        This ROM answers the first call after a window change with the previous hierarchy — same
+        texts, older bounds. A stale y is indistinguishable from "the button did nothing": tapping
+        the mapping label where it used to sit hits the pad picture, the page never opens, and the
+        report says the feature is broken. Measured 2026-12-09: 1542 while the label was at 1703.
+
+        So the second read happens exactly where that bug lives — right after an input
+        (`_dirty`), when the window may have just changed. Between inputs one read is enough,
+        and a read taken a moment ago is reused: `screen()`/`has()`/`point_of()` in the same step
+        used to pay 3.9s each, which is where a 50s scenario went.
+        """
+        now = time.monotonic()
+        if (not self._dirty and self._raw
+                and now - self._raw_ts < self.CACHE_TTL):
+            return self._raw
+        focus = self._focus() if self._dirty else ""
+        raw = self._dump_once()
+        if self._dirty and raw and focus != self._raw_focus:
+            # 窗口换过（开了页、弹了框），这一份可能是上一窗的层级：再读一份。窗口没换的
+            # 点击（原地刷新文字）只读一份，省下的 1.7 秒乘上一条场景里的十几个动作。
+            time.sleep(0.2)
+            again = self._dump_once()
+            if again:
+                raw = again
+        if raw:
+            self._raw, self._raw_ts, self._dirty = raw, time.monotonic(), False
+            self._raw_focus = self._focus()
+        return raw
+
+    def _dump_once(self, tries=3):
+        """Dump and read back, or say so.
+
+        `uiautomator` refuses to dump while a window is animating ("could not get idle state")
+        and leaves the previous file on the card. Reading that file anyway is how a scenario came
+        to assert against the launcher while the app was in front: the failure then points at the
+        product. Delete first, require the tool's own "dumped" line, and retry while the window
+        settles.
+        """
+        out = ""
+        for _ in range(tries):
+            t0 = time.monotonic()
+            out = D.adb(self.serial, "shell",
+                        "rm -f /sdcard/dsipad-ui.xml; uiautomator dump /sdcard/dsipad-ui.xml")
+            if "dumped" in (out or ""):
+                raw = D.adb(self.serial, "shell", "cat /sdcard/dsipad-ui.xml")
+                if raw.strip().startswith("<"):
+                    self.n_dump += 1
+                    self.t_dump += time.monotonic() - t0
+                    return raw
+            self.t_dump += time.monotonic() - t0
+            time.sleep(0.3)
+        raise AssertionError("uiautomator dump 连续 %d 次没成功（%r）：这一屏读不到，"
+                             "后面的断言都会在猜" % (tries, (out or "").strip()[-200:]))
+
+    def touched(self):
+        """Anything that may have moved the screen: the next hierarchy must be read twice."""
+        self._dirty = True
 
     def screen(self):
         """屏幕上每一段文字和它的中心点。读 uiautomator 的 dump，不猜坐标：布局一改坐标全废，
         文字是用户真看到的东西，用例按它点才和人的操作对得上。"""
-        D.adb(self.serial, "shell", "uiautomator dump /sdcard/dsipad-ui.xml >/dev/null 2>&1")
-        raw = D.adb(self.serial, "shell", "cat /sdcard/dsipad-ui.xml")
+        return self._texts(self._dump())
+
+    def desc_point(self, desc):
+        """中心点 of the node carrying this exact content description, or None.
+
+        A port-dialog row and the card's own chip both read "P1", so no text lookup can tell them
+        apart; the dialog rows carry `slot:P1` as a description for exactly that reason.
+        """
+        a, b = self._raw_bounds(self._dump(), desc)
+        if not a:
+            return None
+        return a, b
+
+    @staticmethod
+    def _raw_bounds(raw, desc):
+        a, b = raw.find("<"), raw.rfind(">")
+        if a < 0 or b < a:
+            return None, None
+        try:
+            root = ET.fromstring(raw[a:b + 1])
+        except ET.ParseError:
+            return None, None
+        for n in root.iter("node"):
+            if (n.get("content-desc") or "").strip() != desc:
+                continue
+            m = re.search(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.get("bounds") or "")
+            if not m:
+                continue
+            x1, y1, x2, y2 = (int(v) for v in m.groups())
+            return (x1 + x2) // 2, (y1 + y2) // 2
+        return None, None
+
+    @staticmethod
+    def _texts(raw):
         a, b = raw.find("<"), raw.rfind(">")
         if a < 0 or b < a:
             return []
@@ -378,7 +611,31 @@ class Phone:
 
     def tap_at(self, xy):
         D.adb(self.serial, "shell", "input tap %d %d" % xy)
-        time.sleep(1.0)
+        self.touched()
+        self._settle()
+
+    def _focus(self):
+        t0 = time.monotonic()
+        out = D.adb(self.serial, "shell", "dumpsys window | grep mCurrentFocus") or ""
+        self.t_move += time.monotonic() - t0
+        return out
+
+    def _settle(self, floor=0.25, cap=1.2):
+        """等窗口停下来，别用一个固定的 sleep 猜它停没停。
+
+        `input tap` 在 App 反应之前就返回了，所以总得等一下；但一次固定 `sleep(1.0)`，乘上
+        一条场景里十几个动作，就是十几秒纯等待。读窗口名只要 0.12s，连续两次读到的窗口名一样，
+        在这台机器上就够当「动画完了」用了。
+        """
+        time.sleep(floor)
+        last = self._focus()
+        while cap > 0:
+            time.sleep(0.1)
+            now = self._focus()
+            if now == last:
+                return
+            last = now
+            cap -= 0.1
 
     PAGE = {"首页": "MainActivity", "映射页": "MapActivity", "设置页": "SettingsActivity",
             "主题页": "ThemeActivity", "运行日志页": "LogActivity"}
@@ -395,18 +652,22 @@ class Phone:
         D.adb(self.serial, "shell", "input keyevent 224")
         D.adb(self.serial, "shell",
               "monkey -p com.jamlee.ds4ipad -c android.intent.category.LAUNCHER 1")
-        time.sleep(3.0)
+        self.touched()
+        self._wait_front(6.0)
+        self._settle(floor=0.3)
 
     def back(self):
         """系统返回键。设置页、日志页都没有自己的返回按钮，只能按这个。"""
         D.adb(self.serial, "shell", "input keyevent 4")
-        time.sleep(1.2)
+        self.touched()
+        self._settle(floor=0.2)
 
     def press_center(self, ms):
         """在屏幕中间按住 ms 毫秒。熄屏那一层只能靠长按退出，没有可点的控件。"""
         w, h = 540, 1140          # 1080x2280 的中段，避开顶部状态栏和底部提示条
         D.adb(self.serial, "shell", "input swipe %d %d %d %d %d" % (w, h, w, h, ms))
-        time.sleep(1.5)
+        self.touched()
+        self._settle(floor=0.3)
 
     def wait(self, *labels, timeout=8.0, contains=False):
         deadline = time.time() + timeout
@@ -421,7 +682,19 @@ class Phone:
         for t, x, y in self.screen():
             if any(t.startswith(l) for l in labels):
                 D.adb(self.serial, "shell", "input tap %d %d" % (x, y))
-                time.sleep(1.0)
+                self.touched()
+                self._settle()
+                return True
+        return False
+
+    def tap_exact(self, *labels):
+        """按整段文字点。对话框的标题常常以它自己的按钮开头（「清空全部连招」对「清空」），
+        前缀匹配会点到标题上：那一下什么都不发生，弹层还开着，看着就像按钮没接上。"""
+        for t, x, y in self.screen():
+            if t.strip() in labels:
+                D.adb(self.serial, "shell", "input tap %d %d" % (x, y))
+                self.touched()
+                self._settle()
                 return True
         return False
 
@@ -574,11 +847,33 @@ class Phone:
         """映射页自己报的状态：tab / map / saved。这一页读不到无障碍树，只能看这个。"""
         return D.phone_page_state(self.serial)
 
+    def cfg_ip(self):
+        """The address the phone is set to send to. "127.0.0.1" means it is talking to itself:
+        a killed instrumented run left it there, and every cross-machine scenario would fail as
+        "the phone never got the theme" with a healthy card on screen."""
+        return D.phone_cfg_ip(self.serial)
+
+    def acc(self):
+        """App 自己那份「无障碍开没开」：1 / 0，没写过返回 None。
+        提示条按它亮灭，所以它必须和系统真值一致；不一致时提示就是假信号。"""
+        o = D.phone_acc(self.serial)
+        if not isinstance(o, dict) or "on" not in o:
+            return None
+        try:
+            return int(o["on"])
+        except (TypeError, ValueError):
+            return None
+
     def tap_xy(self, x, y, settle=0.9):
         """按屏幕坐标点：映射页的按钮没有文字可点，只能用坐标。坐标是从这一页的布局算的，
-        点错了会当场红（后面的断言读不到预期值），不会假绿。"""
+        点错了会当场红（后面的断言读不到预期值），不会假绿。
+
+        `settle` 是等多久的上限，不是固定等待：`input tap` 在 App 反应之前就返回了，但把
+        1.2 秒写死乘上一条场景里十几次点击就是十几秒纯睡。窗口名不再变就走，剩下的交给
+        `_dump`——`uiautomator dump` 自己会等窗口 idle，它才是真正的「画完了」判据。"""
         D.adb(self.serial, "shell", "input tap %d %d" % (x, y))
-        time.sleep(settle)
+        self.touched()
+        self._settle(floor=0.25, cap=settle)
 
     def clear_events(self):
         """Start of scenario: wipe logcat and the probe, so an old write cannot answer for this run."""
