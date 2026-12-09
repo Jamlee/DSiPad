@@ -1,5 +1,7 @@
-# Python deps for the gate and every pytest suite. Install with the same interpreter that runs
-# the gate:  python -m pip install -r test/requirements.txt
+# Python deps for the gate and every pytest suite. Into the venv in the tree, which the git hooks
+# take first:
+#   uv venv .venv --python 3.14
+#   uv pip install -r test/requirements.txt
 # CI installs the same set (.github/workflows/test.yml); keep the two in step.
 pytest
 pytest-bdd

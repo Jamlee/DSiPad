@@ -2,9 +2,10 @@
 # Before a push: pre-commit plus the packaging builds. Still no device.
 root=$(git rev-parse --show-toplevel) || exit 1
 cd "$root" || exit 1
-# Same interpreter hunt as pre-commit: a python without pytest turns the whole run into SKIPs.
+# Same interpreter hunt as pre-commit: the tree's venv first, then DSIPAD_PYTHON and the PATH names.
 py=
-for c in "$DSIPAD_PYTHON" python python3 py; do
+for c in "$root/.venv/Scripts/python.exe" "$root/.venv/bin/python" \
+         "$DSIPAD_PYTHON" python python3 py; do
   [ -n "$c" ] || continue
   command -v "$c" >/dev/null 2>&1 || continue
   if "$c" -X utf8 -c "import pytest, pytest_bdd" >/dev/null 2>&1; then
@@ -13,7 +14,8 @@ for c in "$DSIPAD_PYTHON" python python3 py; do
   fi
 done
 if [ -z "$py" ]; then
-  echo "gate: no python here has pytest and pytest_bdd; set DSIPAD_PYTHON to one that does" >&2
+  echo "gate: no interpreter here has pytest and pytest_bdd." >&2
+  echo "      run: uv venv .venv && uv pip install -r test/requirements.txt" >&2
   exit 1
 fi
 exec "$py" -X utf8 test/gate.py --level pre-push

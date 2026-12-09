@@ -48,5 +48,8 @@ test/*.xml.html
 
 .pytest_cache/
 
+# the dependencies live in test/requirements.txt; `uv` builds this from them
+.venv/
+
 # Cloudflare Pages / wrangler: per-machine cache, holds account details
 .wrangler/

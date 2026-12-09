@@ -39,6 +39,14 @@ Ports and wire tokens have exactly one source, `protocol.json`, generated into b
 
 Toolchain setup is in `docs/build.md`. Machine paths go in `AGENTS.local.md`.
 
+The Python side runs in a venv in the tree, built by `uv` from `test/requirements.txt`:
+
+```powershell
+uv venv .venv --python 3.14
+uv pip install -r test/requirements.txt
+.venv\Scripts\Activate.ps1      # once per shell; the hooks do not need it
+```
+
 ```powershell
 # static checks + JVM unit cases, no device
 python test\gate.py --level pre-commit
@@ -61,10 +69,10 @@ python test\mutate.py --check --only 2
 python test\gen_proto.py
 ```
 
-`.githooks/pre-commit` and `pre-push` pick their own interpreter: the first of `DSIPAD_PYTHON`,
-`python`, `python3`, `py` that can `import pytest, pytest_bdd`. Set `DSIPAD_PYTHON` once in the user
-environment — an IDE or a container that puts its own `python` first otherwise makes the gate report
-five skips. `git config core.hooksPath .githooks` once per clone.
+`.githooks/pre-commit` and `pre-push` take `.venv` first, then `DSIPAD_PYTHON`, then `python`,
+`python3`, `py` — the first that can `import pytest, pytest_bdd`, so a hook never runs on an
+interpreter the requirements were not installed into. `git config core.hooksPath .githooks` once per
+clone.
 
 One gate at a time: runs share `out\test-results`, so `gate.py` takes `out\gate.lock` and exits 3,
 naming the pid in `out\gate.pid`, while another run holds it. The OS releases the lock when the
