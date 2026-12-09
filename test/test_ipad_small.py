@@ -1,7 +1,9 @@
 # Small cases for the iPad-side pure logic, compiled with clang and run on the Mac.
 #
-# There is no Xcode project, so the cases are plain Objective-C against `ios/DsiPad/dslogic.h`
-# (the app) and `ios/rdlogic.h` (the RetroArch tweak) — the same headers the product compiles.
+# These cases are plain Objective-C against `ios/DsiPad/dslogic.h` (the app) and `ios/rdlogic.h`
+# (the RetroArch tweak) — the same headers the product compiles. The Xcode project builds the app
+# and its XCUITest target; this suite sits below that, in a host binary, so a pure decision
+# (theme index, language mode, probe fields) is answered in 15 s without a simulator.
 # The Mac is the only host: it is the toolchain that compiles this code, and nothing here needs
 # the iPad itself. No Mac answering is a skip with a reason, never a silent pass.
 

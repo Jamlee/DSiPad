@@ -112,6 +112,11 @@
       "title": "iPad 纯逻辑",
       "definition": "主题下标、语言档位、探针字段、收件人"
     },
+    "IPADUI": {
+      "family": "平台",
+      "title": "iPad 界面",
+      "definition": "Xcode 工程在模拟器上跑 XCUITest：按 accessibilityIdentifier 找控件、点它、读屏"
+    },
     "APK": {
       "family": "交付",
       "title": "安装包",
@@ -357,6 +362,17 @@
         "test_ipad_small"
       ],
       "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "IPADUI-01",
+      "name": "iPad 界面：齿轮打开设置页、主题页列出全部主题并点得动",
+      "level": "P1",
+      "keys": [
+        "iPad UI (XCUITest)"
+      ],
+      "decision": "test",
+      "stage": "pre-push",
       "why": ""
     },
     {
