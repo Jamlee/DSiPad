@@ -12,6 +12,7 @@ import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 /**
  * Which controller gets the hero card. Unit test, small — runs on every commit.
@@ -55,6 +56,32 @@ class CardPickTest {
     @Description("前提：只有一个手柄，且用户上次选的是别的。期望：返回 0。失败会怎样：单手柄时界面空着。")
     void singleEntry() {
         assertEquals(0, CardPick.heroIndex(Collections.singletonList("virt:1"), "phys:Xbox 360"));
+    }
+
+    @Test
+    @DisplayName("两个同型号手柄的卡片身份不同")
+    @Description("前提：两只手柄的显示名都是 Wireless Controller，设备 id 不同。期望：key 不同。失败会怎样：两只都和主卡键相等，各画一张大卡，四只手套上看起来只有两张大卡。")
+    void sameModelPadsGetDifferentKeys() {
+        String a = CardPick.key("50", false, "Wireless Controller", 1);
+        String b = CardPick.key("51", false, "Wireless Controller", 2);
+        assertNotEquals(a, b);
+        assertEquals("50", a);
+    }
+
+    @Test
+    @DisplayName("同一只手柄在归属表和总线上的身份一致")
+    @Description("前提：一只刚恢复的手柄，归属表报裸 id「50」，总线报「hw:50」。期望：两者 key 相等。失败会怎样：恢复的那一秒主卡跳回第一张，用户点过的映射作用到别的手柄。")
+    void bareAndPrefixedIdAreOnePad() {
+        assertEquals(CardPick.key("50", false, "Wireless Controller", 1),
+                CardPick.key("hw:50", false, "Wireless Controller", 1));
+    }
+
+    @Test
+    @DisplayName("没有 id 的条目用端口区分")
+    @Description("前提：条目没有 id（旧记录）。期望：同名不同端口 key 不同。失败会怎样：退回按名字当键，同型号的手柄再次合成一张卡。")
+    void fallsBackToNameAndPort() {
+        assertNotEquals(CardPick.key(null, false, "Wireless Controller", 1),
+                CardPick.key(null, false, "Wireless Controller", 2));
     }
 
     @Test

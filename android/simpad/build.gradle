@@ -1,0 +1,73 @@
+// A standalone test tool, not a feature of the product: it invents up to four kernel-level pads so
+// the phone (and any other app) sees real controllers instead of a hand-written button list.
+// Separate package on purpose -- nothing here ships with DSiPad, and an install of one does not
+// touch the other.
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "com.jamlee.simpad"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "com.jamlee.simpad"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "0.1.0"
+        ndk { abiFilters "x86_64", "arm64-v8a" }
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile "AndroidManifest.xml"
+            java.srcDirs = ["src"]
+        }
+        // Tables of button and axis numbers: plain JUnit 5, no device.
+        test {
+            java.srcDirs = ["test"]
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "jni/CMakeLists.txt"
+        }
+    }
+
+    signingConfigs {
+        // Same debug key as the product so a build can be replaced without uninstalling; the
+        // packages are different, so they still do not overlap.
+        local {
+            storeFile file("../ds4ipad.jks")
+            storePassword "android"
+            keyAlias "ds4ipad"
+            keyPassword "android"
+        }
+    }
+
+    buildTypes {
+        debug { signingConfig signingConfigs.local }
+        release {
+            signingConfig signingConfigs.local
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    testOptions {
+        unitTests.all { t -> t.useJUnitPlatform() }
+    }
+
+    lint { abortOnError false }
+}
+
+dependencies {
+    testImplementation "org.junit.jupiter:junit-jupiter:5.10.2"
+    testImplementation "org.junit.platform:junit-platform-launcher:1.10.2"
+}

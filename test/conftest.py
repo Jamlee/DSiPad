@@ -28,6 +28,7 @@ BUCKETS = {
     "test_contract": "契约 · 跨端一致性（small）",
     "test_ipad_small": "单元 · 纯计算（small）",
     "test_fakeipad": "环回 · 守护进程收包（medium）",
+    "test_uipad": "模拟手柄 · uinput（medium）",
 }
 
 LAYER_OF = {
@@ -43,6 +44,7 @@ LAYER_OF = {
     "BDD · 模块（medium）": "bdd-module",
     "BDD · 跨端（medium）": "bdd-cross",
     "设备 · 模拟器检查（medium）": "device-emulator",
+    "模拟手柄 · uinput（medium）": "device-emulator",
     "设备 · 真机检查（large）": "device-real",
     "构建产物 · 包检查（medium）": "build",
 }
