@@ -60,6 +60,21 @@ def _ipad_name():
         return "iPad"
 
 
+@pytest.fixture(autouse=True)
+def _a_real_case_needs_a_handset(request):
+    """A `real` scenario refuses an emulator instead of failing on a broadcast that never left.
+
+    `-m "medium and real"` selects the scenario; this fixture is what makes the selection honest.
+    Without it, the gate could point `ANDROID_SERIAL` at an AVD, every cross-machine scenario would
+    fail on the emulator's NAT, and the report would read as a product defect.
+    """
+    if request.node.get_closest_marker("real") is None:
+        return
+    if D.is_avd(D.phone_serial()):
+        pytest.skip("这一条只能在真机上跑：扫描与跨端走手机自己的网卡，emulator 的 NAT 发不出广播。"
+                    "把 `ANDROID_SERIAL` 指向真机再跑")
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_bdd_before_step(request, feature, scenario, step, step_func):
     """Record where each step starts, so the slow ones can be named instead of guessed at.
@@ -368,9 +383,14 @@ def _names(label):
 
 @when(parsers.parse('在手机上点「{label}」'))
 def phone_tap(phone, label):
+    """先说清楚它找的是首页上的按钮：上一条场景可能把 App 停在映射页或连招页，
+    那时屏幕上有的是「清空全部」「L1+A」这些，报「找不到该文案」等于把「没回首页」
+    当成「文案改了」。所以找不到时先回首页再点一次，两次都不在才算真没有。"""
     if not phone.tap(*_names(label)):
-        pytest.fail("手机首页上找不到「%s」（界面没切到这一步，或者文案改了）：屏幕上现在有 %r"
-                    % (label, [t for t, _, _ in phone.screen()]))
+        phone.home()
+        if not phone.tap(*_names(label)):
+            pytest.fail("手机首页上找不到「%s」（界面没切到这一步，或者文案改了）：屏幕上现在有 %r"
+                        % (label, [t for t, _, _ in phone.screen()]))
 
 
 @then(parsers.parse('手机上出现「{label}」'))
@@ -978,31 +998,33 @@ def phone_page_is(phone, name):
 
 # ---------------------------------------------------------------------------
 # 映射页：整页是画出来的，uiautomator 拿回来的是上一页的树，所以这一页的判断只认 App 自己
-# 写下的 files/page.json（标签页、十二格、保存过没有）。点击只能给坐标——坐标按这一页的
-# 布局算（1080×2340）：第一个标签在 y=420，第 n 行在 665+153×(n-1)，弹层里四个一列、
-# 三个一行，第一格在 (148, 1567)、横竖各隔 257 / 124，「保存」在 (540, 1672)。
+# 写下的 files/page.json（标签页、十二格、保存过没有）。点击只能给坐标，于是坐标也由这一页
+# 自己报（`rowY` / `saveXy` / `keyXy` / `tabXy` / `macroRow` / `macroPick` / `wipeXy`）：
+# 1080×2340 的手机和 1080×2400 的模拟器差的就是这几行 y，写死一个就只在那一台上对。
 # ---------------------------------------------------------------------------
 
-MAP_TAB_XY = {"按钮映射": (287, 420), "连招": (838, 420)}
 MAP_TAB_NO = {"按钮映射": 0, "连招": 1}
-MAP_SAVE_XY = (540, 1656)
 MAP_KEYS = ["✕", "○", "△", "□", "L1", "R1", "L2", "R2",
             "L3", "R3", "START", "SELECT"]
 _MAP = {}
 
 
 def _map_row_xy(phone, n):
-    """The row's own number from `page.json`, falling back to the constant below.
+    """The row's own number from `page.json`.
 
-    The page reports where its rows sit because the phone changes height: it reads 1080x2340
-    after a resolution change and 1080x2400 before it, and every hard-coded y then points one
-    row off — a tap that lands on the row above looks exactly like "the mapping did not apply".
+    No fallback constant: the page reports where its rows sit because the window height moves
+    (1080x2340 on the phone, 1080x2400 on an AVD), and a hard-coded y then lands one row off — a
+    tap that hits the row above looks exactly like "the mapping did not apply".
     """
     rows = (phone.page_state() or {}).get("rowY") or ""
+    deadline = time.time() + 3
+    while time.time() < deadline and not rows:
+        time.sleep(0.2)
+        rows = (phone.page_state() or {}).get("rowY") or ""
     ys = [v for v in rows.split(",") if v.strip()]
-    if n - 1 < len(ys):
-        return 540, int(ys[n - 1])
-    return 540, 680 + 157 * (n - 1)
+    if len(ys) < n:
+        pytest.fail("映射页没报出第 %d 行的落点：page.json=%s" % (n, phone.page_state()))
+    return 540, int(ys[n - 1])
 
 
 def _map_key_xy(phone, i):
@@ -1017,7 +1039,8 @@ def _map_key_xy(phone, i):
     pairs = [p for p in got.split(",") if p.strip()]
     if len(pairs) >= 2 * (i + 1):
         return int(pairs[2 * i]), int(pairs[2 * i + 1])
-    return 177 + 248 * (i % 4), 1613 + 156 * (i // 4)
+    pytest.fail("按钮表没报出「%s」这一格的落点：page.json=%s"
+                % (MAP_KEYS[i], phone.page_state()))
 
 
 def _map_cells(phone):
@@ -1042,13 +1065,24 @@ def map_remember(phone):
 
 @when(parsers.parse('在映射页点第 {n:d} 行'))
 def map_tap_row(phone, n):
-    """只有前六行在一屏里；后面几行要滚动，滚动的坐标没实测过，用例就别写第七行。"""
+    """只有前六行在一屏里；后面几行要滚动，滚动的坐标没实测过，用例就别写第七行。
+
+    点完要确认按钮表真的弹起来了：这一页的弹层是画出来的，点空一下只表现为「弹层没来」，
+    而下一步找十二格的落点就会报「没报出落点」，读起来像探针坏了，其实是这一下没点上。
+    弹层开着时 `keyXy` 有值、关了就清空，所以它是这个判据。
+    """
     assert 1 <= n <= 6, "映射页一屏只露六行，用例只写 1–6 行"
     x, y = _map_row_xy(phone, n)
-    phone.tap_xy(x, y, settle=1.2)
-    if phone.page() != "MapActivity":
-        pytest.fail("点第 %d 行之后不在映射页了（这一下点到了别的东西）：现在是 %r"
-                    % (n, phone.page()))
+    for _ in (1, 2):
+        phone.tap_xy(x, y, settle=1.2)
+        if phone.page() != "MapActivity":
+            pytest.fail("点第 %d 行之后不在映射页了（这一下点到了别的东西）：现在是 %r"
+                        % (n, phone.page()))
+        if (phone.page_state() or {}).get("keyXy"):
+            return
+        time.sleep(0.5)
+    pytest.fail("点了第 %d 行两次，按钮表都没弹出来（keyXy 一直是空的）：page.json=%s"
+                % (n, phone.page_state()))
 
 
 @when(parsers.parse('在弹出的按钮表里点「{key}」'))
@@ -1088,9 +1122,28 @@ def map_unchanged(phone):
 
 
 def map_switch_tab(phone, tab):
-    xy = MAP_TAB_XY.get(tab)
-    assert xy, "映射页没有这个标签：%s" % tab
-    phone.tap_xy(*xy, settle=1.0)
+    """Tap a tab where the page says it is.
+
+    The tab bar sits at the top of a page whose height follows the window, so its y moves with the
+    device: this phone reports 1080x2340 and an AVD 1080x2400, and a hand-written y then lands on
+    nothing and the page stays on tab 0 — which reads exactly like "the combos page is broken".
+    """
+    want = MAP_TAB_NO[tab]
+    # The page reports twice: once when it is built (width still 0, so every point is empty) and
+    # again once layout has run. Reading the file in between gets the empty first write, which
+    # failed this step for a reason that had nothing to do with the app.
+    deadline = time.time() + 3
+    raw = ""
+    while time.time() < deadline:
+        raw = (phone.page_state() or {}).get("tabXy") or ""
+        if raw:
+            break
+        time.sleep(0.2)
+    spots = [p for p in raw.split(";") if "," in p]
+    if len(spots) <= want:
+        pytest.fail("映射页没报出「%s」标签的落点：page.json=%s" % (tab, phone.page_state()))
+    x, y = spots[want].split(",")
+    phone.tap_xy(int(x), int(y), settle=1.0)
 
 
 def map_tab_is(phone, tab):
@@ -1108,11 +1161,16 @@ def map_tab_is(phone, tab):
 
 @when("在映射页点「保存」")
 def map_tap_save(phone):
-    xy = (phone.page_state() or {}).get("saveXy") or ""
-    if "," in xy:
-        phone.tap_xy(int(xy.split(",")[0]), int(xy.split(",")[1]), settle=0.4)
-    else:
-        phone.tap_xy(*MAP_SAVE_XY, settle=0.4)
+    deadline = time.time() + 3
+    xy = ""
+    while time.time() < deadline:
+        xy = (phone.page_state() or {}).get("saveXy") or ""
+        if "," in xy:
+            break
+        time.sleep(0.2)
+    if "," not in xy:
+        pytest.fail("映射页没报出「保存」的落点：page.json=%s" % (phone.page_state(),))
+    phone.tap_xy(int(xy.split(",")[0]), int(xy.split(",")[1]), settle=0.4)
 
 
 @then("手机报的保存标记亮过")
@@ -1513,14 +1571,278 @@ def phone_has_physical(phone):
                 "先在手机上接一支手柄再跑这一条")
 
 
+@given("确保首页没有虚拟手柄")
 @when("确保首页没有虚拟手柄")
 @then("确保首页没有虚拟手柄")
 def phone_no_virtual(phone):
     """加一张之前先收掉残留的那张。上一次手工操作或上一轮用例可能留着一张虚拟手柄卡，
-    按钮那时已经是「－ 虚拟手柄」，点「＋」无从谈起——那是上一轮的状态，不是这一轮的结论。"""
+    按钮那时已经是「－ 虚拟手柄」，点「＋」无从谈起——那是上一轮的状态，不是这一轮的结论。
+
+    先回首页再找按钮：上一条场景可能把 App 停在映射页或设置页，那时屏幕上根本没有这个按钮，
+    报「找不到」会把「没回首页」读成「文案改了」。
+    """
+    phone.home()
     if not phone.has(*_names("－ 虚拟手柄")):
         return
     phone_tap(phone, "－ 虚拟手柄")
     if not phone.wait(*_names("＋ 虚拟手柄"), timeout=8):
         pytest.fail("收残留的虚拟手柄失败，按钮没变回「＋」：现在有 %r"
                     % [t for t, _, _ in phone.screen()])
+
+
+# ---------- 实体手柄的热插拔：bench 造一只内核级手柄，插拔都成一个可以重来的动作 ----------
+#
+# A real pad's cable cannot be pulled by a test, and the phone's own input layer is the thing under
+# test — so the pad has to appear as a device the system itself reports. `pads.lab()` attaches a
+# `/dev/uinput` device with a DS4's vendor and product ids, and Android then classifies it exactly
+# as it classifies a Bluetooth one. The bench only exists on an AVD (it needs root); elsewhere the
+# step skips with that reason rather than pretending the product has no hot-plug path.
+
+BENCH_MODEL = {"ds4": "ds4", "xbox": "xbox"}
+
+
+@given("手柄 bench 已就绪", target_fixture="bench")
+def pad_bench(phone):
+    import pads
+    try:
+        lab = pads.lab(D.phone_serial())
+    except pads.Absent as e:
+        pytest.skip("手柄 bench 不在场：%s（它要 root 与 /dev/uinput，只有 AVD 备得出来）" % e)
+    lab.open_slots = {}
+    # Start from an empty bench. A previous run, or a person poking at the tool, can leave a pad
+    # attached for as long as the bench's process lives — and then "the card went away" fails on a
+    # card that was never this scenario's.
+    lab.close()
+    end = time.time() + 10
+    while time.time() < end and _phys_cards(phone):
+        time.sleep(0.4)
+    try:
+        yield lab
+    finally:
+        try:
+            lab.close()
+        except Exception:
+            # A bench that cannot clean up must not turn the scenario's own verdict into this one.
+            pass
+        # Stop the bench itself. On a 2 GB AVD its four uinput devices and its screen are enough to
+        # get `uiautomator` killed ("Killed", empty output, no hierarchy), and then every later
+        # scenario fails in the dump instead of in the product. The pads die with the process, which
+        # is what the bench is designed for.
+        D.adb(D.phone_serial(), "shell", "am force-stop com.jamlee.simpad")
+
+
+def _bench_slot(bench, n):
+    return bench.open_slots.get(n)
+
+
+def _refocus(phone):
+    """Put DSiPad back in front after the bench acted.
+
+    `pads.Lab` opens the bench's own screen and leaves it there — it has to, because a uinput device
+    lives exactly as long as the process that made it. Every read after an attach therefore used to
+    see the bench: two pads were "on screen", none of them DSiPad's cards, and the scenario failed
+    on the tool instead of on the product.
+    """
+    if not phone.in_front():
+        phone.to_front()
+    if not phone.in_front():
+        pytest.fail("bench 动过之后 DSiPad 抢不回前台：后面读到的都是 bench 的界面")
+
+
+def _bench_attach(phone, bench, n, kind):
+    if kind not in BENCH_MODEL:
+        pytest.fail("bench 只认 ds4 / xbox 两种手柄，收到 %r" % kind)
+    bench.send("attach %d %s" % (n, kind))
+    bench.open_slots[n] = kind
+    _refocus(phone)
+
+
+@when(parsers.parse('bench 上插一只「{kind}」手柄'))
+def bench_attach_first(phone, bench, kind):
+    """First free slot, so the same line reads the same before and after a detach."""
+    free = [n for n in (1, 2, 3, 4) if n not in bench.open_slots]
+    if not free:
+        pytest.fail("bench 四个槽都用完了，没有空位可插")
+    _bench_attach(phone, bench, free[0], kind)
+
+
+@when(parsers.parse('bench 上在第 {n:d} 槽插一只「{kind}」手柄'))
+def bench_attach_at(phone, bench, n, kind):
+    _bench_attach(phone, bench, n, kind)
+
+
+@when("bench 上把它拔掉")
+def bench_detach_last(phone, bench):
+    if not bench.open_slots:
+        pytest.fail("bench 上一个槽都没插，没有东西可拔")
+    n = max(bench.open_slots)
+    bench.send("detach %d" % n)
+    bench.open_slots.pop(n, None)
+    _refocus(phone)
+
+
+@when(parsers.parse("bench 上把第 {n:d} 槽拔掉"))
+def bench_detach_at(phone, bench, n):
+    bench.send("detach %d" % n)
+    bench.open_slots.pop(n, None)
+    _refocus(phone)
+
+
+def _phys_ports(phone):
+    """The slot chip of every physical-pad card, in card order (top card first).
+
+    Read off the screen, not from `own<n>`: the prefs table only gets written when a pad is bound,
+    and a pad that is merely present occupies a chip on its card without one. Pairing each chip with
+    the card it sits on is what makes "which pad is P2" answerable with two pads on screen — the
+    chips alone are just four glyphs somewhere in the list.
+    """
+    texts = phone.screen()
+    cards = [(y, t) for t, _, y in texts if t in ("实体手柄",)]
+    chips = [(y, t) for t, _, y in texts if t in ("P1", "P2", "P3", "P4")]
+    ports = []
+    for cy, _ in sorted(cards):
+        near = [(abs(y - cy), t) for y, t in chips if abs(y - cy) < 400]
+        ports.append(min(near)[1] if near else "")
+    return ports
+
+
+def _port_of(phone, n):
+    """Who owns slot n, as the app recorded it: "" (nobody), "phys:hw:<id>" or "virt"."""
+    return phone.prefs("own%d" % (n - 1))
+
+
+def _phys_cards(phone):
+    return [t for t, _, _ in phone.screen()].count("实体手柄")
+
+
+@then("首页上出现一只实体手柄的卡片")
+@then("首页上又出现实体手柄的卡片")
+def phone_shows_phys_card(phone):
+    if not phone.wait("实体手柄", timeout=10):
+        pytest.fail("bench 插上手柄了，首页却没有实体手柄卡：现在有 %r"
+                    % [t for t, _, _ in phone.screen()])
+
+
+@then("首页上没有实体手柄的卡片")
+def phone_hides_phys_card(phone):
+    """Gone, and stays gone: the card is drawn from the device list, so a slow redraw is not the
+    same claim as a card that comes back."""
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        if _phys_cards(phone) == 0:
+            return
+        time.sleep(0.4)
+    pytest.fail("手柄拔掉了，首页还挂着实体手柄卡：现在有 %r"
+                % [t for t, _, _ in phone.screen()])
+
+
+@then("手机上写着「还没有手柄」")
+def phone_says_no_pad(phone):
+    if not phone.wait("还没有手柄", timeout=10):
+        pytest.fail("拔掉手柄后首页没有那句空态提示：现在有 %r"
+                    % [t for t, _, _ in phone.screen()])
+
+
+@then(parsers.parse("首页上有{count}只实体手柄的卡片"))
+def phone_counts_phys(phone, count):
+    want = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4}.get(count)
+    if want is None:
+        pytest.fail("这条只认一到四只，收到 %r" % count)
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        if _phys_cards(phone) == want:
+            return
+        time.sleep(0.4)
+    pytest.fail("首页上有 %d 只实体手柄卡，应该是 %d：现在有 %r"
+                % (_phys_cards(phone), want, [t for t, _, _ in phone.screen()]))
+
+
+@then("首页上只有一只实体手柄的卡片")
+def phone_counts_one_phys(phone):
+    phone_counts_phys(phone, "一")
+
+
+@then(parsers.parse("这只手柄占着 {port}"))
+@then(parsers.parse("这只手柄仍占着 {port}"))
+def pad_owns_port(phone, port):
+    """The top card's chip reads `port`."""
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        ports = _phys_ports(phone)
+        if ports and ports[0] == port:
+            return
+        time.sleep(0.4)
+    pytest.fail("最上面那张实体手柄卡的位号不是 %s，现在读 %r" % (port, _phys_ports(phone)))
+
+
+@then(parsers.parse("剩下的这只占着 {port}"))
+def rest_owns_port(phone, port):
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        ports = _phys_ports(phone)
+        if ports == [port]:
+            return
+        time.sleep(0.4)
+    pytest.fail("剩下那张实体手柄卡的位号不是 %s，现在读 %r" % (port, _phys_ports(phone)))
+
+
+# 位号不是写死的：一个空的位号给谁，取决于插上那一刻哪几位空着——虚拟手柄在家时就占着 P1，
+# 于是第一只实体手柄拿到 P2。场景要守的是「同一个手柄的位号不因别人的插拔而变」，不是某个数字。
+_PHYS = {"one": "", "two": []}
+
+
+@when("记下这只手柄占着哪一位")
+@then("记下这只手柄占着哪一位")
+def pad_port_remember(phone):
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        ports = [p for p in _phys_ports(phone) if p]
+        if ports:
+            _PHYS["one"] = ports[0]
+            return
+        time.sleep(0.4)
+    pytest.fail("卡片上读不到位号，记不下：现在有 %r" % [t for t, _, _ in phone.screen()])
+
+
+@then("这只手柄占着刚才记下的那一位")
+def pad_keeps_remembered_port(phone):
+    want = _PHYS["one"]
+    if not want:
+        pytest.fail("没有记下位号（上一步没跑到）")
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        ports = [p for p in _phys_ports(phone) if p]
+        if ports and ports[0] == want:
+            return
+        time.sleep(0.4)
+    pytest.fail("插回来的手柄不在 %s 了，现在读 %r：拔一根线把整排位号重排了"
+                % (want, _phys_ports(phone)))
+
+
+@when("记下两张实体手柄卡各占哪一位")
+@then("记下两张实体手柄卡各占哪一位")
+def two_ports_remember(phone):
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        ports = [p for p in _phys_ports(phone) if p]
+        if len(ports) >= 2:
+            _PHYS["two"] = ports
+            return
+        time.sleep(0.4)
+    pytest.fail("两张卡上读不全位号，记不下：现在有 %r" % _phys_ports(phone))
+
+
+@then("剩下的这只还在刚才那一位")
+def rest_keeps_its_port(phone):
+    before = _PHYS["two"]
+    if len(before) < 2:
+        pytest.fail("没有记下两张卡的位号（上一步没跑到）")
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        now = [p for p in _phys_ports(phone) if p]
+        if len(now) == len(before) - 1 and set(now) <= set(before):
+            return
+        time.sleep(0.4)
+    pytest.fail("拔掉一只之后剩下的位号从 %r 变成了 %r：一次拔线把整排卡片重排了"
+                % (before, _phys_ports(phone)))
+

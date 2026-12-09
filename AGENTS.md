@@ -61,6 +61,10 @@ python test\mutate.py --check --only 2
 python test\gen_proto.py
 ```
 
+One gate at a time: runs share `out\test-results`, so `gate.py` takes `out\gate.lock` and exits 3,
+naming the pid in `out\gate.pid`, while another run holds it. The OS releases the lock when the
+process dies, so a killed run leaves nothing to clean up.
+
 | Level | Runs | Time |
 |---|---|---|
 | `pre-commit` | static checks, compile, unit and behaviour cases | ~1 min |
@@ -83,7 +87,9 @@ locked iPad suspends the app, so every theme scenario skips.
   — the activity's window while it is in front, and `PadAccessibilityService` when it is not. A
   reinstall drops the registration, and the failure looks like a code bug: the card says online
   (the heartbeat keeps going) while every button does nothing. No `adb` command can set it on
-  ColorOS; it is a switch a person flips.
+  ColorOS; it is a switch a person flips. An AVD allows it, and `test/preflight.py` and the BDD
+  `ready()` step set it there — that is a reason to develop on an AVD, not a difference in product
+  behaviour.
 - Language: `lang` is `auto` or `zh` in `shared_prefs/ds4ipad.xml`.
 - iPad: unlocked, *Settings → Display & Brightness → Auto-Lock → Never*.
 
@@ -157,6 +163,7 @@ own boundary (see "Report"), decided by what it needs to run.
 | small | settings on the iPad alone: the gear opens the page, the language segment rebuilds and persists | `test/bdd/features/settings_local.feature` |
 | small | settings on the iPad alone: the relay switch survives a round trip, "clear" drops the event stream to zero, "close" really closes | `test/bdd/features/settings_more.feature` |
 | small | the phone's own screen: the port dialog lists P1–P4 and applies a pick, the blackout layer blocks taps and exits on a 2 s hold, the skin page repaints and goes back to default, a virtual pad comes and goes, the settings page and its log page open and return, the mapping page switches tabs and saves (or drops) an edit, a card closes and is restored, tapping a card promotes it | `test/bdd/features/phone_ui.feature` |
+| small | the phone's card list across a cable: a pad appears with a slot chip, its card and chip go when it is detached, a second pad keeps its own slot | `test/bdd/features/pad_hotplug.feature` over `android/simpad` |
 | medium | module behaviour with the transport faked: report cadence, frame cadence, "nothing sent when unbound" | `android/test/HelloBeaconTest.java`, `FrameCadenceTest.java` |
 | medium | two machines: the theme reaches the phone, a cold-started or restarted end is re-adopted through HELLO, a pick made in the background is caught up | `test/bdd/features/theme_cross.feature` |
 | medium | two machines: a card turns grey when the phone app dies, lights up again when it is back, and only an already-offline card can be thrown away with its ✕ | `test/bdd/features/devices_cross.feature` |
@@ -262,17 +269,32 @@ The AVDs on the lab machine are a device the suite can borrow instead of waiting
 address lives in `AGENTS.local.md` as `emulator.url`; with no address the lab counts as absent and
 those cases skip.
 
+Which machine a run picks is a fixed order: a local AVD, then the phone, then the lab AVDs.
+`ANDROID_SERIAL` overrides it. The order is about cost, not about what is real — an AVD resets in a
+minute and lets the accessibility switch be set from `adb`, while the phone's install path is a
+person tapping a ROM screen. Mapping, combos and packets are developed on the AVD; the phone keeps
+the release verdict.
+
+**An AVD stays off the LAN.** It carries the same saved iPad address the phone has and reaches
+`192.168.31.x` through `eth0` (the qemu NAT), so a scenario running there sends `HELLO`, `THEME` and
+`GONE` to the real iPad and restarts its app — while a person is using it. `python test\uipad.py
+prep` therefore switches Wi-Fi and data off and turns airplane mode on; `adb` is unaffected, because
+it travels the qemu pipe and not the emulator's network stack. Every case an AVD is allowed to run
+reads the app's own probe or the screen's texts, and neither needs a socket. A scenario that needs
+the network carries `pytest.mark.real` and is refused on an emulator by the BDD `autouse` fixture,
+which is the second guard: the first can be undone by launching the emulator by hand.
+
+- `test/device_ui.py` accepts an AVD: it installs with `adb install -r -t` there instead of the
+  file-manager path (no ROM gate to survive), and runs the cases unchanged. A red pixel case on an
+  AVD is not a product defect — the immersive insets, the pull gesture and the post-install
+  accessibility prompt do not read like the phone's. The mapping, combo and packet cases are
+  trustworthy there because they assert on `page.json` / `vpad.json`, not on pixels.
 - The UI cases are the instrumentation suite, run on that device with
   `:app:connectedDebugAndroidTest`. Gradle installs both APKs itself, so the ColorOS install
   workaround is not involved.
 - A fresh AVD is en-US and the UI cases assert Chinese text: `persist.sys.locale` must be `zh-CN`,
   or eighteen cases go red for a reason that has nothing to do with the code.
-- `device_ui.py` stays phone-only. Its tap targets are one ROM's screens, and an emulator is not
-  that ROM. The suite says so and exits 2.
-- A full run on the lab AVDs never comes out clean, and the misses cluster: the accessibility
-  prompt covers the first screen after a reinstall, the immersive insets do not read like the
-  phone's, and the pull gesture does not arm reliably. Treat the lab as a smoke and version
-  sweep, not as the release verdict — that stays with the phone.
+- The lab AVDs are a smoke and version sweep, not the release verdict — that stays with the phone.
 
 ## Simulated pads
 
@@ -324,8 +346,15 @@ with pads.lab().slot("ds4", 1) as pad:
 - A device is found by vendor and product, not by input id: the id shifts between boots.
 - Classify first. A device that is present but reported as `KEYBOARD` is a wrong layout, and every
   later assertion fails for a reason that has nothing to do with the code under test.
-- `test/test_uipad.py` is the worked example (five cases). It is a bench tool's own suite, not part
+- `test/test_uipad.py` is the worked example (six cases). It is a bench tool's own suite, not part
   of the gate: run it by hand like the app's own unit cases.
+
+The bench is also how hot-plug is tested on the product side: attaching and detaching a slot makes
+a device appear and disappear exactly as a cable does, and `test/bdd/features/pad_hotplug.feature`
+reads the home screen across it. A pad lives as long as the bench's process, so `pads.Lab` opens
+the bench's own screen — a scenario has to put DSiPad back in front before reading the screen, and
+the fixture detaches every slot first so a leftover pad cannot make "the card went away" pass for
+the wrong reason.
 
 ```
 .\gradlew.bat :simpad:testDebugUnitTest              # the key tables against the golden file

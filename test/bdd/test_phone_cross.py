@@ -7,4 +7,7 @@ from pytest_bdd import scenarios
 
 scenarios("features/phone_cross.feature")
 
-pytestmark = pytest.mark.medium
+pytestmark = [pytest.mark.medium,
+              # `real`: "reset, then scan" is 254 UDP broadcasts on the phone's own interface.
+              # An emulator's NAT drops them, so this verdict may only come from a handset.
+              pytest.mark.real]

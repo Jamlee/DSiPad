@@ -5,14 +5,6 @@
       "value": 9000,
       "who": "安卓 → iPad 数据口：dsipadd 收帧，App 的 PadBus 也 bind 这个口应答探针、接 FORGET"
     },
-    "VIRTUAL": {
-      "value": 9001,
-      "who": "虚拟手柄（iPad 侧）"
-    },
-    "RELAY": {
-      "value": 9002,
-      "who": "中继 relay（iPad 侧）"
-    },
     "RDMFI": {
       "value": 9003,
       "who": "rdmfi 收帧口 + dsipadd 推 RTT 的目标口（本机回环）"

@@ -128,7 +128,12 @@ class Lab:
         raise Absent("%s 的进程起不来（屏幕被别的应用占了？）" % PKG)
 
     def pid(self):
-        return self.sh("pidof " + PKG).strip()
+        """`""` when it is not running. `pidof` exits 1 for "no such process", which is an answer,
+        not a failure: the retry loop above asks before the app has had time to come up."""
+        try:
+            return self.sh("pidof " + PKG).strip()
+        except RuntimeError:
+            return ""
 
     def sh(self, cmd, want=None):
         return _run([adb(), "-s", self.serial, "shell", cmd], want=want)

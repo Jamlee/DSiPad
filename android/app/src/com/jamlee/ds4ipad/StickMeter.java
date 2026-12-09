@@ -7,13 +7,15 @@ import android.graphics.PathEffect;
 import android.graphics.RectF;
 import android.view.View;
 
+import com.jamlee.ds4ipad.core.Stick8;
 import com.jamlee.ds4ipad.core.StickMath;
 
 /**
  * Live stick readout for the mapping screen, traced from the proposal's 120x120 SVG.
  *
- * Ring colour is the only state that matters while mapping: inside the dead zone the knob is drawn
- * in warn, outside in good, so a drifting stick is visible without reading numbers.
+ * The ring is the one thing worth looking at while mapping: it takes the colour of what the phone
+ * is about to send — good when a direction comes out of {@link Stick8}, warn when nothing does.
+ * Reading a direction off this is reading the wire, not an approximation of it.
  */
 public class StickMeter extends View {
 
@@ -23,9 +25,10 @@ public class StickMeter extends View {
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint knob = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final float[] dir = new float[2];
 
     private float x, y;
-    private boolean dead = true;
+    private boolean neutral = true;
 
     public StickMeter(Context c) {
         super(c);
@@ -37,11 +40,12 @@ public class StickMeter extends View {
         knob.setStyle(Paint.Style.FILL);
     }
 
-    /** @param deadZone in the same -1…1 units as the axes, from the saved dead zone setting */
-    public void set(float x, float y, float deadZone) {
+    /** @param x @param y in the same -1…1 units as the axes */
+    public void set(float x, float y) {
         this.x = StickMath.clampUnit(x);
         this.y = StickMath.clampUnit(y);
-        dead = StickMath.insideDeadZone(this.x, this.y, deadZone);
+        Stick8.map(this.x, this.y, dir);
+        neutral = dir[0] == 0f && dir[1] == 0f;
         invalidate();          /* cheap view: repaint on every sample, no diffing */
     }
 
@@ -67,7 +71,7 @@ public class StickMeter extends View {
         cv.drawCircle(60, 60, 35, line);
         line.setPathEffect((PathEffect) null);
 
-        ring.setColor(dead ? Ui.WARN : Ui.GOOD);
+        ring.setColor(neutral ? Ui.WARN : Ui.GOOD);
         cv.drawCircle(60, 60, 19, ring);
 
         line.setColor(Ui.LINE);

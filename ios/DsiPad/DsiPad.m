@@ -360,7 +360,6 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
                     gDevices[key] = info;
                 }
                 info[@"last"] = [NSDate date];
-                info[@"src"] = @"9002";
                 if (sport) info[@"sport"] = @(sport);
                 int cur = [info[@"n"] intValue];
                 info[@"n"] = @(cnt > cur ? cnt : cur + 1);
@@ -713,7 +712,6 @@ static void startListener(void) {
     static BOOL started = NO;
     if (started) return;
     started = YES;
-    /* 9001 是虚拟手柄的实际目标，App 独占；relay 改到 9002 收转发 */
     /* 设备数据统一由后台守护进程 dsipadd 收（9000），它再镜像一份到 9009 给界面；
        DsiPad 自己不再占 9000，也不再转发——它被系统挂起也不影响手柄 */
     int ports[] = {PORT_APP};
@@ -2291,8 +2289,10 @@ static UIImage *DSIGearIcon(CGFloat size) {
     /* 打开 RetroArch 不再放按钮：手柄上的 PS / Xbox 键就是那个开关，
        摆一个大按钮反而让人以为非点不可。这里只留一行说明，RA 没跑时也不必先点一下 */
     self.raHint = [[UILabel alloc] initWithFrame:CGRectMake(24, self.view.bounds.size.height - 76, w - 48, 56)];
-    self.raHint.text = T(@"PS / XBOX 键打开 RetroArch；再按一次回到这里",
-                         @"PS / XBOX button opens RetroArch; press again to come back");
+    /* The app opened is chosen on the phone (Cfg.openTarget), so this line cannot name it;
+       naming RetroArch made the picker look broken to anyone who had picked PPSSPP. */
+    self.raHint.text = T(@"PS / XBOX 键打开所选应用；再按一次回到这里",
+                         @"PS / XBOX button opens the chosen app; press again to come back");
     self.raHint.textAlignment = NSTextAlignmentCenter;
     self.raHint.numberOfLines = 2;
     self.raHint.font = [UIFont fontWithName:@"Menlo" size:12] ?: [UIFont systemFontOfSize:12];

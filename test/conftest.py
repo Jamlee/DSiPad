@@ -67,6 +67,13 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "small: one machine settles the verdict")
     config.addinivalue_line("markers", "medium: needs the phone too")
     config.addinivalue_line("markers", "phone: drives the phone's own screen")
+    # What a case needs, said as where it may run. `avd` is a case whose verdict comes from the
+    # app's own probe or from the screen's texts, so an emulator settles it as well as a handset
+    # does; `bench` needs a rootable kernel, which only the pad bench on an AVD provides; `real`
+    # needs the LAN itself — the scan fires 254 UDP broadcasts and an emulator's NAT drops them.
+    config.addinivalue_line("markers", "avd: an emulator settles this as well as a handset")
+    config.addinivalue_line("markers", "bench: needs `android/simpad`, so a rootable AVD")
+    config.addinivalue_line("markers", "real: needs a handset on the LAN; an emulator cannot")
 
 
 def _values(item, name):

@@ -9,10 +9,6 @@ public final class Proto {
 
     /** 安卓 → iPad 数据口：dsipadd 收帧，App 的 PadBus 也 bind 这个口应答探针、接 FORGET */
     public static final int PORT_DATA = 9000;
-    /** 虚拟手柄（iPad 侧） */
-    public static final int PORT_VIRTUAL = 9001;
-    /** 中继 relay（iPad 侧） */
-    public static final int PORT_RELAY = 9002;
     /** rdmfi 收帧口 + dsipadd 推 RTT 的目标口（本机回环） */
     public static final int PORT_RDMFI = 9003;
     /** dsipadd 镜像给 DsiPad App 的入口，安卓换主题也走这里 */

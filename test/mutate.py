@@ -86,7 +86,11 @@ MUTATIONS = [
         "find": "byte[] out = macro.getBytes(\"UTF-8\");",
         "replace": "if (macro != null) throw new IllegalStateException(\"mutation\");\n"
                    "                byte[] out = macro.getBytes(\"UTF-8\");",
-        "test": ("device", "PadMacroPressTest"),
+        # 只点名这一条方法，不跑整个类：另一条「按住 L1 再点面键」要把两根手指注入画布，
+        # emulator 上第二根会被窗口管理器拒（投递 false、画布一个 touch 都收不到），跟缺陷无关。
+        # 这一条走的是「回调 → MTRIG 离开手机」那一段，正是这个缺陷藏在的地方，两台机器上都成立。
+        "test": ("device", "com.jamlee.ds4ipad.ui.PadMacroPressTest"
+                            "#收到连招回调就要按这张卡自己的位号发出去"),
         "why": "这条缺陷 2026-12-09 真发生过：UI 线程 send 抛异常、catch 里只写一行日志，"
                "页面正常、卡片绿色、游戏里不出招。PadMacroPressTest 必须红——它断言的是"
                "「有一个 MTRIG 包离开手机」，不是「页面显示已绑」",
@@ -192,6 +196,12 @@ def main():
             finally:
                 path.write_text(original, encoding="utf-8", newline="")
             green_rc, green_out = run(m["test"])
+            if green_rc != 0 and not any(k in green_out for k in ("passed", "failed")):
+                # 这一次根本没跑起来：pytest 一行统计都没打印，说明进程死在收包之前 —— Mac 的
+                # SSH 隧道掉一下、AVD 的 UiAutomation 没连上，都长这个样子。判成「还原后还是红」
+                # 会把人指到用例上去，而那边什么也没错。再跑一次，仍是空才报。
+                print("   %s：还原那次没跑起来（一行统计都没有），再跑一次" % m["name"])
+                green_rc, green_out = run(m["test"])
             if m["test"][0] in ("ipad", "device") and red_rc == 2 and (
                     " skipped" in red_out or "neither a pass nor a failure" in red_out):
                 print("[skip] %s —— 这一条要真机/Mac 在场，本轮没做（不算通过）" % m["name"])
@@ -204,8 +214,9 @@ def main():
             elif green_rc != 0:
                 bad.append("%s：还原之后用例仍然红" % m["name"])
                 print("[FAIL] %s —— 还原后还是红的" % m["name"])
-                for line in [l for l in green_out.splitlines()
-                             if any(k in l for k in ("error:", "FAILED", "tests completed", "cannot find"))][-4:]:
+                lines = [l for l in green_out.splitlines()
+                         if any(k in l for k in ("error:", "FAILED", "tests completed", "cannot find"))]
+                for line in (lines or [l for l in green_out.strip().splitlines() if l.strip()])[-4:]:
                     print("       " + line.strip()[:160])
             else:
                 print("[ ok ] %s —— 放回缺陷变红，还原变绿" % m["name"])

@@ -98,15 +98,29 @@ def adb(serial, *args, timeout=60):
 
 
 def phone_serial():
-    """The real handset: an emulator on the same adb server would fail on the network, not the app."""
+    """The Android machine under test: a local AVD if one is up, else the handset.
+
+    Order is the project's: AVD, then phone, then the lab AVDs. An AVD costs a minute to reset
+    and answers `adb root`, while the handset's install path is a person tapping a ROM screen —
+    so a scenario that has to be edited and run again belongs on the AVD. A cross-machine
+    scenario is not slower there: the AVD reaches the iPad over the same LAN the phone uses.
+    """
     if not Path(ADB).exists():
         pytest.skip("找不到 adb：%s" % ADB)
     r = subprocess.run([ADB, "devices"], capture_output=True, text=True)
     serials = [l.split("\t")[0].strip() for l in (r.stdout or "").splitlines()
                if l.strip().endswith("device") and "\t" in l]
-    want = (CFG.get("phone") or {}).get("serial")
+    # `ANDROID_SERIAL` first: it is the one way to point a run at a machine, and honouring the
+    # config over it meant `ANDROID_SERIAL=emulator-5554` still drove the handset — which is how a
+    # bench step ended up on a phone that cannot create pads.
+    want = (os.environ.get("ANDROID_SERIAL") or (CFG.get("phone") or {}).get("serial") or "").strip()
     if want and want in serials:
         return want
+    if not serials:
+        pytest.skip("adb 里没有设备")
+    avds = [s for s in serials if is_avd(s)]
+    if avds:
+        return avds[0]
     for serial in serials:
         model = adb(serial, "shell", "getprop", "ro.product.model").strip()
         if model.startswith("sdk_") or "emulator" in model.lower():
@@ -115,9 +129,44 @@ def phone_serial():
     pytest.skip("adb 里没有真机（只有：%s）" % (", ".join(serials) or "无"))
 
 
+def is_avd(serial):
+    """Whether this serial is an emulator, asked of the device rather than of its name."""
+    return (adb(serial, "shell", "getprop", "ro.kernel.qemu").strip() == "1"
+            or adb(serial, "shell", "getprop", "ro.build.characteristics").strip().lower()
+            == "emulator")
+
+
+def enable_accessibility(serial):
+    """Turn the app's accessibility service on from adb; True when it is on afterwards.
+
+    Only an AVD answers this: `settings put secure` needs WRITE_SECURE_SETTINGS, which the shell
+    uid has on an AVD with `adb root` and never has on this ColorOS build. Doing it here is the
+    point of running on an AVD at all — every install and every force-stop clears the switch,
+    and on the phone only a person can put it back.
+    """
+    pkg = "com.jamlee.ds4ipad"
+    svc = "%s/%s.PadAccessibilityService" % (pkg, pkg)
+    adb(serial, "shell", "settings", "put", "secure", "enabled_accessibility_services", svc)
+    adb(serial, "shell", "settings", "put", "secure", "accessibility_enabled", "1")
+    got = adb(serial, "shell", "settings", "get", "secure", "enabled_accessibility_services")
+    return "PadAccessibilityService" in got
+
+
 def phone_focused(serial):
-    out = adb(serial, "shell", "dumpsys window | grep mCurrentFocus")
-    return "com.jamlee.ds4ipad" in out
+    """Is our app in front?
+
+    `mCurrentFocus` alone answers no whenever something narrow holds focus over our window — the
+    IME after a tap into a field, the status bar while a notification lands, the ROM's own dialog.
+    The app is still the resumed activity in all of those, and being the resumed activity is what
+    the scenarios need, so the second source is asked before saying the app cannot be raised. That
+    wrong answer used to cost a scenario: it skipped as "the app cannot be brought to the front"
+    while a screenshot showed it in front.
+    """
+    out = adb(serial, "shell", "dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'")
+    if "com.jamlee.ds4ipad" in (out or ""):
+        return True
+    top = adb(serial, "shell", "dumpsys activity activities | grep topResumedActivity")
+    return "com.jamlee.ds4ipad" in (top or "")
 
 
 def theme_bg(key):

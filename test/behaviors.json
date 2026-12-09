@@ -30,7 +30,7 @@
     "STICK": {
       "family": "输入",
       "title": "摇杆",
-      "definition": "八方向、22.5° 边界、0.35 死区、不出模拟量"
+      "definition": "八方向、22.5° 边界、不出模拟量"
     },
     "KEY": {
       "family": "输入",
@@ -175,7 +175,7 @@
     },
     {
       "id": "STICK-01",
-      "name": "摇杆八向：方向判定、死区、无模拟量",
+      "name": "摇杆八向：方向判定、无模拟量",
       "level": "P0",
       "keys": [
         "摇杆"
@@ -365,6 +365,17 @@
       "level": "P1",
       "keys": [
         "手机首页上的位号和熄屏"
+      ],
+      "decision": "test",
+      "why": "",
+      "stage": "pre-release"
+    },
+    {
+      "id": "CARDS-02",
+      "name": "实体手柄热插拔：插上出卡、拔掉收卡、另一只不动",
+      "level": "P1",
+      "keys": [
+        "实体手柄的热插拔"
       ],
       "decision": "test",
       "why": "",

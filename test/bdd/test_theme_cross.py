@@ -8,4 +8,8 @@ from pytest_bdd import scenarios
 
 scenarios("features/theme_cross.feature")
 
-pytestmark = pytest.mark.medium
+pytestmark = [pytest.mark.medium,
+              # Two machines on the same LAN. An emulator reaches the iPad for a unicast packet,
+              # but its NAT drops the broadcast a freshly started end depends on, so a red there
+              # would blame the code for the network. Run it on the handset.
+              pytest.mark.real]

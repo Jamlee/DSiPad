@@ -131,7 +131,7 @@ def main():
                 half.append((f.relative_to(ROOT).as_posix(), line, name, kind, reads, writes, text))
 
     OUT.mkdir(parents=True, exist_ok=True)
-    # 一种行格式，不留空行和注释：下游（gate 的「覆盖口径」）按「路径:行号 起头」数行，
+    # 一种行格式，不留空行和注释：`--check` 与读它的人数行都按「路径:行号 起头」认，
     # 加一行说明文字就会被当成一个成员算进去。
     body = ["file:line name kind reads writes flag", ""]
     for path, line, name, kind, reads, writes, text in rows:

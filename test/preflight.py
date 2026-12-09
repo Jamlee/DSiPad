@@ -50,24 +50,34 @@ def _sh(cmd, timeout=20):
 
 
 def phone_serial(cfg):
-    """One attached phone, or None. Two transports (USB and TCP) mean the same handset.
+    """One attached machine, or None. Two transports (USB and TCP) mean the same handset.
 
-    An AVD from the lab can be sitting on the same adb server — it happened 2026-12-09, when this
-    function described emulator-5554 (whose accessibility switch is off and whose language is
-    en-US) instead of the handset on the desk, and the report sent a person to fix the wrong
-    machine. `ANDROID_SERIAL` or `phone.serial` in AGENTS.local.md decides; emulators only count
-    when one of those names one.
+    Order is the project's: a local AVD first, then the handset. An AVD is the machine a mapping
+    or macro change is developed on — it resets in a minute and allows the accessibility switch to
+    be set from adb — so naming the handset first sent a person to fix the wrong machine on
+    2026-12-09, when emulator-5554 sat on the same adb server. `ANDROID_SERIAL` or `phone.serial`
+    in AGENTS.local.md still decides when one of them names a serial.
     """
     want = (os.environ.get("ANDROID_SERIAL") or (cfg.get("phone") or {}).get("serial") or "").strip()
     out = _sh([_adb(cfg), "devices"])
     serials = [l.split("\t")[0] for l in out.splitlines()[1:] if "\tdevice" in l]
     if want:
         return want if want in serials else None
+    avds = [s for s in serials if is_avd(cfg, s)]
+    if avds:
+        return avds[0]
     phones = [s for s in serials if not s.startswith("emulator-")]
     if not phones:
         return None
     usb = [s for s in phones if ":" not in s]
     return usb[0] if usb else phones[0]
+
+
+def is_avd(cfg, serial):
+    """Whether this serial is an emulator, asked of the device rather than of its name."""
+    qemu = _sh([_adb(cfg), "-s", serial, "shell", "getprop", "ro.kernel.qemu"]).strip()
+    chars = _sh([_adb(cfg), "-s", serial, "shell", "getprop", "ro.build.characteristics"]).strip()
+    return qemu == "1" or chars.lower() == "emulator"
 
 
 def check_phone(cfg, serial):
@@ -77,19 +87,24 @@ def check_phone(cfg, serial):
         items.append((ABSENT, "手机", "没连上：插 USB，或 adb connect <手机地址>:5555"))
         return items
     items.append((OK, "手机", "在 adb 上：%s" % serial))
+    avd = is_avd(cfg, serial)
 
     power = _sh([_adb(cfg), "-s", serial, "shell", "dumpsys power"])
     awake = "mWakefulness=Awake" in power
     items.append((OK if awake else TODO, "手机 · 屏幕",
                   "亮着" if awake else "灭着：按一下电源键点亮，别用音量键凑"))
 
-    # 0 means the phone sleeps even while charging; the device suites then screenshot black.
+    # 0 means the phone sleeps even while charging; the device suites then screenshot black. An
+    # AVD has no battery and no such setting, so the item is not a blocker there.
     stay = _sh([_adb(cfg), "-s", serial, "shell", "settings", "get", "global",
                 "stay_on_while_plugged_in"]).strip()
     awake_forever = stay not in ("", "0", "null")
-    items.append((OK if awake_forever else TODO, "手机 · 充电不休眠",
-                  "已开（%s）" % stay if awake_forever
-                  else "没开：开发者选项 -> 充电时保持唤醒"))
+    if avd:
+        items.append((OK, "手机 · 充电不休眠", "AVD 无电池，不适用"))
+    else:
+        items.append((OK if awake_forever else TODO, "手机 · 充电不休眠",
+                      "已开（%s）" % stay if awake_forever
+                      else "没开：开发者选项 -> 充电时保持唤醒"))
 
     # The pad is only listened to from two places: the activity's own window while it is in
     # front, and this service when it is not. A reinstall drops the service registration, and
@@ -98,6 +113,18 @@ def check_phone(cfg, serial):
                "enabled_accessibility_services"]).strip()
     on = _sh([_adb(cfg), "-s", serial, "shell", "settings", "get", "secure",
               "accessibility_enabled"]).strip()
+    # An AVD allows this switch to be set from adb, so it is turned on here instead of reported:
+    # doing it is the reason mapping work runs on an AVD at all.
+    if avd and not ("PadAccessibilityService" in svc and on == "1"):
+        _sh([_adb(cfg), "-s", serial, "shell", "settings", "put", "secure",
+             "enabled_accessibility_services", "%s/%s.PadAccessibilityService"
+             % (PHONE_PKG, PHONE_PKG)])
+        _sh([_adb(cfg), "-s", serial, "shell", "settings", "put", "secure",
+             "accessibility_enabled", "1"])
+        svc = _sh([_adb(cfg), "-s", serial, "shell", "settings", "get", "secure",
+                   "enabled_accessibility_services"]).strip()
+        on = _sh([_adb(cfg), "-s", serial, "shell", "settings", "get", "secure",
+                  "accessibility_enabled"]).strip()
     served = "PadAccessibilityService" in svc and on == "1"
     items.append((OK if served else TODO, "手机 · 无障碍服务",
                   "已接管手柄输入" if served

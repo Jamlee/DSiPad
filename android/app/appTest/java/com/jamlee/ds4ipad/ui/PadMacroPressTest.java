@@ -240,6 +240,11 @@ public class PadMacroPressTest {
 
     /** 起一格屏幕手柄，按住 {@code hold} 那一颗，再按下面键 {@code tap}，收这一下发出的连招包。 */
     private String press(int port, int hold, int tap) throws Exception {
+        /* 同一个测试方法里要连起六次这一页（六条连招各一次）。上一条的窗口退场是异步的，
+           不等它退完就起下一条，新页面的窗口会排在后面要者焦点，量得到位置、手指却被丢掉。
+           所以每一条都从「上一页真的没了」开始：先等主线程空闲，再起新页。 */
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        SystemClock.sleep(400);
         Intent i = new Intent(ctx, VirtualPadActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         i.putExtra("port", port);
@@ -261,22 +266,30 @@ public class PadMacroPressTest {
                         + " rot=" + a.getWindowManager().getDefaultDisplay().getRotation();
             });
             /* 这一页是横屏、全屏，onResume 之后布局才跑：刚起来那一下画布还是 0×0，
-               键位全在 (0,0)，按下去落在左上角。等它量出尺寸再读中心点。 */
+               键位全在 (0,0)，按下去落在左上角。等它量出尺寸再读中心点。
+               尺寸不等于能收手指：这一页从竖屏转过来，转屏动画没走完时窗口还没有焦点，
+               `injectInputEvent` 那时投进去的事件会被窗口管理器直接丢掉——量得到位置、按不动，
+               看起来和「连招不发」一模一样。所以焦点也是前提的一部分。
+               八秒，不是三秒：一个测试方法里要接连起好几次这一页（六条连招各一次），
+               上一页的窗口还没退干净时新一页要排队等焦点。 */
             Instrumentation inst = InstrumentationRegistry.getInstrumentation();
-            long end = System.currentTimeMillis() + 3000;
+            long end = System.currentTimeMillis() + 8000;
             while (System.currentTimeMillis() < end) {
                 inst.runOnMainSync(() -> {
                     if (pad[0] == null) return;
                     spots[0] = onScreen(pad[0], pad[0].centreOf(hold));
                     spots[1] = onScreen(pad[0], pad[0].centreOf(tap));
                 });
-                if (spots[0] != null && spots[1] != null) break;
+                if (spots[0] != null && spots[1] != null && pad[0].hasWindowFocus()) break;
                 SystemClock.sleep(100);
             }
             assertNotNull("屏幕手柄这一页里找不到手柄画布，点不到 L1", pad[0]);
             assertNotNull("量不到 L1 的位置（画布 " + (pad[0] == null ? "无" :
                     pad[0].getWidth() + "x" + pad[0].getHeight()) + "），这一下按不下去", spots[0]);
             assertNotNull("量不到面键的位置，这一下按不下去", spots[1]);
+            assertTrue("这一页 3 秒内没拿到窗口焦点（" + where[0] + "）"
+                    + "：转屏还没落定，注入进去的手指会被窗口管理器丢掉，"
+                    + "这时按不出连招说明不了任何事", pad[0].hasWindowFocus());
             scene = "画布 " + pad[0].getWidth() + "x" + pad[0].getHeight() + " " + where[0]
                     + " 焦点=" + pad[0].hasWindowFocus() + " 可见=" + pad[0].isShown();
             /* 手指到底有没有落到画布上，是这一条最先要排除的：

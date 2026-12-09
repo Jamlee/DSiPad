@@ -61,7 +61,6 @@ public class MapActivity extends Activity {
     private LinearLayout pickList;
     private View wipeBtn;
     private final Handler ticker = new Handler(Looper.getMainLooper());
-    private static final float DEAD = 0.35f;
     private final TextView[] mName = new TextView[MacroStore.N];
     private final TextView[] mSeq = new TextView[MacroStore.N];
 
@@ -142,6 +141,9 @@ public class MapActivity extends Activity {
         setContentView(page);
         refreshMacroRows();
         report(false);
+        /* 这一页的落点要等排完版才量得到：刚 setContentView 时宽度还是 0，tabXy 会是空串。
+           再报一次，让进页面不动的人也能读到标签在哪儿。 */
+        reportSoon(false);
     }
 
     /** 把这页现在的状态写进 files/page.json：这一页画在画布上，读不到无障碍树，测试只能看这里。 */
@@ -151,8 +153,15 @@ public class MapActivity extends Activity {
             if (i > 0) sb.append(',');
             sb.append(cur[i]);
         }
-        Probe.page(this, "map", tab, sb.toString(), saved, rowYs(), saveXy, keyXy,
+        Probe.page(this, "map", tab, sb.toString(), saved, rowYs(), saveXy, keyXy, tabXyNow(),
                 macroRowXys(), macroPickXy, macroNow(), wipeXyNow());
+    }
+
+    /** 两个标签的落点：标签栏在页顶，窗口一高一矮它就在另一行，坐标不能写在测试里。 */
+    private String tabXyNow() {
+        int[] a = centre(tabMap), b = centre(tabMacro);
+        if (a == null || b == null) return "";
+        return a[0] + "," + a[1] + ";" + b[0] + "," + b[1];
     }
 
     /** 「清空全部」在哪儿：每次问就现量，存下来会在换成可见之前量到 0。 */
@@ -439,12 +448,14 @@ public class MapActivity extends Activity {
         return r;
     }
 
-    /** Eight directions, centred on the proposal's own eight-point rose. */
+    /** What the phone is about to send: eight directions, read off `Stick8` itself. */
     private String dirOf(float x, float y) {
-        if ((float) Math.hypot(x, y) <= DEAD) return L.s("死区内", "in dead zone");
+        float[] d = new float[2];
+        com.jamlee.ds4ipad.core.Stick8.map(x, y, d);
+        if (d[0] == 0f && d[1] == 0f) return L.s("中位", "neutral");
         /* atan2 的 y 往下为正（摇杆下推 = 正值），所以 90° 是「南」不是「北」；
            表按角度递增排：东 东南 南 西南 西 西北 北 东北 */
-        int k = com.jamlee.ds4ipad.core.Compass.sector(x, y);
+        int k = com.jamlee.ds4ipad.core.Compass.sector(d[0], d[1]);
         String[] cn = {"东", "东南", "南", "西南", "西", "西北", "北", "东北"};
         String[] en = {"E", "SE", "S", "SW", "W", "NW", "N", "NE"};
         return L.s(cn[k], en[k]);
@@ -457,11 +468,9 @@ public class MapActivity extends Activity {
         if (s != null && s.occupied) {
             x = s.lx; y = s.ly; l2 = s.l2; r2 = s.r2;
         }
-        stick.set(x, y, DEAD);
+        stick.set(x, y);
         xyText.setText(String.format(java.util.Locale.US, "%+.2f / %+.2f", x, y));
-        /* 方向后面带上推的程度：死区里也要看得出推了多少 */
-        dirText.setText(dirOf(x, y) + "  "
-                + Math.round((float) Math.hypot(x, y) * 100) + "%");
+        dirText.setText(dirOf(x, y));
         barL2.set(l2 * 100);
         barR2.set(r2 * 100);
         l2Text.setText(String.valueOf(Math.round(l2 * 100)));
@@ -648,6 +657,14 @@ public class MapActivity extends Activity {
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
         d.show();
+        /* 弹层关掉就把十二格的落点清掉：留着上一张的坐标，测试就没法从 page.json 分辨
+           「弹层开着」和「弹层早关了」。开着才算，关了就是空。 */
+        d.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
+            public void onDismiss(android.content.DialogInterface x) {
+                keyXy = "";
+                reportSoon(false);
+            }
+        });
         /* 弹层也是画出来的：十二格落在哪儿只有它自己知道，量完报给 page.json */
         grid.post(new Runnable() {
             public void run() {

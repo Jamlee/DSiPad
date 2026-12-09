@@ -352,14 +352,21 @@ class Phone:
         if not self.in_front():
             self._start()
         if not self.in_front():
-            pytest.skip("手机上的 App 起不到前台（锁屏或被 ROM 拦了），换肤同步无从观察")
+            pytest.skip("手机上的 App 起不到前台（顶层页面 %r，焦点里也没有它），换肤同步无从观察"
+                        % (self.page() or "读不到"))
         self.home()
-        # The accessibility switch is off after every install (a new build clears it) and nothing
-        # on adb can put it back: ColorOS refuses `settings put secure` with WRITE_SECURE_SETTINGS.
-        # Skipping every scenario on it made the whole suite unrunnable in exactly the state a run
-        # starts in, and the phone's own home screen already says what is missing — the bar these
-        # scenarios assert on. Record the state and keep going; the pad-input layer is covered by
-        # the instrumented cases, which inject events instead of pressing keys.
+        # The accessibility switch is off after every install (a new build clears it) and on this
+        # ROM nothing on adb can put it back: ColorOS refuses `settings put secure` with
+        # WRITE_SECURE_SETTINGS. An AVD does allow it, so the switch is turned on there — that is
+        # the whole reason key-mapping work runs on an AVD first. On the phone, record the state
+        # and keep going; the phone's own home screen already says what is missing, and the
+        # pad-input layer is covered by the instrumented cases, which inject events.
+        if self.acc() == 0 and D.is_avd(self.serial):
+            # No kill here: the app rewrites `acc.json` on its own 3 s tick, and a restart in the
+            # middle of `ready()` leaves the window animating, which is exactly when `uiautomator`
+            # answers "could not get idle state" and the next assertion guesses.
+            if D.enable_accessibility(self.serial):
+                self._wait(lambda: self.acc() == 1, 8.0)
         if self.acc() == 0:
             self.acc_off = True
             print("\n  [phone] 无障碍关着：首页挂着提示条，手柄按键收不到（这条不阻断界面场景）")
@@ -406,7 +413,10 @@ class Phone:
         installer or the settings page. That is the state a run starts in right after an install,
         so dismiss the cover instead of waiting for it to leave.
         """
-        D.adb(self.serial, "shell", "am start -n com.jamlee.ds4ipad/.MainActivity")
+        # --activity-clear-top：上一条场景可能把 App 留在映射页或设置页，那时 `am start`
+        # 只会把首页塞到它下面，屏幕还停在子页，「起不到前台」的判定就误判成本条用例跑不了。
+        D.adb(self.serial, "shell",
+              "am start -n com.jamlee.ds4ipad/.MainActivity --activity-clear-top")
         self.touched()
         for _ in range(3):
             if self._wait_front(2.0):
@@ -457,9 +467,14 @@ class Phone:
         if not self.acc_lost:
             return
         self.acc_lost = False
-        if D.accessibility_on(self.serial) < 1:
-            pytest.fail("强杀 App 之后无障碍开关被系统清掉了：这台 ROM 上只能人手动打开"
-                        "（设置 → 无障碍 → 已下载的服务 → DSiPad），再重跑这一组")
+        if D.accessibility_on(self.serial) >= 1:
+            return
+        # An AVD allows the switch to be set from adb, so a lost switch there is repaired instead
+        # of failing the rest of the run.
+        if D.is_avd(self.serial) and D.enable_accessibility(self.serial):
+            return
+        pytest.fail("强杀 App 之后无障碍开关被系统清掉了：这台 ROM 上只能人手动打开"
+                    "（设置 → 无障碍 → 已下载的服务 → DSiPad），再重跑这一组")
 
     def restart(self):
         """Cold start: kill the process, wipe the probe, start again.

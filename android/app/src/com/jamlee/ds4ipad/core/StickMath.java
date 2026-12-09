@@ -1,11 +1,11 @@
 package com.jamlee.ds4ipad.core;
 
 /**
- * Stick maths for the pad's stick meter: clamp a sample to -1..1 and decide
- * whether it sits inside the dead zone.
+ * Clamp a stick sample to -1..1 before it is drawn.
  *
- * The drawing needs the same two decisions, so they live here instead of in
- * the view, where a test would need a phone to look at.
+ * The dead-zone question is not asked here. Whether a sample becomes a direction is decided once,
+ * by {@link Stick8}, and both the wire and the mapping screen read that answer — a second, looser
+ * threshold for the picture only ever disagreed with what the phone sent.
  */
 public final class StickMath {
 
@@ -13,10 +13,5 @@ public final class StickMath {
 
     public static float clampUnit(float v) {
         return Math.max(-1f, Math.min(1f, v));
-    }
-
-    /** True at exactly {@code deadZone}: the stick has to leave the circle to count. */
-    public static boolean insideDeadZone(float x, float y, float deadZone) {
-        return (float) Math.hypot(x, y) <= deadZone;
     }
 }

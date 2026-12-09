@@ -121,7 +121,7 @@ final class Probe {
      */
     static void page(Context c, String page, int tab, String map, boolean saved,
                      String rowY, String saveXy, String keyXy) {
-        page(c, page, tab, map, saved, rowY, saveXy, keyXy, "", "", "", "");
+        page(c, page, tab, map, saved, rowY, saveXy, keyXy, "", "", "", "", "");
     }
 
     /**
@@ -132,13 +132,14 @@ final class Probe {
      * the row shows a name and a frame string, the sheet closes, nothing errors. The only honest
      * question a scenario can ask is "what does this side think slot 3 is", so that answer is here.
      *
+     * @param tabXy     "x,y" of the mapping tab then the combos tab, ';'-separated
      * @param macroRow  "x,y" of each of the four combo rows, comma-separated
      * @param macroPick "name:x,y" for each preset in the open sheet, ';'-separated; empty when shut
      * @param macroNow  the name bound to each of the four slots, '|'-separated, empty when plain
      * @param wipeXy    "x,y" of 「清空全部」
      */
     static void page(Context c, String page, int tab, String map, boolean saved,
-                     String rowY, String saveXy, String keyXy,
+                     String rowY, String saveXy, String keyXy, String tabXy,
                      String macroRow, String macroPick, String macroNow, String wipeXy) {
         try {
             JSONObject o = new JSONObject();
@@ -149,6 +150,7 @@ final class Probe {
             o.put("rowY", rowY == null ? "" : rowY);
             o.put("saveXy", saveXy == null ? "" : saveXy);
             o.put("keyXy", keyXy == null ? "" : keyXy);
+            o.put("tabXy", tabXy == null ? "" : tabXy);
             o.put("macroRow", macroRow == null ? "" : macroRow);
             o.put("macroPick", macroPick == null ? "" : macroPick);
             o.put("macroNow", macroNow == null ? "" : macroNow);

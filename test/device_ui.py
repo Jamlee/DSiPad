@@ -80,6 +80,17 @@ PACKAGES = {
 }
 
 
+def is_avd(sdk, dev):
+    """Whether this transport is an emulator.
+
+    Asked of the device, not of the serial: a lab AVD and one started here both answer `1` to
+    `ro.kernel.qemu`, and a USB phone never does. The serial prefix would also be true, but it
+    would hide the difference between "the AVD I started" and "an AVD a service owns".
+    """
+    return (_getprop(sdk, dev, "ro.kernel.qemu") == "1"
+            or _getprop(sdk, dev, "ro.build.characteristics").lower() == "emulator")
+
+
 def local_cfg():
     # Machine values come from AGENTS.local.md (gitignored), never from a repo file.
     import localenv
@@ -149,7 +160,7 @@ def gradle():
 
 
 
-def adb(sdk, *args, timeout=60):
+def adb(sdk, *args, timeout=60, stdin=None):
     # Pushing a 1.4 MB APK over wireless adb measured 3 minutes on this phone, so callers
     # that install must pass a generous timeout.
     exe = sdk / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb")
@@ -160,7 +171,7 @@ def adb(sdk, *args, timeout=60):
     if TARGET.get("serial"):
         env["ANDROID_SERIAL"] = TARGET["serial"]
     return subprocess.run([str(exe)] + list(args), capture_output=True, text=True, timeout=timeout,
-                          env=env)
+                          env=env, input=stdin)
 
 
 # Serial of the phone under test, filled by pick_target(). Empty means "whatever adb defaults to".
@@ -181,16 +192,22 @@ def _getprop(sdk, dev, key):
 
 
 def pick_target(sdk):
-    """Choose the phone among however many transports adb has, and return "" or a skip message.
+    """Choose the machine among however many transports adb has.
 
-    A lab AVD stays connected after `test_emulator.py` runs; an explicit `ANDROID_SERIAL` wins,
-    then any transport whose model is not an AVD, then a lone device. Two real candidates is an
-    ask for a human, not a guess.
+    Order: an explicit `ANDROID_SERIAL`, then a local AVD, then the phone. The AVD comes first on
+    purpose — it is a throwaway machine that can be rooted, wiped and restarted from a script,
+    while the phone's install gate is a human tapping a ROM screen. A run that has to be repeated
+    therefore costs a minute here and ten minutes there. Two real phones is an ask for a human,
+    not a guess.
     """
     want = (os.environ.get("ANDROID_SERIAL") or "").strip()
     have = devices(sdk)
     if want and want in have:
         TARGET["serial"] = want
+        return ""
+    avds = [d for d in have if is_avd(sdk, d)]
+    if len(avds) == 1:
+        TARGET["serial"] = avds[0]
         return ""
     phones = [d for d in have
               if not (_getprop(sdk, d, "ro.product.model").startswith("sdk_")
@@ -199,7 +216,8 @@ def pick_target(sdk):
         TARGET["serial"] = phones[0]
         return ""
     if not phones:
-        return "device environment absent: no phone on adb (%d transport(s), none of them a phone)" % len(have)
+        return ("device environment absent: no phone or AVD on adb (%d transport(s))"
+                % len(have))
     return ("device environment absent: %d phones on adb (%s); set ANDROID_SERIAL to choose one"
             % (len(phones), ", ".join(phones)))
 
@@ -247,12 +265,14 @@ def host_label(sdk):
 
 
 def unsupported(sdk):
-    """Message to print when the phone is not the supported model and ROM, else ""."""
+    """Message to print when the machine cannot run this suite, else ""."""
     m = model(sdk)
     if m.startswith("sdk_") or m.startswith("Android SDK built") or "emulator" in m.lower():
-        # Emulators are the other entry point: Gradle installs freely there, no ROM in the way.
-        return ("this is an emulator, not the supported phone: run"
-                " `gradlew connectedDebugAndroidTest` there — AGP installs the APKs itself")
+        # An AVD runs the cases that assert on what the app decided — the mapping table it read
+        # back, the packet it put on a loopback socket — and the pixel cases only when its locale
+        # and insets happen to match the phone's. `main()` installs with adb there, so no ROM
+        # screen is involved; the report says which machine a row came from.
+        return ""
     if m not in SUPPORTED_MODELS:
         return ("phone model %s is not one this suite is verified on (%s): the install automation "
                 "taps that ROM's own screens. Install the APKs by hand and run the instrumentation "
@@ -843,6 +863,21 @@ def parse_instrument(out):
     return cases
 
 
+def _wait_gone(sdk, pkg, cap):
+    """Poll `pidof` until the package has no process; True when it is gone within `cap` seconds.
+
+    The point is the check, not the wait: a kill that is refused prints nothing a caller can see,
+    so "the app was restarted" has to be read back from the device.
+    """
+    end = time.time() + cap
+    while time.time() < end:
+        r = adb(sdk, "shell", "pidof", pkg)
+        if r.returncode != 0 or not (r.stdout or "").strip():
+            return True
+        time.sleep(0.3)
+    return False
+
+
 def run_instrumented(sdk, cls_fq):
     """Run the cases with `am instrument`; return (log text, cases).
 
@@ -851,12 +886,18 @@ def run_instrumented(sdk, cls_fq):
     session, and a fresh session is exactly the guard page the install automation exists to
     survive. The package manager is now entered only when an APK really changed.
     """
-    # Leave first, then `am kill`: `am force-stop` marks the package as stopped and the system
-    # clears this app's accessibility service, so the pad reads "online" while every button does
-    # nothing until a person flips that switch again. `am kill` only SIGKILLs a background proc.
+    # Leave first, then kill: `am force-stop` marks the package as stopped and the system clears
+    # this app's accessibility service, so the pad reads "online" while every button does nothing
+    # until a person flips that switch again. `am kill` is the gentler one, but this ROM refuses it
+    # (the shell uid has no KILL_BACKGROUND_PROCESSES) and prints the refusal as ordinary output —
+    # so the kill is checked, and force-stop is the fallback rather than the first move.
     adb(sdk, "shell", "input", "keyevent", "3")
     time.sleep(0.6)
-    adb(sdk, "shell", "am", "kill", PACKAGES["app-debug.apk"])
+    pkg = PACKAGES["app-debug.apk"]
+    adb(sdk, "shell", "am", "kill", pkg)
+    if not _wait_gone(sdk, pkg, 3.0):
+        adb(sdk, "shell", "am", "force-stop", pkg)
+        _wait_gone(sdk, pkg, 5.0)
     # force-stop returns before the kill has actually landed on this ROM. Starting the
     # instrumentation straight away lets the pending kill hit the freshly started process,
     # and `am instrument` reports that as "Process crashed" halfway through the suite —
@@ -927,13 +968,23 @@ def main(argv):
             print("Missing %s (run gradlew assembleDebug assembleDebugAndroidTest)" % apk,
                   file=sys.stderr)
             return 1
-    blocked = install_apks(sdk, (app_apk, test_apk),
-                           force=any(a == "--force-install" for a in argv))
-    if blocked == "blocked":
-        return absent("Install blocked on the phone side; docs/build.md lists the two ColorOS"
-                      " gates")
-    if blocked == "failed":
-        return 1
+    if is_avd(sdk, TARGET["serial"]):
+        # An AVD's package manager is not behind the ROM gate, so the file-manager path would be
+        # a slower way to do what `adb install` does in two seconds.
+        for apk in (app_apk, test_apk):
+            r = adb(sdk, "install", "-r", "-t", str(apk), timeout=300)
+            if r.returncode != 0:
+                print("Install failed for %s: %s" % (apk.name, (r.stdout or "") + (r.stderr or "")),
+                      file=sys.stderr)
+                return 1
+    else:
+        blocked = install_apks(sdk, (app_apk, test_apk),
+                               force=any(a == "--force-install" for a in argv))
+        if blocked == "blocked":
+            return absent("Install blocked on the phone side; docs/build.md lists the two ColorOS"
+                          " gates")
+        if blocked == "failed":
+            return 1
 
     cls = ""
     for a in argv:

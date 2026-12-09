@@ -3,7 +3,7 @@
 The app has four slots; each slot is a kernel input device built through /dev/uinput, so the product
 sees a real controller instead of a private channel. Nothing here is part of DSiPad.
 
-    python test\\uipad.py prep                 # adb root, /dev/uinput writable, SELinux permissive
+    python test\\uipad.py prep                 # adb root, /dev/uinput writable, SELinux permissive, LAN cut
     python test\\uipad.py install <apk>        # install the simpad apk
     python test\\uipad.py run "attach 1 ds4; down 1 cross"
     python test\\uipad.py state                # the app's own readback, files/simpad.json
@@ -44,7 +44,15 @@ def shell(cmd, want=None):
 
 def prep():
     """Give the app what an unrooted phone cannot: a writable /dev/uinput and a permissive policy
-    for the shell-owned adbd on an emulator image."""
+    for the shell-owned adbd on an emulator image.
+
+    It also cuts the emulator off the LAN. An AVD carries the same saved iPad address as the phone
+    and reaches 192.168.31.x through `eth0` (the qemu NAT), so a scenario running there sends HELLO,
+    THEME and GONE to the real iPad and restarts its app — while a person is using it. The emulator
+    has no business on that network: every case it is allowed to run reads the app's own probe or
+    the screen's texts, and neither needs a socket. `adb` is unaffected — it travels the qemu pipe,
+    not the emulator's network stack.
+    """
     out = adb("root")
     adb("wait-for-device")
     print(out.strip())
@@ -52,6 +60,11 @@ def prep():
     shell("setenforce 0")
     print(shell("ls -lZ /dev/uinput").strip())
     print(shell("getenforce").strip())
+    shell("svc wifi disable")
+    shell("svc data disable")
+    shell("settings put global airplane_mode_on 1")
+    shell("am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true >/dev/null 2>&1")
+    print("offline: %s" % shell("settings get global airplane_mode_on").strip())
     return 0
 
 

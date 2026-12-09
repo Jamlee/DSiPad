@@ -8,4 +8,7 @@ from pytest_bdd import scenarios
 
 scenarios("features/devices_cross.feature")
 
-pytestmark = pytest.mark.medium
+pytestmark = [pytest.mark.medium,
+              # `real`: the iPad has a heartbeat to lose, and it loses it to an emulator's NAT just
+              # as readily as a scenario could. See `test_theme_cross.py`.
+              pytest.mark.real]

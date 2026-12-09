@@ -22,7 +22,6 @@ import shutil
 import subprocess
 import sys
 import time
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import behaviors
@@ -60,6 +59,43 @@ allow_skip = "--allow-skip" in args
 steps = []
 fail = 0
 t_start = time.time()
+
+
+def take_lock():
+    """One gate at a time, or two runs judge each other's half-written results.
+
+    They share `out/test-results`; the second run wipes the directory the first one is still
+    filling, and the merged report then mixes rows from two runs — a green line can belong to a
+    level that was never run. The OS drops this lock when the process dies, so a killed gate does
+    not leave a stale file to clean up by hand. The pid goes in a second file: Windows refuses to
+    read the byte range another process holds, and "pid ?" is no use to whoever reads the message.
+    """
+    OUT.mkdir(parents=True, exist_ok=True)
+    handle = open(OUT / "gate.lock", "a+")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None
+    (OUT / "gate.pid").write_text("%d %s %s\n" % (os.getpid(), level, time.strftime("%H:%M:%S")),
+                                  encoding="utf-8")
+    return handle
+
+
+LOCK = take_lock()
+if LOCK is None:
+    try:
+        holder = (OUT / "gate.pid").read_text(encoding="utf-8").strip()
+    except OSError:
+        holder = ""
+    print("另一个门禁正在跑（%s），这一轮不启动：两轮共用 out/test-results，"
+          "同时跑会互相清空结果。等它结束，或先停掉它。" % (holder or "pid 未知"))
+    sys.exit(3)
 
 
 def head(t):
@@ -149,11 +185,14 @@ def need_pytest():
                      % (PY, ", ".join(missing), PY))
 
 
-def suite(*target):
+def suite(*target, env=None):
     """一个 pytest 套件，结果由 conftest 写成 `pytest.jsonl`。
 
     `--rootdir` 必须显式指到 test/：这个仓库根上有 .git，pytest 会把 rootdir 定到仓库根，
     用例 nodeid 就变成 test\\test_xxx.py，结果里的层和文件归属会多出一层。
+
+    `env` 加在进程环境上，用来把 `ANDROID_SERIAL` 钉到这一档该跑的那台机器：同一个 `-m` 选择器
+    在不同档位指向不同的设备（映射跑 AVD，扫描跑真机），而子进程只认环境变量。
 
     A pytest run exits 0 even when every case inside skipped, so the gate has to read the counts
     itself. A skip fails the step at every level (`-rs` prints the reason each one gave), unless
@@ -163,10 +202,12 @@ def suite(*target):
     layer vanished: no Mac took 9 cases away, no clang took 25.
     """
     need_pytest()
+    run_env = dict(os.environ)
+    run_env.update(env or {})
     r = subprocess.run([PY, "-X", "utf8", "-m", "pytest", "-q", "--no-header", "-rs",
                         "--rootdir", str(ROOT / "test")] + list(target),
                        cwd=str(ROOT / "test"), capture_output=True, text=True,
-                       encoding="utf-8", errors="replace")
+                       encoding="utf-8", errors="replace", env=run_env)
     out = (r.stdout or "") + (r.stderr or "")
     tail = out.strip().splitlines()[-40:]
     if r.returncode != 0:
@@ -182,6 +223,38 @@ def suite(*target):
         print("\n".join("          " + l for l in why[:12]))
         raise RuntimeError("%s：%d 条用例被跳过。SKIP 不算通过：要么让它真跑，要么 --allow-skip 并写明原因"
                            % (level, skipped))
+
+
+def handset_for(real=False):
+    """Serial of the machine the phone-side cases should drive, or "" when adb has none.
+
+    Order is the project's: `ANDROID_SERIAL`, a local AVD, the handset. That order is about cost —
+    an AVD resets in a minute and answers `adb root`, while the handset's install path is a person
+    tapping a ROM screen — not about which one is more real.
+
+    `real=True` drops every emulator. The scan and the cross-machine scenarios fire UDP on the
+    phone's own interface; an emulator sits behind a NAT that carries unicast to the LAN but drops
+    the broadcast a freshly started end depends on, so a red there blames the code for the network.
+    """
+    try:
+        import device_ui
+        sdk = device_ui.sdk_dir()
+        if not sdk:
+            return ""
+        devs = device_ui.devices(sdk)
+        want = (os.environ.get("ANDROID_SERIAL") or "").strip()
+        if want in devs and not (real and device_ui.is_avd(sdk, want)):
+            return want
+        if not real:
+            for d in devs:
+                if device_ui.is_avd(sdk, d):
+                    return d
+        for d in devs:
+            if not device_ui.is_avd(sdk, d):
+                return d
+    except (OSError, subprocess.SubprocessError, ImportError):
+        return ""
+    return ""
 
 
 def emulator_suite():
@@ -286,142 +359,6 @@ def android_label():
         return "unknown"
 
 
-COVERAGE = ""
-
-
-def jacoco():
-    """Run the coverage report task and read two numbers back.
-
-    Only the JVM suites are instrumented. The UI and device cases run in another process, so every
-    line they touch counts as missed here — the step name says 仅 JVM 单测 for that reason, and
-    `out/coverage.txt` lists the classes nothing covers at all. Reading this figure as
-    whole-app coverage is exactly how a report starts lying.
-    """
-    gradle(":app:jacocoTestReport", "-x", ":app:testDebugUnitTest")
-    root = ET.parse(str(OUT / "jacoco.xml")).getroot()
-
-    def pair(kind):
-        c = next(x for x in root.findall("counter") if x.get("type") == kind)
-        return int(c.get("covered")), int(c.get("missed"))
-
-    lc, lm = pair("LINE")
-    bc, bm = pair("BRANCH")
-    line_pct = 100.0 * lc / max(lc + lm, 1)
-    branch_pct = 100.0 * bc / max(bc + bm, 1)
-
-    rows = []
-    for src in root.findall(".//sourcefile"):
-        missed = sum(int(c.get("missed")) for c in src.findall("counter") if c.get("type") == "LINE")
-        covered = sum(int(c.get("covered")) for c in src.findall("counter") if c.get("type") == "LINE")
-        rows.append((covered, missed, src.get("name")))
-    rows.sort()
-    (OUT / "coverage.txt").write_text(
-        "lines %d/%d = %.1f%%\nbranches %d/%d = %.1f%%\n\n"
-        "classes with no coverage (file, missed lines):\n" % (
-            lc, lc + lm, line_pct, bc, bc + bm, branch_pct)
-        + "\n".join("  %-28s %d" % (name, missed) for covered, missed, name in rows
-                    if covered == 0)[:6000],
-        encoding="utf-8")
-    global COVERAGE
-    COVERAGE = "line %.1f%% / branch %.1f%% (JVM only)" % (line_pct, branch_pct)
-
-
-def ledger():
-    """Print the five coverage figures side by side, plus ready/meeting counts.
-
-    One percentage cannot describe this project: JaCoCo only sees the JVM process, the phone's UI
-    runs in another one, the iPad is a different machine and the daemon is a different binary. So
-    each layer gets its own denominator and its own line, and the first line answers the only
-    question a reader actually has — how many of those denominators have a number at all
-    (口径就绪) and how many of them meet their target (达标).
-    """
-    rows, ready, met = [], 0, 0
-
-    def add(name, value, ok_ready, ok_met):
-        nonlocal ready, met
-        ready += 1 if ok_ready else 0
-        met += 1 if ok_met else 0
-        rows.append("   %-13s %s" % (name, value))
-
-    # local unit: the only layer with a real number today. Targets: no uncovered class in core/,
-    # no uncovered branch there either -- whole-repo percentages are not the goal, since the UI
-    # lines can only be lit by a device.
-    xml = OUT / "jacoco.xml"
-    if xml.exists():
-        try:
-            root = ET.parse(str(xml)).getroot()
-            line_c = next(int(c.get("covered")) for c in root.findall("counter") if c.get("type") == "LINE")
-            line_m = next(int(c.get("missed")) for c in root.findall("counter") if c.get("type") == "LINE")
-            br_c = next(int(c.get("covered")) for c in root.findall("counter") if c.get("type") == "BRANCH")
-            br_m = next(int(c.get("missed")) for c in root.findall("counter") if c.get("type") == "BRANCH")
-            core_bad = 0
-            core_all = 0
-            for pkg in root.findall("package"):
-                if not pkg.get("name").endswith("/core"):
-                    continue
-                for src in pkg.findall("sourcefile"):
-                    core_all += 1
-                    missed = sum(int(c.get("missed")) for c in src.findall("counter")
-                                 if c.get("type") == "LINE")
-                    core_bad += 1 if missed else 0
-            add("local unit",
-                "line %.1f%%  branch %.1f%%   core %d/%d 类行级满分" % (
-                    100.0 * line_c / max(line_c + line_m, 1),
-                    100.0 * br_c / max(br_c + br_m, 1), core_all - core_bad, core_all),
-                True, core_bad == 0)
-        except (ET.ParseError, StopIteration, ValueError) as e:
-            add("local unit", "jacoco.xml 读不出来（%s）" % e, False, False)
-    else:
-        add("local unit", "未跑（pre-push 才有数字；pre-commit 只看上面的断言）", False, False)
-
-    # The three device-side layers have no counter yet. Printing 未开 instead of a made-up number is
-    # the point of the ledger: it says what is missing instead of hiding it in an average.
-    cov = OUT / "code_coverage"
-    add("instrumented", "已开（%s）" % cov if cov.exists() else "未开", cov.exists(), False)
-    add("iPad", "未开", False, False)
-    add("dsipadd", "未开", False, False)
-    # conformance: the golden rows are separate JUnit cases, so the count comes from the report
-    # Gradle just wrote, not from a literal in this file. A skipped case is not a pass, and a
-    # missing report means the layer did not run — say so instead of printing 0 of N.
-    golden = ROOT / "test" / "golden" / "pad_frame.txt"
-    reports = ROOT / "android" / "app" / "build" / "test-results" / "testDebugUnitTest"
-    ran = good = 0
-    for f in sorted(reports.glob("TEST-*PadFrameGoldenTest.xml")) if reports.exists() else []:
-        try:
-            root = ET.parse(str(f)).getroot()
-        except (ET.ParseError, OSError):
-            continue
-        for case in root.iter("testcase"):
-            if case.find("skipped") is not None:
-                continue
-            ran += 1
-            if case.find("failure") is None and case.find("error") is None:
-                good += 1
-    if ran:
-        add("conformance", "%d / %d" % (good, ran), True, good == ran)
-    elif golden.exists():
-        rows = len([l for l in golden.read_text(encoding="utf-8").splitlines()
-                    if l.strip() and not l.startswith("#")])
-        add("conformance", "未跑（基准 %d 行）" % rows, False, False)
-    else:
-        add("conformance", "未跑", False, False)
-
-    dead = OUT / "deadcode.txt"
-    dead_n = unwritten_n = 0
-    if dead.exists():
-        for line in dead.read_text(encoding="utf-8").splitlines():
-            if not re.match(r"^\S+\.java:\d+ ", line):
-                continue
-            if line.rstrip().endswith("unwritten"):
-                unwritten_n += 1
-            else:
-                dead_n += 1
-    print("\n== 覆盖口径 ==")
-    print("   口径就绪 %d/5 · 达标 %d/5" % (ready, met))
-    for r in rows:
-        print(r)
-    print("   %-13s %d" % ("deadcode", dead_n))
-    print("   %-13s %d" % ("unwritten", unwritten_n))
 
 
 # 必须插着手机或点亮 iPad 才跑得动的层。用来把「这台机器上就能跑」和「设备在场才跑」两个分母分开。
@@ -519,7 +456,6 @@ def environment():
         "emulator": emulator_label(),
         "device": device_label(),
         "android": android_label(),
-        "coverage": COVERAGE,
         "scope": {"groups": len(agg), "cases": sum(r["n"] for r in agg.values())},
         "behaviors": behaviors.summary_line(level),
     }
@@ -609,14 +545,39 @@ if level != "pre-commit" and not skip_build:
     # 重构删掉测试依赖的类，于是都要等插上手机、跑二十五分钟才发现；让它先过一遍编译器，十几秒。
     run("AndroidTest 编译（medium）：instrumented 用例进编译器",
         lambda: gradle(":app:assembleDebugAndroidTest"))
-    # 覆盖率不进 pre-commit：它要跑一次完整的 jacocoTestReport，几十秒，而且提交前那一步
-    # 已经是秒级的「编译 + 用例」，再加一个生成报告的任务就不再是「秒级小测试」。
-    # 数字本身也只是 JVM 一个进程的：手机界面与真机用例在另一个进程里，JaCoCo 看不见。
-    run("覆盖率（JaCoCo，仅 JVM 单测）：行 / 分支百分比", jacoco)
-    # 变异检查：把七条已知缺陷放回去，确认对应用例真的会红，再还原。全绿只说明用例跑了，
+    # 变异检查：把八条已知缺陷放回去，确认对应用例真的会红，再还原。全绿只说明用例跑了，
     # 这条说明它们守的是缺陷。不进 pre-commit：八次 Gradle 单测约两分钟，提交前那一步是秒级的。
-    run("变异检查（medium）：七条已知缺陷放回去，指定用例必须红",
+    run("变异检查（medium）：八条已知缺陷放回去，指定用例必须红",
         lambda: sh([PY, "-X", "utf8", str(ROOT / "test" / "mutate.py"), "--check"], cwd=str(ROOT)))
+
+    # 3b) 手机侧行为：判据是 App 自己写下的值，不是像素，所以一台 AVD 就能给定论。
+    # 放在 pre-push 而不是 pre-release，因为在这条线以前，「交给别人」这一档只编到 APK，
+    # 而两个真实的缺陷都落在手机侧：映射表按位号存、连招只量了 P4 —— 两个都在没有任何设备
+    # 参与时全绿。
+    head("手机侧行为（AVD 优先）")
+    dev = handset_for()
+    if not dev:
+        skip("映射与连招（small）：四个槽位各一张表，六条内置招各占一格",
+             "adb 里没有设备：接一台 AVD（`python test\\uipad.py prep`）或真机，"
+             "或 --allow-skip 写明这一轮为什么没人测")
+    else:
+        run("映射与连招（small）：四个槽位各一张表，六条内置招各占一格",
+            lambda s=dev: suite("-m", "avd and not bench", "bdd", env={"ANDROID_SERIAL": s}))
+
+    # 热插拔要四个真 `/dev/uinput` 设备，只有 bench 造得出来，所以只有 AVD 能给这个结论。
+    bench_dev = ""
+    if dev:
+        import device_ui
+        sdk = device_ui.sdk_dir()
+        if sdk and device_ui.is_avd(sdk, dev):
+            bench_dev = dev
+    if not bench_dev:
+        skip("实体手柄的热插拔（small）：插上出卡、拔掉收卡、另一只不动",
+             "没有可 root 的 AVD：bench 写 `/dev/uinput`，真机不给，"
+             "用 `python test\\uipad.py prep` 备一台")
+    else:
+        run("实体手柄的热插拔（small）：插上出卡、拔掉收卡、另一只不动",
+            lambda s=bench_dev: suite("-m", "bench", "bdd", env={"ANDROID_SERIAL": s}))
 
 # 4) 产物校验 + 真机 + 归档
 if level == "pre-release":
@@ -685,8 +646,17 @@ if level == "pre-release":
         # red line already says where to look: small broke on the iPad alone, medium spans both ends.
         run("BDD · 单机（small）：iPad 换肤 / 设置页齿轮 / 语言档位 / 包内插画",
             lambda: suite("-m", "small", "bdd"))
-        run("BDD · 跨端（medium）：手机跟随 / 后台追平 / 两端的冷启动被 HELLO 重新认领",
-            lambda: suite("-m", "medium", "bdd"))
+        # 跨端三组标了 `real`：扫描是 254 个 UDP 广播，emulator 的 NAT 发不出去，所以这一档
+        # 必须把 `ANDROID_SERIAL` 钉在一台真机上。只有 AVD 时记 SKIP —— 发版判据不能拿
+        # 「广播没出去」当通过。
+        real_dev = handset_for(real=True)
+        if real_dev:
+            run("BDD · 跨端（medium）：手机跟随 / 后台追平 / 两端的冷启动被 HELLO 重新认领",
+                lambda s=real_dev: suite("-m", "medium and real", "bdd",
+                                         env={"ANDROID_SERIAL": s}))
+        else:
+            skip("BDD · 跨端（medium）：手机跟随 / 后台追平 / 两端的冷启动被 HELLO 重新认领",
+                 "没有真机在线：扫描与跨端要手机自己的网卡，AVD 的 NAT 发不出广播")
         # The UI suite needs an attached phone. Exit code 2 means the environment is absent
         # (no device, screen off, locked, install blocked by the ROM): a skip, never a pass,
         # which is the same rule test_device.py applies through pytest.skip.
@@ -744,7 +714,6 @@ for s in steps:
 
 print_layers()
 verdict()
-ledger()
 
 skipped = [s for s in steps if s["state"] == "skip"]
 # SKIP 在任何档位都不算通过。pre-release 尤其：设备没插却打印「门禁通过」，等于把「这轮没有
