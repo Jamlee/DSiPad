@@ -5,7 +5,9 @@ Built for iOS 12.5.8 on an iPad4,4 under Chimera.
 
 ## Build
 
-On the device, with `clang` 14 and the iPhoneOS SDK:
+On the device, with `clang` 14 and the iPhoneOS SDK. `sh build.sh` is the entry point: it copies the
+generated headers, compiles, installs, signs and restarts, and the `compile` argument stops after
+`DsiPad.new`. The command it runs:
 
 ```sh
 clang -fobjc-arc -isysroot /usr/share/SDKs/iPhoneOS.sdk \

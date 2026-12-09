@@ -43,14 +43,13 @@ static inline BOOL RDHatPressed(int dir, int hx, int hy) {
     return hx > 0;
 }
 
-/// A stick counts as a direction only past the dead zone, so a resting DS4 that drifts
-/// 0.1..0.3 with age does not read as "held left" forever.
+/// A stick counts as a direction as soon as it leaves the centre. RetroArch carries its own dead
+/// zone; a second one here would filter the same drift twice and hide what the pad reported.
 static inline BOOL RDStickPressed(int dir, float x, float y) {
-    const float dead = 0.30f;
-    if (dir == 0) return y < -dead;
-    if (dir == 1) return y > dead;
-    if (dir == 2) return x < -dead;
-    return x > dead;
+    if (dir == 0) return y < 0;
+    if (dir == 1) return y > 0;
+    if (dir == 2) return x < 0;
+    return x > 0;
 }
 
 /* ---------------- macro replay ---------------- */

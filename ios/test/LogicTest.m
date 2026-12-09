@@ -156,13 +156,13 @@ int main(int argc, const char *argv[]) {
         checkBool(RDHatPressed(3, 1, 0), YES, @"pad: hat right is pressed");
         checkBool(RDHatPressed(0, 0, 0), NO, @"pad: centred hat presses nothing");
 
-        // An aged DS4 rests at 0.1..0.3; below the dead zone the character must stand still.
-        checkBool(RDStickPressed(2, -0.29f, 0), NO, @"pad: drift inside the dead zone is not left");
-        checkBool(RDStickPressed(2, -0.31f, 0), YES, @"pad: past the dead zone is left");
-        checkBool(RDStickPressed(0, 0, -0.31f), YES, @"pad: past the dead zone is up");
-        checkBool(RDStickPressed(1, 0, 0.31f), YES, @"pad: past the dead zone is down");
-        checkBool(RDStickPressed(3, 0.31f, 0), YES, @"pad: past the dead zone is right");
-        checkBool(RDStickPressed(3, 0.30f, 0), NO, @"pad: exactly on the dead zone is not a press");
+        // No dead zone here: the stick counts from the first bit off centre, and RetroArch filters.
+        checkBool(RDStickPressed(2, -0.01f, 0), YES, @"pad: a stick just off centre reads left");
+        checkBool(RDStickPressed(2, -1.0f, 0), YES, @"pad: full deflection reads left");
+        checkBool(RDStickPressed(0, 0, -1.0f), YES, @"pad: full up reads up");
+        checkBool(RDStickPressed(1, 0, 1.0f), YES, @"pad: full down reads down");
+        checkBool(RDStickPressed(3, 1.0f, 0), YES, @"pad: full right reads right");
+        checkBool(RDStickPressed(3, 0.0f, 0), NO, @"pad: the centre presses nothing");
 
         // Rising edges: iOS 12 Start/Select come out as pause pulses, once per press.
         checkBool(RDRisingEdge(1, 0), YES, @"pad: Start press fires one pulse");

@@ -538,7 +538,7 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         return;
     }
     /* Both ends share one set of skins: when the other side changes theme it reports the key */
-    if (strncmp(buf, "THEME?", 6) == 0) {
+    if (strncmp(buf, TOK_THEMEQ, 6) == 0) {
         /* Android just came back from the background: the THEME it missed is not resent, so the
            current one is handed to it here */
         NSString *k = currentThemeKey();
