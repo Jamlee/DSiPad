@@ -1,5 +1,23 @@
 #!/bin/sh
-# 提交前：一致性 + 编译 + 用例（约 9 秒）。设备不在场不影响这一档。
+# Before a commit: static checks, compile, cases. No device needed, about a minute.
 root=$(git rev-parse --show-toplevel) || exit 1
 cd "$root" || exit 1
-python -X utf8 test/gate.py --level pre-commit
+# `python` on PATH is whoever called git: an IDE's bundled interpreter, a container's, a runtime
+# that ships its own. A wrong one imports no pytest, the gate records five steps as SKIP and
+# refuses the run, and that reads like a code defect while nothing is wrong with the tree. Take
+# the first interpreter that can import the suite's requirements; when none can, say so in one
+# line instead of letting the gate report five skips.
+py=
+for c in "$DSIPAD_PYTHON" python python3 py; do
+  [ -n "$c" ] || continue
+  command -v "$c" >/dev/null 2>&1 || continue
+  if "$c" -X utf8 -c "import pytest, pytest_bdd" >/dev/null 2>&1; then
+    py=$c
+    break
+  fi
+done
+if [ -z "$py" ]; then
+  echo "gate: no python here has pytest and pytest_bdd; set DSIPAD_PYTHON to one that does" >&2
+  exit 1
+fi
+exec "$py" -X utf8 test/gate.py --level pre-commit

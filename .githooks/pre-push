@@ -1,5 +1,19 @@
 #!/bin/sh
-# 推送前：再加整包构建（约 25 秒）。
+# Before a push: pre-commit plus the packaging builds. Still no device.
 root=$(git rev-parse --show-toplevel) || exit 1
 cd "$root" || exit 1
-python -X utf8 test/gate.py --level pre-push
+# Same interpreter hunt as pre-commit: a python without pytest turns the whole run into SKIPs.
+py=
+for c in "$DSIPAD_PYTHON" python python3 py; do
+  [ -n "$c" ] || continue
+  command -v "$c" >/dev/null 2>&1 || continue
+  if "$c" -X utf8 -c "import pytest, pytest_bdd" >/dev/null 2>&1; then
+    py=$c
+    break
+  fi
+done
+if [ -z "$py" ]; then
+  echo "gate: no python here has pytest and pytest_bdd; set DSIPAD_PYTHON to one that does" >&2
+  exit 1
+fi
+exec "$py" -X utf8 test/gate.py --level pre-push

@@ -61,6 +61,11 @@ python test\mutate.py --check --only 2
 python test\gen_proto.py
 ```
 
+`.githooks/pre-commit` and `pre-push` pick their own interpreter: the first of `DSIPAD_PYTHON`,
+`python`, `python3`, `py` that can `import pytest, pytest_bdd`. Set `DSIPAD_PYTHON` once in the user
+environment — an IDE or a container that puts its own `python` first otherwise makes the gate report
+five skips. `git config core.hooksPath .githooks` once per clone.
+
 One gate at a time: runs share `out\test-results`, so `gate.py` takes `out\gate.lock` and exits 3,
 naming the pid in `out\gate.pid`, while another run holds it. The OS releases the lock when the
 process dies, so a killed run leaves nothing to clean up.
