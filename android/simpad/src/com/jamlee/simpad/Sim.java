@@ -46,7 +46,7 @@ public final class Sim {
 
     public synchronized void attach(int slot) throws IOException {
         if (devs[slot] != null) return;
-        devs[slot] = Uinput.Device.create(kinds[slot]);
+        devs[slot] = Uinput.Device.create(kinds[slot], slot);
     }
 
     public synchronized void detach(int slot) {

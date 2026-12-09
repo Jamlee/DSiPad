@@ -16,8 +16,9 @@ public final class Uinput {
         System.loadLibrary("simpad");
     }
 
-    private static native int create(String name, int bus, int vendor, int product, int version,
-                                     int[] keys, int[] axes, int[] axisMin, int[] axisMax);
+    private static native int create(String name, String phys, int bus, int vendor, int product,
+                                     int version, int[] keys, int[] axes, int[] axisMin,
+                                     int[] axisMax);
 
     private static native void emit(int fd, int type, int code, int value);
 
@@ -39,8 +40,15 @@ public final class Uinput {
             this.kind = kind;
         }
 
-        public static Device create(PadProfile.Kind kind) throws IOException {
-            int fd = Uinput.create(kind.deviceName, 0x03 /* BUS_USB */, kind.vendor, kind.product, 0x0100,
+        /**
+         * @param slot zero-based slot number. It becomes the device's {@code phys}, and therefore
+         *             its Android "location": four pads of the same model differ by nothing else,
+         *             and without this the framework treats them as one device — four slots, two
+         *             cards on screen.
+         */
+        public static Device create(PadProfile.Kind kind, int slot) throws IOException {
+            int fd = Uinput.create(kind.deviceName, "simpad/slot" + (slot + 1), 0x03 /* BUS_USB */,
+                    kind.vendor, kind.product, 0x0100,
                     PadProfile.keyCodes(kind), PadProfile.axisCodes(kind),
                     PadProfile.axisMin(kind), PadProfile.axisMax(kind));
             if (fd < 0) throw new IOException(reason(-fd));

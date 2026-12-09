@@ -53,6 +53,18 @@ def test_two_models_do_not_collide(lab):
 
 
 @pytest.mark.description(
+    "前提：四个槽全部建起（DS4 与 Xbox 各两只）。期望：系统里就是四只设备，各自的 Location 不同。"
+    "失败会怎样：四只手柄被合并成两只 —— 界面上四个槽、屏幕上只有两行，按键也分不清是哪一只。")
+def test_four_slots_are_four_devices(lab):
+    with lab.slot("ds4", 1), lab.slot("xbox", 2), lab.slot("ds4", 3), lab.slot("xbox", 4):
+        holders = lab.pads("ds4") + lab.pads("xbox")
+        assert len(holders) == 4, "建了四只，系统里只有 %d 只：%r" % (
+            len(holders), [d.get("Location") for d in holders])
+        locations = [d.get("Location", "") for d in holders]
+        assert len(set(locations)) == 4, "同类手柄的 Location 撞了：%r" % locations
+
+
+@pytest.mark.description(
     "前提：ds4 槽上按住 ✕ 再松开。期望：按住时内核看到 BTN_EAST（0x131），松开后没有按键。"
     "失败会怎样：✕ 到不了产品 —— 0x131 正是这份键表翻成 KEYCODE_BUTTON_A 的那个码，"
     "少一格就变成「按 ✕ 出 □」。")

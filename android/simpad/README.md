@@ -17,6 +17,10 @@ The ids are what make the tool useful: claiming to be a DS4 means Sony's layout 
 layout numbers the face buttons differently from the generic one. Keys pressed through this app
 therefore reach an app as the codes a real pad produces, not as a convenient imitation.
 
+A slot also sets the device's `phys` to `simpad/slot<n>` (Android shows it as `Location`). That is
+part of the identifier the framework keys an `InputDevice` on, and two pads of the same model are
+otherwise identical — without it the framework merges them and four slots appear as two devices.
+
 ## Prerequisites
 
 Opening `/dev/uinput` needs root and, on a stock SELinux build, a permissive policy for the app's

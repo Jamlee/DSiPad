@@ -26,7 +26,7 @@ static int enable(int fd, int what, int code) {
 }
 
 JNIEXPORT jint JNICALL
-Java_com_jamlee_simpad_Uinput_create(JNIEnv *env, jclass cls, jstring name,
+Java_com_jamlee_simpad_Uinput_create(JNIEnv *env, jclass cls, jstring name, jstring phys,
                                      jint bus, jint vendor, jint product, jint version,
                                      jintArray keys, jintArray axes,
                                      jintArray axisMin, jintArray axisMax) {
@@ -84,6 +84,16 @@ Java_com_jamlee_simpad_Uinput_create(JNIEnv *env, jclass cls, jstring name,
         LOG_E("write uinput_user_dev: %s", strerror(errno));
         goto fail;
     }
+    /* phys becomes Android's "location" for this device, and location is part of the identifier
+       the framework keys an InputDevice on. Two pads with the same name and ids and no phys are
+       the *same* device as far as apps are concerned: they merge, and four slots look like two. */
+    const char *ph = (*env)->GetStringUTFChars(env, phys, NULL);
+    if (ioctl(fd, UI_SET_PHYS, ph) < 0) {
+        LOG_E("UI_SET_PHYS %s: %s", ph, strerror(errno));
+        (*env)->ReleaseStringUTFChars(env, phys, ph);
+        goto fail;
+    }
+    (*env)->ReleaseStringUTFChars(env, phys, ph);
     if (ioctl(fd, UI_DEV_CREATE) < 0) {
         LOG_E("UI_DEV_CREATE: %s", strerror(errno));
         goto fail;

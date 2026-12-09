@@ -239,6 +239,9 @@ installing one does not touch the other.
 - `python test\uipad.py run "attach 1 ds4; down 1 cross"` also exists as a broadcast
   (`-n com.jamlee.simpad/.SimReceiver -a com.jamlee.simpad.CMD`), which is what a case uses.
 - Readback is `files/simpad.json`; assert there, not on the screen.
+- Each device sets `UI_SET_PHYS` to `simpad/slot<n>`, which is Android's `Location` and part of the
+  identifier an `InputDevice` is keyed on. Two pads of the same model differ by nothing else — with
+  no `phys` the framework merges them, and four slots show up as two devices.
 - The device numbers are asserted by `:simpad:testDebugUnitTest`, because a wrong one arrives as the
   wrong button and looks like a bug on the other end of the wire.
 - Where those numbers come from: `test/golden/keylayout/` are verbatim copies of the layouts AOSP

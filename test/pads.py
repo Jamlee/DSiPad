@@ -165,6 +165,20 @@ class Lab:
         text = self.sh("getevent -pl 2>/dev/null")
         return parse_getevent(text)
 
+    def pads(self, model):
+        """Every device the system holds for this model, as a list.
+
+        One slot is one device: two pads of the same model differ only by `Location`, and a tool
+        that forgets to set it ends up with four slots the framework counts as two devices.
+        """
+        vendor, product = IDS[model]
+        out = []
+        for dev in parse_dumpsys_input(self.sh("dumpsys input")):
+            ident = dev.get("Identifier", "")
+            if "vendor=%s" % vendor in ident and "product=%s" % product in ident:
+                out.append(dev)
+        return out
+
     def classify(self, model, wait=3.0):
         """How the system classified our pad, or None when it is not attached.
 
