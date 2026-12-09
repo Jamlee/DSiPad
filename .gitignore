@@ -19,10 +19,6 @@ android/local.properties
 # logs
 *.log
 
-# local toolchain paths / secrets
-android/build.local.ps1
-android/ds4ipad.jks.bak
-
 # stray device dumps
 *.dylib
 *.dylib.v4.bak
@@ -30,21 +26,8 @@ android/ds4ipad.jks.bak
 # release artifacts (generated)
 dist/
 
-# test build output
-tests/out/
-tests/*.exe
-
-# generated test report
-test/report.html
-ios/DsiPad/proto.h
-
-# local-only: real IPs, passwords, host keys, machine paths
-test/device.local.ps1
-
 # local-only agent notes: real addresses, passwords, drive letters, machine paths
 AGENTS.local.md
-
-test/*.xml.html
 
 .pytest_cache/
 
@@ -58,3 +41,8 @@ test/*.xml.html
 xcuserdata/
 DerivedData/
 ios/*.xcodeproj/project.xcworkspace/xcuserdata/
+
+# signing material: the keystore and its passwords stay on the machine, never in the repo
+*.jks
+*.keystore
+keystore.properties

@@ -1,11 +1,9 @@
 """从 assets/icon-source.png 生成所有需要的图标尺寸。
 
-用法：python tools/make_icons.py
+用法：python scripts/make_icons.py
 输出：
   android/app/res/mipmap-*/ic_launcher.png     安卓各密度启动图标（圆角）
   ios/DsiPad/Icon.png / @2x / @3x              iPad 应用图标
-  assets/icon-1024.png                          源仓库与文档用
-  docs/images/icon.png                          512，README 用
 """
 import os
 from PIL import Image, ImageDraw
@@ -51,9 +49,6 @@ def main():
     ios = os.path.join(ROOT, "ios/DsiPad")
     for suffix, px in (("Icon.png", 120), ("Icon@2x.png", 240), ("Icon@3x.png", 360)):
         save_square(src, os.path.join(ios, suffix), px)
-
-    # 仓库与文档
-    save_square(src, os.path.join(ROOT, "docs", "images", "icon.png"), 512, 0.22)
 
 
 if __name__ == "__main__":
