@@ -27,8 +27,8 @@ DS4 (蓝牙)     ─┐
 Xbox 360 (USB) ─┘                     (守护进程)            └─▶ 9009 DsiPad 界面
 ```
 
-报文格式：`protocol.json`（协议字与端口）、`test/golden/pad_frame.txt`（逐字节样本）、
-`test/spec/proto.md`（必须成立的行为）。
+报文格式：`protocol.json`（协议字与端口）、`test/golden/pad_frame.txt`（逐字节样本，两端各有一条
+用例解析它）。
 
 ## 要求
 
@@ -48,17 +48,23 @@ adb install -r DSiPad.apk                 # 安卓
 
 然后：打开 DSiPad 无障碍开关，扫描并选中 iPad，接上手柄。
 
+ColorOS（实测的那套 ROM）第一次安装会拒绝 `adb install`，把 APK 拷进手机、用文件管理器打开即可。
+装过一次之后，`adb` 升级是允许的。
+
 ## 开发
 
-需要 JDK 17+、Android SDK、`pytest`。路径写在 `AGENTS.local.md`，见 [docs/build.md](docs/build.md)。
+需要 JDK 17+、Android SDK，Python 侧靠 `uv` 建虚拟环境。路径写在 `AGENTS.local.md`，见
+[docs/build.md](docs/build.md)。
 
 ```sh
-python test/gate.py --level pre-commit    # 静态检查 + 单元用例
-python test/gate.py --level pre-push      # 再加 APK 构建
-python test/gate.py --level pre-release   # 再加真机、归档、报告
+python test/gate.py --level pre-commit    # 静态检查 + 单元用例，不需要设备
+python test/gate.py --level pre-push      # 再加 APK 与 androidTest 构建、AVD、iPad 界面
+python test/gate.py --level pre-release   # 再加真机套件、归档到 dist/
 ```
 
-设备不在场时步骤记 SKIP 并给出原因，不算通过。
+门禁开跑前先查这一档要的东西，缺一样就拒绝启动（`exit 2`），不记跳过：`pre-commit` 要 python
++ Gradle/JDK + SDK，`pre-push` 再加一台可 root 的 AVD 和 Mac 上的 Xcode，`pre-release` 再加真手机、
+真 iPad 与实验室。
 
 ## 常见问题
 

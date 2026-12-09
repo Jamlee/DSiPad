@@ -4,8 +4,15 @@ Gradle builds Android. Python only drives the gate.
 
 ## Setup
 
-Install `pytest`, JDK 17+ and Android SDK `platforms;android-36`. Gradle needs
-JDK 17+, but the code still targets Java 8, so no JDK 8 is required.
+Install JDK 17+ and Android SDK `platforms;android-36`. The Python side lives in a `uv` venv built
+from `test/requirements.txt`; the hooks and the gate find it themselves.
+
+```powershell
+uv venv .venv --python 3.14
+uv pip install -r test/requirements.txt
+```
+
+Gradle needs JDK 17+, but the code still targets Java 8, so no JDK 8 is required.
 
 Paths go in `AGENTS.local.md` at the repo root. It is gitignored and `test/localenv.py` reads the
 `ini` block: one `key = value` per line, dotted keys nest.
@@ -21,24 +28,23 @@ sdk = C:\Users\me\AppData\Local\Android\Sdk
 ## Build
 
 ```sh
-python test/gate.py --level pre-commit    # static checks + unit and behaviour cases, ~20s
-python test/gate.py --level pre-push      # + APK in out/DSiPad.apk
-python test/gate.py --level pre-release   # + artefacts, device, archive
-```
-
-Passing `pre-commit` proves the JDK, the SDK and the dependency graph are fine. The same two steps
-by hand:
-
-```sh
+python test/gate.py --level pre-commit     # static checks + unit and behaviour cases
 cd android
-./gradlew :app:testDebugUnitTest
-./gradlew :app:assembleDebug
+./gradlew :app:assembleDebug               # the APK alone
 ```
 
-Debug builds are signed with `android/ds4ipad.jks`, so a new build upgrades the installed app
-instead of adding a second package. CI runs `pre-commit` on Ubuntu
-(`.github/workflows/test.yml`); the device suites need hardware. The iOS side has no toolchain here:
-`ios/` compiles on the device, see `ios/DsiPad/README.md` and `ios/dsipadd/README.md`.
+The three levels, their times and what each adds are in `AGENTS.md`. Passing `pre-commit` proves the
+JDK, the SDK and the dependency graph are fine.
+
+The keystore is not in the repo. Without `DSIPAD_KEYSTORE`, `DSIPAD_STORE_PASSWORD`,
+`DSIPAD_KEY_ALIAS` and `DSIPAD_KEY_PASSWORD` in the environment, both build types fall back to the
+debug key: enough to install and run the cases, not enough to ship. A build signed with the debug key
+cannot upgrade an install made with the release key, so uninstall first when switching.
+CI runs `pre-commit` on Ubuntu and builds the APK on a tag
+(`.github/workflows/test.yml`); the device suites need hardware. The iOS side splits in two:
+`ios/DsiPad.xcodeproj` builds the app and the UI cases on a Mac's simulator (`test/ipad_ui.py`),
+while `rdmfi.dylib` and the daemon still compile on the device — see `ios/DsiPad/README.md` and
+`ios/dsipadd/README.md`.
 
 ## Test
 
@@ -46,55 +52,33 @@ Two entry points, because the two kinds of device need opposite things from the 
 
 | Device | Entry | Install |
 |---|---|---|
-| real phone | `python test\device_ui.py` | this script: only when the sha256 changed, through the ROM's own installer when the package is missing |
+| real phone | `python test/device_ui.py` | this script: only when the sha256 changed, through the ROM's own installer when the package is missing |
 | emulator | `gradlew :app:connectedDebugAndroidTest` | AGP, freely; nothing blocks it there |
 
 ```sh
-python test\device_ui.py                            # phone: build, install what changed, run
-python test\device_ui.py --filter=MainScreenTest    # phone, one class
+python test/device_ui.py                            # phone: build, install what changed, run
+python test/device_ui.py --filter=MainScreenTest    # phone, one class
 python -m pytest test/test_device.py                # iPad daemon, iPad reply, phone PING
 ```
 
-The phone script starts the cases with `adb shell am instrument` instead of Gradle's
-`connectedDebugAndroidTest`: AGP uninstalls and reinstalls both APKs before every run even when
-the bytes are identical, and each of those is a fresh installer session to sit through. Started
-directly, the package manager is untouched on a run that changed nothing (17 cases, about a
-minute).
+The phone script drives `adb shell am instrument` instead of Gradle's `connectedDebugAndroidTest`:
+AGP reinstalls both APKs on every run even when the bytes are identical, and each is a fresh installer
+session to sit through. The emulator keeps the plain Gradle task — no install guard to get past. Do
+not point the phone script at an emulator; it exits 2 and says so.
 
-The emulator takes the plain Gradle task on purpose: there is no install guard to get past, and
-AGP's own install keeps the run self-contained. Do not point the phone script at an emulator —
-it exits 2 and says so.
-
-Both device suites need the device keys in `AGENTS.local.md`. A missing device, a dark screen or a
-blocked install reports SKIP with the reason. A skip is never a pass.
+Both device suites need the device keys in `AGENTS.local.md`. `test/gate.py` asks for them before
+the first case — a missing device, a dark screen or a blocked install fails the step instead of
+recording a skip.
 
 ### The phone UI suite runs on one model
 
-The device UI suite is verified on **OPPO R17 Pro, model `PBDM00`, ColorOS V7.1 (Android 10)** and
-nowhere else. `test/device_ui.py` and `test/install_apks.py` both refuse any other model or
-ColorOS build and exit 2 (absent environment) instead of hanging on screens they do not know.
+Verified on OPPO R17 Pro `PBDM00`, ColorOS V7.1 (Android 10), nowhere else: `test/device_ui.py` and
+`test/install_apks.py` exit 2 on any other model or ColorOS build. The limit is the installer, not the
+cases — ColorOS allows an install only through the phone's own file manager, driven by this ROM's
+labels, component names and button geometry.
 
-The limit is the install automation, not the cases. The only path ColorOS allows is the phone's own
-file manager, and that path is driven by this ROM's screens: its literal labels, its component names
-(`com.coloros.filemanager`, `com.coloros.safecenter`, `com.android.packageinstaller`) and its button
-geometry. None of that is guaranteed on another device or another ColorOS build, so the suite makes
-no claim about any phone but this one.
-
-On any other physical phone only the install layer is missing, the UI cases are still usable by
-hand: `gradlew assembleDebug assembleDebugAndroidTest`, install both APKs from that phone's own
-file manager, then run the instrumentation directly, because AGP's connected task would try to
-install again:
-
-```sh
-adb shell am instrument -w \
-  -e class com.jamlee.ds4ipad.ui.MainScreenTest \
-  com.jamlee.ds4ipad.test/androidx.test.runner.AndroidJUnitRunner
-```
-
-Three things must hold before the UI cases run: the panel must be on (the script sends
-`KEYCODE_WAKEUP` and gives up when it stays dark), the keyguard must be off, and the APKs must be
-installable. ColorOS blocks the last one on every computer-initiated install, so
-`test/install_apks.py` (also `gradlew installApks`) goes through the phone's own file manager:
+Panel on (the script sends `KEYCODE_WAKEUP` and gives up when it stays dark), keyguard off, APKs
+installable. `test/install_apks.py` (also `gradlew installApks`) walks these screens:
 
 | Step | Literal UI text | How it is handled |
 |---|---|---|
@@ -102,27 +86,29 @@ installable. ColorOS blocks the last one on every computer-initiated install, so
 | confirm page | `安装`, drawn with no accessibility label | tapped at 88 % of the screen height, the only handle it has |
 | completion page | `安装完成`, `完成` | the package is the ground truth; `HOME` leaves the page either way |
 
-The test APK declares a launcher activity (`TestLauncher`, in `appTest/AndroidManifest.xml`), so the
-"发现此应用无桌面图标 / 无视风险安装" page does not appear for it. The app APK has a real launcher
-already. Both used to be a second tap-through on every first install.
+- The test APK declares a launcher activity (`TestLauncher`, in `appTest/AndroidManifest.xml`), so the
+  "发现此应用无桌面图标 / 无视风险安装" page does not appear; the app APK has a real launcher.
+- A package that is not installed yet skips adb entirely and goes to the file manager, because the
+  owner-identity prompt (`需要您验证身份后安装`) wants the lock-screen password. An installed package is
+  upgraded over adb, which the ROM does allow.
+- An APK whose sha256 equals the installed `base.apk` is not reinstalled; `--force-install` overrides.
+  Nothing removes the APKs after a run, so the next run is at worst an upgrade over adb.
 
-The owner-identity prompt (`需要您验证身份后安装`) only appears on the adb path and wants the
-lock-screen password, so a package that is not installed yet skips adb entirely and goes straight
-to the file manager. An installed package is upgraded over adb, which the ROM does allow.
+On any other physical phone only the install layer is missing; the cases still run by hand:
 
-An APK whose sha256 equals the installed `base.apk` is not reinstalled at all, so a repeated run
-leaves the phone untouched; `--force-install` overrides that. Nothing removes the APKs after a
-run, so the next run is at worst an upgrade over adb, the one path the ROM allows.
+```sh
+gradlew assembleDebug assembleDebugAndroidTest   # install both APKs from that phone's file manager
+adb shell am instrument -w \
+  -e class com.jamlee.ds4ipad.ui.MainScreenTest \
+  com.jamlee.ds4ipad.test/androidx.test.runner.AndroidJUnitRunner
+```
 
 ## Report
 
-```sh
-python test/gate.py --level pre-commit
-```
-
-`gate.py` merges every writer's `*.jsonl` under `out/test-results` into `merged.json`,
-matches each case to its suite, and prints the judgement. A suite
-mounts cases through the labels declared in `test/behaviors.json`.
+`gate.py` stamps a run id, merges this run's writers under `out/test-results` into `merged.json`,
+validates every row, and prints the verdict per layer. A pytest started by hand writes
+`pytest-manual.jsonl`, which the merge names and leaves out. `python test/testresults.py` prints the
+rows already on disk without running anything.
 
 ## Problems
 

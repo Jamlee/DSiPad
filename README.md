@@ -29,8 +29,8 @@ DS4 (Bluetooth)  ─┐
 Xbox 360 (USB)   ─┘                         (daemon)               └─▶ 9009 DsiPad UI
 ```
 
-Packet formats: `protocol.json` (tokens and ports), `test/golden/pad_frame.txt` (bytes),
-`test/spec/proto.md` (what must hold).
+Packet formats: `protocol.json` (tokens and ports), `test/golden/pad_frame.txt` (bytes, parsed by a
+case on each side).
 
 ## Requirements
 
@@ -50,17 +50,23 @@ adb install -r DSiPad.apk               # Android
 
 Then: enable the DSiPad accessibility service, scan for and tap the iPad, connect the pad.
 
+ColorOS (the tested ROM) refuses a first install over `adb`; copy the APK to the phone and open it
+from the file manager. Upgrades over `adb` work once the app is installed.
+
 ## Development
 
-JDK 17+, Android SDK, `pytest`. Paths go in `AGENTS.local.md` (see [docs/build.md](docs/build.md)).
+JDK 17+, Android SDK, and `uv` for the Python side. Paths go in `AGENTS.local.md` (see
+[docs/build.md](docs/build.md)).
 
 ```sh
-python test/gate.py --level pre-commit    # static checks + unit cases
-python test/gate.py --level pre-push      # + APK build
-python test/gate.py --level pre-release   # + device, archive, report
+python test/gate.py --level pre-commit    # static checks + unit cases, no device
+python test/gate.py --level pre-push      # + APK and androidTest builds, AVD, iPad UI
+python test/gate.py --level pre-release   # + device suites, archive to dist/
 ```
 
-Device-off steps report SKIP with a reason; they are not a pass.
+A gate checks what its level needs before the first case and refuses to start (exit 2) when one is
+missing: `pre-commit` wants python + Gradle/JDK + SDK, `pre-push` adds a rootable AVD and Xcode on
+the Mac, `pre-release` adds the phone, the iPad and the lab. Nothing is recorded as skipped.
 
 ## FAQ
 

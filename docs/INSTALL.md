@@ -32,6 +32,9 @@ dpkg -r com.jamlee.dsipad        # uninstall
 adb install -r DSiPad.apk
 ```
 
+If the ROM refuses a first install (ColorOS does, with exit 99), copy the APK to the phone and open
+it from the file manager. Once the app is installed, upgrading over `adb` is allowed.
+
 Open Settings → Accessibility → Downloaded services → DSiPad and turn it on. Pads are read through
 the accessibility service, so there is no root and no side daemon. Updating the app clears the
 switch — turn it on again after every install.
