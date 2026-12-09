@@ -1159,10 +1159,10 @@ public class MainActivity extends Activity {
             /* hero first, then the compact rows: the picked controller should not drift down
                just because its slot number happens to be higher than someone else's */
             for (Entry e : list) {
-                if (key(e).equals(hero)) padsBox.addView(buildCard(e));
+                if (key(e).equals(hero)) padsBox.addView(buildCard(e), cardGap(0, 12));
             }
             for (Entry e : list) {
-                if (!key(e).equals(hero)) padsBox.addView(buildListCard(e));
+                if (!key(e).equals(hero)) padsBox.addView(buildListCard(e), cardGap(8, 0));
             }
         }
 
@@ -1200,7 +1200,11 @@ public class MainActivity extends Activity {
         refreshAddBtn();
     }
 
-    private String key(Entry e) { return e.virt ? "virt:" + e.port : "phys:" + e.name; }
+    /* The id, not the name: two pads of the same model are both "Wireless Controller", and a name
+       key made every one of them equal to the hero, so each drew a big card. */
+    private String key(Entry e) {
+        return CardPick.key(e.id, e.virt, e.name, e.port);
+    }
 
 
     /** Keep the user's pick while it still exists, otherwise fall back to the first controller. */
@@ -1210,6 +1214,16 @@ public class MainActivity extends Activity {
         int i = CardPick.heroIndex(keys, selKey);
         selKey = i < 0 ? null : keys.get(i);
         return selKey;
+    }
+
+    /* Cards sat edge to edge, so four of them read as one striped block; 8dp is enough to make each
+       row a card again without turning the list into empty space. */
+    private LinearLayout.LayoutParams cardGap(int topDp, int bottomDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui.dp(this, topDp);
+        lp.bottomMargin = Ui.dp(this, bottomDp);
+        return lp;
     }
 
     /** One compact row: name, a quiet second line, port chip, then battery when the OS reports one. */
