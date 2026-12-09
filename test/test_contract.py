@@ -249,6 +249,76 @@ def test_每条用例都写了说明():
 @pytest.mark.epic("交付质量")
 @pytest.mark.feature("跨端一致性")
 @pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("conftest 里没有一个只定义、从没被用过的步骤函数")
+@pytest.mark.description(
+    "test_每条步骤都有定义 只查一个方向：feature 里写了、定义里没有。反过来那个方向一直没人查——"
+    "map_switch_tab 与 map_tab_is 就是这么安静死掉的：函数在，装饰器早没了，谁也没再调用它，"
+    "而「切换标签」这条场景照样绿，因为真正被点的是别的东西。这里补上反向：conftest.py 的每个"
+    "顶层函数，要么挂着 step/fixture 装饰器（被注册了），要么被别处调用（是辅助函数）；两样都不是，"
+    "就是一行永远不执行的代码。")
+def test_步骤函数没有死代码():
+    import ast
+    tree = ast.parse((HERE / "bdd" / "conftest.py").read_text(encoding="utf-8"))
+    defs = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
+    used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+    dead = []
+    for fn in defs:
+        deco = " ".join(ast.unparse(d) for d in fn.decorator_list)
+        if any(k in deco for k in ("when(", "then(", "given(", "step(", "fixture")):
+            continue
+        if fn.name.startswith("_") or fn.name in used or fn.name.startswith("pytest_"):
+            continue
+        dead.append(fn.name)
+    assert not dead, ("这些函数既没挂步骤装饰器、也没人调用，等于永远不执行——"
+                      "挂在它们名下的场景其实什么都没验：\n" + "\n".join(dead))
+
+
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("feature 里每一步都有定义，没有一步是静默没跑的")
+@pytest.mark.description(
+    "pytest-bdd 遇到没有定义的步骤不会报错，它只在该场景执行时抛 StepDefinitionNotFound，"
+    "而一条场景只有在真机上跑才走得到——14 条跨端场景平时一条都不跑，所以「步骤文案改了、"
+    "定义没跟上」可以一直绿到发布前的 pre-release。这里静态对一遍：feature 里的每个步骤行，"
+    "都要能被 conftest.py 的某个 pattern 匹配上。改了文案却没改定义，代价是一秒钟的失败。")
+def test_每条步骤都有定义():
+    conftest = (HERE / "bdd" / "conftest.py").read_text(encoding="utf-8")
+    patterns = re.findall(r"@(?:given|when|then)\(\s*(?:parsers\.parse\(\s*)?r?[\"']([^\"']+)[\"']",
+                          conftest)
+    assert patterns, "conftest.py 里一个步骤定义都没找到，这条检查自己失效了"
+
+    import parse
+
+    def defined(text):
+        for p in patterns:
+            try:
+                if parse.parse(p, text) is not None:
+                    return True
+            except Exception:
+                continue
+        return False
+
+    keys = ("假如", "假设", "当", "那么", "并且", "而且", "但是", "但")
+    step_line = re.compile(r"^\s*(%s|Given|When|Then|And|But)\s+(\S.*)$" % "|".join(keys))
+    missing = []
+    for feat in sorted((HERE / "bdd" / "features").glob("*.feature")):
+        for i, line in enumerate(feat.read_text(encoding="utf-8").splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            m = step_line.match(line)
+            if not m:
+                continue
+            text = m.group(2).strip()
+            if not defined(text):
+                missing.append("%s:%d  %s %s" % (feat.name, i, m.group(1), text))
+    assert not missing, ("这些步骤在 feature 里写了，但 conftest.py 没有对应定义——"
+                         "真机上跑到它才会炸，平时静默跳过：\n" + "\n".join(missing))
+
+
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
 @pytest.mark.title("Gherkin 步骤没有被定义两遍")
 @pytest.mark.description(
     "pytest-bdd 与 Cucumber 在这里不一样：Cucumber 遇到两个同 pattern 的步骤会抛"
@@ -294,6 +364,46 @@ def test_报文只有一个生产者():
             if '"DS4P' in line and "..." not in line:
                 bad.append("%s:%d  %s" % (f.relative_to(ROOT).as_posix(), i, line.strip()))
     assert not bad, "DS4P 报文又有人自己拼了一份，改格式另一边不会红：\n" + "\n".join(bad)
+
+
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("映射在发送端按手柄取表，不按位号取表")
+@pytest.mark.description(
+    "前置：映射页把十二格写到「哪台手柄」名下（map@<owner>），换个位号那张表不跟着丢。"
+    "期望：PadBus 按键那一刻读的是这位手柄的表，Cfg.map 也仍然按手柄解析。"
+    "失败会怎样：发送端退回按位号取，换位号之后那一位名下什么表都没有，"
+    "用户按自己调好的表按键，报文里发的还是物理键码——页面对、日志对，只有游戏里的键是错的。")
+def test_映射在发送端按手柄取表():
+    src = ROOT / "android" / "app" / "src" / "com" / "jamlee" / "ds4ipad"
+    pad = (src / "PadBus.java").read_text(encoding="utf-8")
+    assert "cfg().map(port)" in pad or "cfg().mapFor(port)" in pad, (
+        "PadBus 不再按这位手柄取映射表：按键时读的必须是 cfg().map(port) 或 mapFor(port)")
+    cfg = (src / "Cfg.java").read_text(encoding="utf-8")
+    assert "public String map(int p) { return mapFor(p); }" in cfg, (
+        "Cfg.map 不再转到 mapFor，老调用点会绕过「按手柄取表」回到按位号那套")
+    assert '"map@" + o' in cfg, "Cfg 里已经没有按手柄存的键（map@<owner>）"
+
+
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("MTRIG 只有一个拼装点，肩键连招的格式由 core/MacroWire 决定")
+@pytest.mark.description(
+    "连招帧表 MTRIG 也是两个生产者：实体手柄走 PadBus（用 core/MacroWire），屏幕手柄当初是手拼的。"
+    "手拼那一份新增一条「按住 R1 镜像」这种规则时，另一份不会红——表现是屏幕手柄出招不翻、"
+    "实体手柄正常，而两边的用例都绿。这条检查把拼装点收成一处。")
+def test_连招报文只有一个拼装点():
+    src = ROOT / "android" / "app" / "src" / "com" / "jamlee" / "ds4ipad"
+    bad = []
+    for f in sorted(src.rglob("*.java")):
+        if f.name in ("MacroWire.java", "Proto.java"):   # 拼装点 + 协议字定义本身
+            continue
+        for i, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            if "TOK_MTRIG" in line:
+                bad.append("%s:%d  %s" % (f.relative_to(ROOT).as_posix(), i, line.strip()))
+    assert not bad, "MTRIG 又有人自己拼了一份，改帧表格式另一边不会红：\n" + "\n".join(bad)
 
 
 @pytest.mark.epic("交付质量")
@@ -366,10 +476,20 @@ IPAD_STATE_FIELDS = {
     "langMode", "relay", "logCount", "zh", "devices", "phoneIps", "ts",
 }
 PHONE_STATE_FIELDS = {"theme", "themeIdx", "source", "ts"}
+# 手机自己那份「无障碍开没开」，单独一个文件：state.json 只在换肤时重写，混进去会是陈的
+PHONE_ACC_FIELDS = {"on", "ts"}
 # What a scenario actually reads. Every one of these has to appear in test/bdd by name; a field
 # written but never read is dead weight, and a field read but never written is a permanent None.
 SCENARIO_READS = {"theme", "bg", "langMode", "zh", "devices", "phoneIps", "relay", "logCount",
                   "renderedTheme", "cardGrey"}
+
+
+def _probe_block(src, name):
+    """Probe.java 里一个写盘方法自己那一段：从它的声明到下一个方法的声明。
+    按方法边界切，不按「theme 到 page」这种顺序切——中间插一个方法就会把别人的字段算进来。"""
+    start = src.index("static void %s(" % name)
+    nxt = src.find("static void ", start + 1)
+    return src[start:] if nxt < 0 else src[start:nxt]
 
 
 @pytest.mark.epic("交付质量")
@@ -392,7 +512,7 @@ def test_探针字段三处一致():
 
     java = (ROOT / "android" / "app" / "src" / "com" / "jamlee" / "ds4ipad" / "Probe.java"
             ).read_text(encoding="utf-8")
-    state = java[java.index("static void theme("):java.index("static void page(")]
+    state = _probe_block(java, "theme")
     phone_written = set(re.findall(r'o\.put\("([A-Za-z][A-Za-z0-9_]*)"', state))
     missing = sorted(PHONE_STATE_FIELDS - phone_written)
     extra = sorted(phone_written - PHONE_STATE_FIELDS)
@@ -401,6 +521,15 @@ def test_探针字段三处一致():
 
     domain = (HERE / "bdd" / "domain.py").read_text(encoding="utf-8")
     conftest = (HERE / "bdd" / "conftest.py").read_text(encoding="utf-8")
+
+    acc = _probe_block(java, "acc")
+    acc_written = set(re.findall(r'o\.put\("([A-Za-z][A-Za-z0-9_]*)"', acc))
+    assert acc_written == PHONE_ACC_FIELDS, (
+        "Probe.java 的 acc.json 写的是 %s，契约要 %s（提示条按这份判断亮灭，改名就没人读得到）"
+        % (sorted(acc_written), sorted(PHONE_ACC_FIELDS)))
+    paddev = (HERE / "bdd" / "paddev.py").read_text(encoding="utf-8")
+    assert "acc.json" in paddev and "phone_acc" in domain, (
+        "test/bdd 没读 acc.json（paddev 读文件、domain 翻成人话）：写了却没人读，等于没验那份判断")
     unread = sorted(f for f in SCENARIO_READS
                     if '"%s"' % f not in domain and '"%s"' % f not in conftest)
     assert not unread, ("bdd 里没按名字读这些字段：%s（写了却没人读，等于没验）"
@@ -449,9 +578,75 @@ def test_套件清单字段合法():
                     b.get("id"), b.get("stage")))
         if b["decision"] != "test":
             assert (b.get("why") or "").strip(), "%s 标了 %s 却没写原因" % (b["id"], b["decision"])
+        if b["decision"] == "blocked":
+            # "blocked" is a loan against time: waiting on hardware, waiting on a Mac. Without a
+            # date it never comes due, and the same suite can stay unfinished for years while
+            # every run reports "decided". The date is what makes the promise falsifiable.
+            assert (b.get("until") or "").strip(), (
+                "%s 标了 blocked 却没写到期日 until（YYYY-MM-DD）" % b["id"])
+            assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", b["until"]), (
+                "%s 的 until 不是 YYYY-MM-DD：%r" % (b["id"], b["until"]))
 
 
-@pytest.mark.title("套件编号：每个前缀都有定义，没有孤儿")
+@pytest.mark.title("blocked 的豁免到期就按未覆盖算")
+@pytest.mark.description(
+    "台账里一个 blocked 条目：到期日还没到算「豁免中」，过了就当缺口。"
+    "期望：同一条 blocked，today 早于 until 时不在未覆盖里，晚于 until 时在里面。"
+    "失败会怎样：标一次 blocked 就永久免责，门禁年年绿，而那个套件一条用例都没有。")
+def test_blocked_到期就不算豁免():
+    def row(until):
+        return {"id": "X-01", "name": "假套件", "level": "P0", "decision": "blocked",
+                "why": "等硬件", "until": until, "stage": "", "n": 0, "ok": 0, "skip": 0,
+                "bad": 0, "state": "gap"}
+
+    inside = behaviors.summary([row("2027-06-30")], today="2027-01-01")
+    assert not inside["open_gaps"], "到期日没到，不该算未覆盖"
+    assert inside["expired"] == [], "到期日没到，不该有「豁免过期」"
+
+    past = behaviors.summary([row("2026-01-01")], today="2027-01-01")
+    assert [r["id"] for r in past["open_gaps"]] == ["X-01"], "过了到期日必须变成未覆盖"
+    assert [r["id"] for r in past["expired"]] == ["X-01"], "要单独列出来，读者知道是豁免用完了"
+
+    none = behaviors.summary([row("")], today="2027-01-01")
+    assert [r["id"] for r in none["open_gaps"]] == ["X-01"], "没写到期日等于永久豁免，必须当缺口"
+
+
+@pytest.mark.title("因果链：每格引用的套件都得存在")
+@pytest.mark.description(
+    "覆盖表里写 SEND-1 而清单里叫 SEND-01，这一格会静静变成「没人守」，谁也不会发现。"
+    "期望：链路、风险、套件三类 id 都能在清单里查到。故意不要求「每条链路都得有格子」——"
+    "整段空着正是这张表要说的话（注入那一段现在一个用例都没有），拿契约去禁它等于把洞藏起来。"
+    "失败会怎样：表看着填满了，实际有一格指向不存在的名字——比空格更坏。")
+def test_因果链的格子指得着():
+    reg = behaviors.load()
+    chain = reg.get("chain") or {}
+    ids = {b["id"] for b in reg["behaviors"]}
+    links = [l["id"] for l in chain.get("links") or []]
+    risks = [r["id"] for r in chain.get("risks") or []]
+    assert links and risks, "behaviors.json 缺 chain.links / chain.risks"
+    for cell in chain.get("cells") or []:
+        assert cell["link"] in links, "格子指向不存在的链路 %r" % cell.get("link")
+        assert cell["risk"] in risks, "格子指向不存在的风险 %r" % cell.get("risk")
+        assert cell.get("suites"), "格子 %s/%s 没有套件，空着就别写这条" % (cell["link"], cell["risk"])
+        for sid in cell["suites"]:
+            assert sid in ids, "格子 %s/%s 引用了不存在的套件 %r" % (cell["link"], cell["risk"], sid)
+
+
+@pytest.mark.title("因果链：没人守和有套件但没跑要分开")
+@pytest.mark.description(
+    "两种空格意义相反：一种是「压根没人写」，一种是「写了但这一阶段跑不到」。"
+    "期望：有套件但零用例的格子写成 ·套件名，完全没套件的写成空。"
+    "失败会怎样：两种空格糊成一种，看表的人以为设备层的格子是没人写，实际是没跑。")
+def test_因果链区分两种空格():
+    reg = {
+        "chain": {"links": [{"id": "a", "name": "甲"}],
+                  "risks": [{"id": "r1", "name": "风险一"}, {"id": "r2", "name": "风险二"}],
+                  "cells": [{"link": "a", "risk": "r1", "suites": ["S-01"]}]},
+    }
+    rows = [{"id": "S-01", "name": "套件", "level": "P0", "decision": "test", "why": "",
+             "until": "", "stage": "", "n": 0, "ok": 0, "skip": 0, "bad": 0, "state": "scope"}]
+    links, risks, grid = behaviors.chain(rows, reg)
+    assert grid == [["·S-01", ""]], "零用例要写成 ·套件名，没套件才是空：%r" % (grid,)
 @pytest.mark.description(
     "读者看到 E2E-01 要能查到 E2E 是什么、属于哪一类，而不是靠猜。"
     "期望：id 全是「大写前缀-两位序号」，每个前缀都在 prefixes 里有 family 和 definition，"

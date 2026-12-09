@@ -156,9 +156,11 @@ def suite(*target):
     用例 nodeid 就变成 test\\test_xxx.py，结果里的层和文件归属会多出一层。
 
     A pytest run exits 0 even when every case inside skipped, so the gate has to read the counts
-    itself. At pre-commit any skip fails the step (`-rs` prints the reason each one gave), unless
+    itself. A skip fails the step at every level (`-rs` prints the reason each one gave), unless
     the caller passed --allow-skip: "no Mac answering, so the iPad's pure logic was not compiled"
-    is a reason to write down, not a green tick.
+    is a reason to write down, not a green tick. It used to fail only at pre-commit, which meant
+    pre-push — the last gate before handing a build to someone else — could print 通过 with a whole
+    layer vanished: no Mac took 9 cases away, no clang took 25.
     """
     need_pytest()
     r = subprocess.run([PY, "-X", "utf8", "-m", "pytest", "-q", "--no-header", "-rs",
@@ -173,11 +175,13 @@ def suite(*target):
     skipped = sum(int(m.group(1)) for m in re.finditer(r"(\d+) skipped", out))
     print("          " + "  ".join(l for l in out.strip().splitlines() if " passed" in l
                                    or " skipped" in l or " failed" in l)[:200])
-    if skipped and level == "pre-commit" and not allow_skip:
+    if skipped and allow_skip:
+        print("          --allow-skip：%d 条跳过被放行，这一层没有人证明过" % skipped)
+    elif skipped:
         why = [l for l in out.splitlines() if l.startswith("SKIPPED")]
         print("\n".join("          " + l for l in why[:12]))
-        raise RuntimeError("%d 条用例被跳过。SKIP 不算通过：要么让它真跑，要么 --allow-skip 并写明原因"
-                           % skipped)
+        raise RuntimeError("%s：%d 条用例被跳过。SKIP 不算通过：要么让它真跑，要么 --allow-skip 并写明原因"
+                           % (level, skipped))
 
 
 def emulator_suite():
@@ -403,15 +407,25 @@ def ledger():
         add("conformance", "未跑", False, False)
 
     dead = OUT / "deadcode.txt"
-    dead_n = 0
+    dead_n = unwritten_n = 0
     if dead.exists():
-        dead_n = len([l for l in dead.read_text(encoding="utf-8").splitlines()
-                      if l and not l.startswith(("file:", " "))])
+        for line in dead.read_text(encoding="utf-8").splitlines():
+            if not re.match(r"^\S+\.java:\d+ ", line):
+                continue
+            if line.rstrip().endswith("unwritten"):
+                unwritten_n += 1
+            else:
+                dead_n += 1
     print("\n== 覆盖口径 ==")
     print("   口径就绪 %d/5 · 达标 %d/5" % (ready, met))
     for r in rows:
         print(r)
     print("   %-13s %d" % ("deadcode", dead_n))
+    print("   %-13s %d" % ("unwritten", unwritten_n))
+
+
+# 必须插着手机或点亮 iPad 才跑得动的层。用来把「这台机器上就能跑」和「设备在场才跑」两个分母分开。
+NEEDS_DEVICE = ("bdd-single", "bdd-cross", "device-emulator", "device-real", "ui")
 
 
 def layer_rows():
@@ -457,6 +471,12 @@ def print_layers():
             total[key] += r[key]
     print("   合计 | %d 条 | 通过 %d | 跳过 %d | 失败 %d | %.1fs" % (
         total["n"], total["ok"], total["skip"], total["bad"], total["s"]))
+    # 一个分母藏两个来源：这台机器上就能跑的，和必须插着手机 / 点亮 iPad 才有意义的。
+    # 混在一起看，「396 条全绿」像是覆盖了全部；其实真机那几十条一条没动。
+    off = sum(r["n"] for k, r in agg.items() if k not in NEEDS_DEVICE)
+    need = total["n"] - off
+    print("   可离线 | %d 条（提交前跑得动）" % off)
+    print("   需在场 | %d 条（手机 / iPad / 模拟器在场才跑得动）" % need)
     if level != "pre-release":
         print("   本阶段未执行：手机界面（instrumented）· iPad 界面 · 真机 E2E —— pre-release 才跑，"
               "所以「0 失败」只代表上面这几层")
@@ -548,8 +568,11 @@ if level != "pre-release" or not skip_build:
         lambda: suite("test_contract.py"))
     # 覆盖率回答「哪些行没执行」，这一条回答「哪些名字没人调」。两种情况互相看不见：
     # 零读但覆盖 100%（用例自己调它）与零覆盖但活着（异常分支）都会在只做其中一项时漏掉。
-    run("引用扫描：声明之后没人读的成员（deadcode.txt）",
-        lambda: sh([PY, "-X", "utf8", str(ROOT / "test" / "deadcode.py"), "--check"], cwd=str(ROOT)))
+    # --strict-writes：读到却从没被赋值的字段也算失败。那种字段只有"半截功能忘了接"一个来源，
+    # 编译器一声不响、每个调用点都判 == null 返回，表现是「这段功能就是不生效」。
+    run("引用扫描：没人读的成员、从没人赋值的字段（deadcode.txt）",
+        lambda: sh([PY, "-X", "utf8", str(ROOT / "test" / "deadcode.py"), "--check", "--strict-writes"],
+                   cwd=str(ROOT)))
 
 # 2) 编译 + 单元 + 自动化测试（JUnit 5，Gradle 的 JVM 测试任务）
 if not skip_build:
@@ -562,6 +585,15 @@ if not skip_build:
     # no device, no signing, no app build involved.
     run("iPad 纯逻辑（small）：下标 / 探针字段 / 语言 / 收件人",
         lambda: suite("test_ipad_small.py"))
+    # The iPad's tap hook answers instead of failing when it cannot find a control. Twenty-six UI
+    # cases ride on it, so "found: 0" has to be a red, not a report to look at later. Pure Python,
+    # no device: this is the cheapest place to keep that promise honest.
+    run("自点口子（small）：找不到控件 / 被盖住 / 没处理函数都要红",
+        lambda: suite("test_hook.py"))
+    # JUnit XML is what CI and editors read. Its whole value is that "did not run" and "ran and
+    # failed" stay two different things, so the writer gets cases of its own.
+    run("报告（small）：JUnit XML 里失败 / 跳过 / 没执行要分得开",
+        lambda: suite("test_junit_xml.py"))
     # The daemon's front door, on loopback: no iPad, no LAN, no jailbreak. ios/test/fakeipad.c
     # compiles the same ios/daddlogic.h the device runs, so this asserts product code.
     run("环回与弱网（medium）：白名单 / 扫描应答 / 镜像来源 / 端口被占 / 进程挂起 / 两路并发 / 丢包乱序重复",
@@ -573,10 +605,18 @@ if level != "pre-commit" and not skip_build:
     head("整包构建")
     run("Gradle assembleDebug + 取包",
         lambda: (gradle(":app:assembleDebug"), copy_apk()))
+    # androidTest 源集只有到 pre-release 的 connectedDebugAndroidTest 才会被编译。控件 id 改名、
+    # 重构删掉测试依赖的类，于是都要等插上手机、跑二十五分钟才发现；让它先过一遍编译器，十几秒。
+    run("AndroidTest 编译（medium）：instrumented 用例进编译器",
+        lambda: gradle(":app:assembleDebugAndroidTest"))
     # 覆盖率不进 pre-commit：它要跑一次完整的 jacocoTestReport，几十秒，而且提交前那一步
     # 已经是秒级的「编译 + 用例」，再加一个生成报告的任务就不再是「秒级小测试」。
     # 数字本身也只是 JVM 一个进程的：手机界面与真机用例在另一个进程里，JaCoCo 看不见。
     run("覆盖率（JaCoCo，仅 JVM 单测）：行 / 分支百分比", jacoco)
+    # 变异检查：把七条已知缺陷放回去，确认对应用例真的会红，再还原。全绿只说明用例跑了，
+    # 这条说明它们守的是缺陷。不进 pre-commit：八次 Gradle 单测约两分钟，提交前那一步是秒级的。
+    run("变异检查（medium）：七条已知缺陷放回去，指定用例必须红",
+        lambda: sh([PY, "-X", "utf8", str(ROOT / "test" / "mutate.py"), "--check"], cwd=str(ROOT)))
 
 # 4) 产物校验 + 真机 + 归档
 if level == "pre-release":
@@ -669,6 +709,14 @@ try:
     cases = sum(r["n"] for r in agg.values())
     skips = sum(r["skip"] for r in agg.values())
     print("\n结果 -> %s（%d 条，跳过 %d）" % (testresults.MERGED, cases, skips))
+    # 机器可读的一份：CI、IDE、以及任何要统计「谁没跑」的脚本读 XML，而不是读我们打的那段字。
+    # 记不上就只是个警告，它与 merged.json 同源，判定不看它。
+    try:
+        ledger_rows = behaviors.measure(behaviors.load(), behaviors.read_cases(), level)
+        xml = testresults.write_junit(testresults.read_merged(), ledger=ledger_rows, level=level)
+        print("   JUnit XML -> %s" % xml)
+    except (OSError, ValueError) as e:              # noqa: BLE001
+        print("   [WARN] JUnit XML 没写出来：%s" % e)
     # 历史留档（flaky 与「从未失败」只能跨轮看）。配不上或写不进去都只是警告：
     # 归档是旁证，不参与判定。
     try:
@@ -699,8 +747,10 @@ verdict()
 ledger()
 
 skipped = [s for s in steps if s["state"] == "skip"]
-if level == "pre-commit" and skipped and not allow_skip:
-    print("\n门禁未通过：pre-commit 里有 %d 步是 SKIP，SKIP 不算通过。" % len(skipped))
+# SKIP 在任何档位都不算通过。pre-release 尤其：设备没插却打印「门禁通过」，等于把「这轮没有
+# 人证明过那个功能」写成了绿色结论。确实只能跳过时加 --allow-skip，并在提交说明里写原因。
+if skipped and not allow_skip:
+    print("\n门禁未通过：%s 里有 %d 步是 SKIP，SKIP 不算通过。" % (level, len(skipped)))
     print("缺设备就说明缺什么，这一步本来要证明的东西没有人证明；确实只能跳过时加 --allow-skip，"
           "并在提交说明里写清原因。")
     fail += 1

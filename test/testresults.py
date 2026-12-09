@@ -196,6 +196,64 @@ def case_id_for(nodeid):
     return re.sub(r"\s+", " ", "::".join(parts)).strip()
 
 
+def write_junit(rows, path=None, ledger=None, level=""):
+    """Publish the merged rows as JUnit XML — the shape CI and every IDE already read.
+
+    Three states must stay distinguishable, because "not run" and "failed" lead to opposite
+    decisions: a case that could not run is `<skipped message=...>`, a case that ran and failed is
+    `<failure>`, and a declared suite with no case at all is a `<skipped>` carrying `NOT_RUN` in a
+    suite of its own. Nothing becomes a green testcase, so no reader can count 457 green ticks
+    where 46 of them never opened a socket.
+    """
+    path = Path(path) if path else (OUT / "junit.xml")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    by_layer = {}
+    for row in rows:
+        by_layer.setdefault(row.get("layer") or "unknown", []).append(row)
+    suites = ET.Element("testsuites", {"name": "DSiPad", "level": str(level or "")})
+    for layer in sorted(by_layer):
+        mine = by_layer[layer]
+        suite = ET.SubElement(suites, "testsuite", {
+            "name": layer,
+            "tests": str(len(mine)),
+            "failures": str(sum(1 for r in mine if r.get("status") == "failed")),
+            "skipped": str(sum(1 for r in mine if r.get("status") != "passed")),
+            "time": "%.3f" % (sum(r.get("duration_ms") or 0 for r in mine) / 1000.0),
+        })
+        for row in mine:
+            case = ET.SubElement(suite, "testcase", {
+                "classname": "%s.%s" % (layer, row.get("case_id") or ""),
+                "name": row.get("name") or row.get("case_id") or "",
+                "time": "%.3f" % ((row.get("duration_ms") or 0) / 1000.0),
+            })
+            description = ET.SubElement(case, "properties")
+            ET.SubElement(description, "property",
+                          {"name": "description", "value": (row.get("description") or "")[:1000]})
+            status = row.get("status")
+            if status == "failed":
+                ET.SubElement(case, "failure", {"message": row.get("error") or "failed"}).text = \
+                    row.get("error") or ""
+            elif status == "passed":
+                pass
+            else:
+                ET.SubElement(case, "skipped", {
+                    "message": row.get("skip_reason") or ("NOT_RUN" if status == "pending" else "skipped")})
+    not_run = [r for r in (ledger or []) if not r.get("n")]
+    if not_run:
+        suite = ET.SubElement(suites, "testsuite", {
+            "name": "未执行", "tests": str(len(not_run)),
+            "failures": "0", "skipped": str(len(not_run)), "time": "0.000",
+        })
+        for r in not_run:
+            why = "NOT_RUN: 本阶段未执行（stage %s）" % (r.get("stage") or "?") \
+                if r.get("state") == "scope" else "NOT_RUN: 还没有用例"
+            ET.SubElement(ET.SubElement(suite, "testcase", {
+                "classname": "behaviour.%s" % r["id"], "name": "%s %s" % (r["id"], r.get("name", "")),
+                "time": "0.000"}), "skipped", {"message": why})
+    ET.ElementTree(suites).write(path, encoding="utf-8", xml_declaration=True)
+    return path
+
+
 if __name__ == "__main__":
     payload = merge(strict=False)
     print("%d records -> %s" % (len(payload["records"]), MERGED))

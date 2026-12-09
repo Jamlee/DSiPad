@@ -10,6 +10,7 @@ Nothing here renders a page: the judgement is one block of console text, and
 that block comes from `console()`. It is rebuilt every run and is not a source.
 """
 
+import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -113,6 +114,7 @@ def measure(registry=None, cases=None, stage=None):
             "level": b.get("level", "P2"),
             "decision": b.get("decision", "test"),
             "why": b.get("why", ""),
+            "until": b.get("until", ""),
             "stage": b.get("stage", ""),
             "n": len(mine),
             "ok": sum(1 for c in mine if c["status"] == "passed"),
@@ -161,15 +163,88 @@ def mapping(registry=None, cases=None):
     return none, many
 
 
-def summary(rows):
+def chain(rows, registry=None):
+    """The causal chain crossed with the risks that actually bit us, one cell at a time.
+
+    A count answers "how many cases"; it cannot answer "where in the path from a button to a pixel
+    is anything proven". Five links, four historical failure shapes, and every cell holds the suite
+    that would catch it: `None` means nobody guards that pair, and a suite id whose cases are zero at
+    this stage means it exists but has not run. Both are printed, so a full green stay cannot imply
+    the whole path is covered.
+    """
+    reg = registry if registry is not None else load()
+    meta = reg.get("chain") or {}
+    links = meta.get("links") or []
+    risks = meta.get("risks") or []
+    cells = {(c["link"], c["risk"]): (c.get("suites") or [])
+             for c in (meta.get("cells") or [])}
+    have = {r["id"]: r for r in rows}
+    grid = []
+    for link in links:
+        line = []
+        for risk in risks:
+            ids = cells.get((link["id"], risk["id"])) or []
+            proved = [i for i in ids if have.get(i, {}).get("n")]
+            declared = [i for i in ids if i in have and not have[i]["n"]]
+            if proved:
+                line.append("/".join(proved))
+            elif declared:
+                line.append("·" + declared[0])
+            else:
+                line.append("")
+        grid.append(line)
+    return links, risks, grid
+
+
+def _wide(text):
+    """Display width: a CJK glyph takes two columns, an ASCII one takes one."""
+    return sum(2 if ord(ch) > 0x2E80 else 1 for ch in text)
+
+
+def _pad(text, width):
+    text = text if _wide(text) <= width else text[: max(1, width - 1)] + "…"
+    return text + " " * max(0, width - _wide(text))
+
+
+def chain_console(rows, registry=None):
+    """The table as text lines. Empty cells are counted out loud; that number is the point."""
+    links, risks, grid = chain(rows, registry)
+    if not links or not risks:
+        return []
+    head = "   " + _pad("链路 \\ 风险", 16) + "".join(_pad(r["name"], 15) for r in risks)
+    lines = ["", "== 因果链 ==", head.rstrip()]
+    filled = total = 0
+    for link, line in zip(links, grid):
+        cells = ""
+        for text in line:
+            cells += _pad(text or "—", 15)
+            total += 1
+            if text:
+                filled += 1
+        lines.append("   " + _pad(link["name"], 16) + cells.rstrip())
+    lines.append("   %d 格填了 %d 格（— 没人守，· 有套件但本阶段没跑）" % (total, filled))
+    return lines
+
+
+def summary(rows, today=None):
+    """Count the ledger. `today` is `YYYY-MM-DD`; a blocked waiver past its date is a gap again.
+
+    A `blocked` entry means "wanted to test it, something outside the repo stops us" and by itself
+    never fails the gate. Without a date that promise is permanent: the same suite can say
+    `blocked` for two years and every run still looks like it was decided. So `until` is required,
+    and once the date passes the entry is counted with the uncovered ones — the waiver ran out.
+    """
+    today = today or datetime.date.today().isoformat()
     bad = sum(r["bad"] for r in rows)
     p0 = [r for r in rows if r["level"] == "P0"]
     gaps = [r for r in rows if r["state"] == "gap"]
     scope = [r for r in rows if r["state"] == "scope"]
-    # decision: test = 要有用例; accept = 人决定不测; blocked = 想测但外部卡住（门禁不红，
-    # 缺口照旧列出来）。第三种是本项目自定义的，不是通用做法。
+    # decision: test = 要有用例; accept = 人决定不测; blocked = 想测但外部卡住（带到期日，过期即缺口）。
+    # 第三种是本项目自定义的，不是通用做法。
     open_gaps = [r for r in gaps if r["decision"] == "test"]
     blocked = [r for r in gaps if r["decision"] == "blocked"]
+    expired = [r for r in blocked if not r["until"] or r["until"] < today]
+    open_gaps = open_gaps + expired
     # A suite whose cases all skipped is not "covered with skips": nothing about it was proven
     # this round. Calling that green is how "0 failed" turns into a false all-clear.
     unproven = [r for r in rows if r["n"] and not r["ok"]]
@@ -194,6 +269,7 @@ def summary(rows):
         "gaps": gaps,
         "open_gaps": open_gaps,
         "blocked": blocked,
+        "expired": expired,
         "scope": scope,
         "unproven": unproven,
     }
@@ -244,6 +320,10 @@ def console(registry=None, cases=None, stage=None):
             s["p0_scope"], "、".join(r["id"] for r in s["scope"] if r["level"] == "P0")))
     for r in s["open_gaps"]:
         lines.append("   未覆盖：%s %s —— %s" % (r["id"], r["name"][:30], r["why"] or "没写原因"))
+    for r in s.get("expired") or []:
+        lines.append("   豁免过期：%s 的 blocked 到期日 %s 已过，按未覆盖算"
+                     % (r["id"], r["until"] or "（没写）"))
+    lines.extend(chain_console(rows, reg))
     none, many = mapping(reg, cases)
     if none or many:
         lines.append("   归不进去：%d 条没有任何套件接住，%d 条同时归了两个以上"

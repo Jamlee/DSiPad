@@ -47,6 +47,11 @@
       "title": "手机界面",
       "definition": "跨页面交互与 instrumented 界面断言：位号弹窗、黑幕、皮肤页、虚拟手柄、映射页、卡片收起"
     },
+    "HOOK": {
+      "family": "测试工具",
+      "title": "iPad 自点口子",
+      "definition": "按 accessibilityIdentifier 点控件的报告：found / landed / sent 怎么读，找不到必须红"
+    },
     "THEME": {
       "family": "界面",
       "title": "主题",
@@ -111,6 +116,11 @@
       "family": "交付",
       "title": "安装包",
       "definition": "包名、版本、可调试标记、装得上"
+    },
+    "REPORT": {
+      "family": "测试工具",
+      "title": "JUnit XML 报告",
+      "definition": "机器读的那份结果：failed / skipped / NOT_RUN 三种写法，谁都不许变成通过"
     }
   },
   "spec_hash": "4f92036f1a71",
@@ -157,7 +167,8 @@
       "keys": [
         "手柄数据的发送时机",
         "状态帧正文",
-        "双路投递"
+        "双路投递",
+        "出站报文"
       ],
       "decision": "test",
       "why": ""
@@ -178,6 +189,7 @@
       "level": "P0",
       "keys": [
         "按键位图",
+        "按键映射",
         "按键去重",
         "面键符号",
         "长按只算一次"
@@ -256,7 +268,8 @@
       "level": "P0",
       "keys": [],
       "decision": "blocked",
-      "why": "rdmfi 探针没做、新 iOS 包没构建；两件都要 Mac，而 Mac 整机不通"
+      "why": "rdmfi 探针没做、新 iOS 包没构建；两件都要 Mac，而 Mac 整机不通",
+      "until": "2027-03-09"
     },
     {
       "id": "PORT-01",
@@ -333,7 +346,8 @@
       "level": "P1",
       "keys": [],
       "decision": "blocked",
-      "why": "功能只在 iPad：ios/DsiPad/DsiPad.m 的 setLatency:online: 与 refreshLatencyPill 每 0.5s 发 PING 算 RTT；安卓不读 PONG。iPad 没有测试目标，Mac 上也跑不了 UI"
+      "why": "功能只在 iPad：ios/DsiPad/DsiPad.m 的 setLatency:online: 与 refreshLatencyPill 每 0.5s 发 PING 算 RTT；安卓不读 PONG。iPad 没有测试目标，Mac 上也跑不了 UI",
+      "until": "2027-03-09"
     },
     {
       "id": "IPAD-01",
@@ -391,6 +405,113 @@
       ],
       "decision": "test",
       "why": ""
+    },
+    {
+      "id": "HOOK-01",
+      "name": "自点口子的报告：找不到控件、被盖住、没处理函数都要当场红",
+      "level": "P0",
+      "keys": [
+        "iPad 自点钩子"
+      ],
+      "decision": "test",
+      "why": ""
+    },
+    {
+      "id": "REPORT-01",
+      "name": "JUnit XML：失败、跳过、没执行要分得开",
+      "level": "P0",
+      "keys": [
+        "JUnit XML 报告"
+      ],
+      "decision": "test",
+      "why": ""
     }
-  ]
+  ],
+  "chain": {
+    "note": "五段链路 × 四种真实咬过的风险。每格填守这一对的套件 id；空格就是没人守。这张表回答「路径上哪一段有证据」，条数回答不了这个问题。",
+    "links": [
+      {
+        "id": "key",
+        "name": "手机按键→位图"
+      },
+      {
+        "id": "tx",
+        "name": "手机出站报文"
+      },
+      {
+        "id": "rx",
+        "name": "守护进程收包"
+      },
+      {
+        "id": "inj",
+        "name": "rdmfi 注入"
+      },
+      {
+        "id": "ui",
+        "name": "界面与探针"
+      }
+    ],
+    "risks": [
+      {
+        "id": "map",
+        "name": "映射不生效"
+      },
+      {
+        "id": "retire",
+        "name": "旧位号不退场"
+      },
+      {
+        "id": "lie",
+        "name": "灯绿但坏"
+      },
+      {
+        "id": "hint",
+        "name": "该提示没提示"
+      }
+    ],
+    "cells": [
+      {
+        "link": "key",
+        "risk": "map",
+        "suites": [
+          "KEY-01"
+        ]
+      },
+      {
+        "link": "tx",
+        "risk": "map",
+        "suites": [
+          "KEY-01"
+        ]
+      },
+      {
+        "link": "tx",
+        "risk": "retire",
+        "suites": [
+          "SEND-01"
+        ]
+      },
+      {
+        "link": "rx",
+        "risk": "retire",
+        "suites": [
+          "LOOP-01"
+        ]
+      },
+      {
+        "link": "ui",
+        "risk": "lie",
+        "suites": [
+          "CARDS-01"
+        ]
+      },
+      {
+        "link": "ui",
+        "risk": "hint",
+        "suites": [
+          "UI-01"
+        ]
+      }
+    ]
+  }
 }

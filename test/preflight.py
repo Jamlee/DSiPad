@@ -12,6 +12,7 @@ tail of the failure output. Whoever is about to run device cases should see the 
 the bench first, on one screen, before any case runs.
 """
 
+import os
 import re
 import socket
 import subprocess
@@ -49,13 +50,24 @@ def _sh(cmd, timeout=20):
 
 
 def phone_serial(cfg):
-    """One attached phone, or None. Two transports (USB and TCP) mean the same handset."""
+    """One attached phone, or None. Two transports (USB and TCP) mean the same handset.
+
+    An AVD from the lab can be sitting on the same adb server — it happened 2026-12-09, when this
+    function described emulator-5554 (whose accessibility switch is off and whose language is
+    en-US) instead of the handset on the desk, and the report sent a person to fix the wrong
+    machine. `ANDROID_SERIAL` or `phone.serial` in AGENTS.local.md decides; emulators only count
+    when one of those names one.
+    """
+    want = (os.environ.get("ANDROID_SERIAL") or (cfg.get("phone") or {}).get("serial") or "").strip()
     out = _sh([_adb(cfg), "devices"])
     serials = [l.split("\t")[0] for l in out.splitlines()[1:] if "\tdevice" in l]
-    if not serials:
+    if want:
+        return want if want in serials else None
+    phones = [s for s in serials if not s.startswith("emulator-")]
+    if not phones:
         return None
-    usb = [s for s in serials if ":" not in s]
-    return usb[0] if usb else serials[0]
+    usb = [s for s in phones if ":" not in s]
+    return usb[0] if usb else phones[0]
 
 
 def check_phone(cfg, serial):
@@ -78,6 +90,38 @@ def check_phone(cfg, serial):
     items.append((OK if awake_forever else TODO, "手机 · 充电不休眠",
                   "已开（%s）" % stay if awake_forever
                   else "没开：开发者选项 -> 充电时保持唤醒"))
+
+    # The pad is only listened to from two places: the activity's own window while it is in
+    # front, and this service when it is not. A reinstall drops the service registration, and
+    # then the card still says online (the bus keeps beating) while every button does nothing.
+    svc = _sh([_adb(cfg), "-s", serial, "shell", "settings", "get", "secure",
+               "enabled_accessibility_services"]).strip()
+    on = _sh([_adb(cfg), "-s", serial, "shell", "settings", "get", "secure",
+              "accessibility_enabled"]).strip()
+    served = "PadAccessibilityService" in svc and on == "1"
+    items.append((OK if served else TODO, "手机 · 无障碍服务",
+                  "已接管手柄输入" if served
+                  else "没开（读回 %r）：设置 -> 无障碍 -> DSiPad 打开；"
+                       "装包、`am force-stop` 都会把它清掉，不开只有 App 在前台时按键才算数"
+                       % (svc or on)))
+
+    # Second source: what the app itself answered, the same number the home-screen bar is drawn
+    # from. The system switch above says what was asked for; acc.json says what the app saw.
+    # They disagree only when the service was killed after registration, and then the bar is
+    # telling the user the opposite of the truth — silently, because a bar that is wrong looks
+    # exactly like a bar that is right.
+    acc = _sh([_adb(cfg), "-s", serial, "shell", "run-as", PHONE_PKG, "cat",
+               "files/acc.json"]).strip()
+    m = re.search(r'"on"\s*:\s*(\d+)', acc)
+    if not m:
+        items.append((MANUAL, "手机 · 无障碍（App 侧）",
+                      "还没有 acc.json：App 起来之后才有这一份，先打开 App 一次"))
+    elif (m.group(1) == "1") != served:
+        items.append((TODO, "手机 · 无障碍（App 侧）",
+                      "App 记的是 %s，系统开关是 %s：两边不一致时首页那条提示会说反——"
+                      "重开 App 再看一次" % (acc, "开" if served else "关")))
+    else:
+        items.append((OK, "手机 · 无障碍（App 侧）", "与系统开关一致"))
 
     prefs = _sh([_adb(cfg), "-s", serial, "shell", "run-as", PHONE_PKG, "cat",
                  "shared_prefs/ds4ipad.xml"])

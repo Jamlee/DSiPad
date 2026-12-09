@@ -9,14 +9,21 @@ Real phone only — OPPO R17 Pro, model PBDM00, ColorOS V7.1 (Android 10). Emula
     python test\\device_ui.py --filter=MainScreenTest
     python test\\device_ui.py --force-install  # reinstall even when the bytes match
 
-APKs are installed only when their sha256 differs from what the phone already holds, and the
-install itself goes through the phone's file manager when adb is refused (see
-install_via_filemanager). An upgrade needs no tap; the once-per-package first install does.
+APKs are installed only when their sha256 differs from what the phone already holds. A first
+install goes through the phone's own file manager, always, and that includes
+`app-debug-androidTest.apk`: `adb install` is refused by the ROM ("PC install attack detected",
+Failure [-99]), `pm install` from `/sdcard` is denied by SELinux, and `pm install` from
+`/data/local/tmp` is not the route this project uses. An upgrade over adb is allowed, so it
+needs no tap; only the first install does, and it asks once per package. Both APKs share that
+one path — `install_via_filemanager` is the only implementation, so a new package or a new
+runner must call it rather than grow a second copy in a scratch script.
 
 The cases are started with `adb shell am instrument`, not with Gradle's connected task: AGP
 uninstalls and reinstalls both APKs on every run even when the bytes are identical, which is a
-fresh installer session per run and, on ColorOS, a guard page to tap through every time. The
-package manager is only touched when the APK really changed.
+fresh installer session per run and, on ColorOS, a guard page to tap through every time. That
+also means a `connectedDebugAndroidTest` run on this phone ends with both packages gone, so
+every later BDD scenario skips for "app cannot be brought to the front". The package manager is
+only touched when the APK really changed.
 
 This script refuses every other model and ColorOS build: the install path is driven by that
 ROM's own screens (its labels, its component names, its button geometry), so anything else
@@ -269,10 +276,25 @@ def apk_sha(path):
 
 
 def installed_sha(sdk, package):
-    """sha256 of the base.apk installed for `package`, or "" when it is not installed."""
-    r = adb(sdk, "shell", "pm", "path", package)
+    """sha256 of the base.apk installed for `package`, or "" when it is not installed.
+
+    Only an answer from the phone counts as "not installed". A wireless link that drops between
+    the question and the reply looks identical on stdout, and reading it as absent sends an
+    already-installed app down the first-install path — the file manager's 安装包 tab, which for
+    an app that is in fact there has nothing to install.
+    """
+    out = ""
+    for _ in range(3):
+        r = adb(sdk, "shell", "pm", "path", package, timeout=30)
+        out = (r.stdout or "") + (r.stderr or "")
+        if r.returncode == 0 and "error:" not in out:
+            break
+        time.sleep(2)
+    else:
+        raise RuntimeError("could not ask the phone whether %s is installed: %s"
+                           % (package, out.strip() or "no answer"))
     paths = [ln.split(":", 1)[1].strip()
-             for ln in (r.stdout or "").splitlines() if ln.startswith("package:")]
+             for ln in out.splitlines() if ln.startswith("package:")]
     if not paths:
         return ""
     base = next((p for p in paths if p.endswith("base.apk")), paths[0])
@@ -431,12 +453,22 @@ def tap_bottom_button(sdk):
 
     The installer's confirm button ("安装", literal UI text) is drawn: it is visible in a
     screenshot and absent from the accessibility dump, so no text tap can reach it and a dump
-    alone makes the page look empty. It sits as a full-width bar centred at 88 % of the screen
-    height on this ROM.
+    alone makes the page look empty. It is a full-width bar near the bottom.
+
+    93 % of the reported height, not 88 %: `wm size` reports 1080x2400 while the rendered
+    surface is 1080x2340 (the navigation bar is outside it), and the button's centre sits at
+    y 2236 of 2400. Tapping the old 88.5 % landed 19 px above the bar, on white space, and the
+    install silently did nothing — the page never changed, so it looked like a missing prompt
+    rather than a missed tap. The fallback keeps the older ratio for a build that draws higher.
     """
-    w, h = screen_size(sdk)
-    adb(sdk, "shell", "input", "tap", str(w // 2), str(int(h * 0.885)))
-    time.sleep(2.0)
+    for ratio in (0.930, 0.885):
+        before = screen_text(sdk)
+        w, h = screen_size(sdk)
+        adb(sdk, "shell", "input", "tap", str(w // 2), str(int(h * ratio)))
+        time.sleep(2.0)
+        if screen_text(sdk) != before:
+            return True
+    return False
 
 
 def install_via_filemanager(sdk, apk, package):
@@ -452,8 +484,11 @@ def install_via_filemanager(sdk, apk, package):
     """
     remote = "/sdcard/Download/" + apk.name
     adb(sdk, "push", str(apk), remote, timeout=180)
-    # The file manager's "安装包" tab is a media-library view, so a pushed APK stays invisible
-    # until the scanner has seen it.
+    # The 安装包 tab is not a directory listing: the file manager keeps its own index and a
+    # pushed APK stays invisible to it — the page reads 无文件 on both sub-tabs — until the
+    # process is restarted and rebuilds that index from disk. The MEDIA_SCANNER broadcast is
+    # still sent first because a media-rescan is enough on some builds, but on this ROM it is
+    # not, so the restart below is what actually makes the file appear.
     adb(sdk, "shell", "am", "broadcast", "-a",
         "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file://" + remote)
     time.sleep(1.5)
@@ -464,12 +499,24 @@ def install_via_filemanager(sdk, apk, package):
     if "需要您验证身份" in screen_text(sdk):
         tap_node(sdk, "取消")
         time.sleep(1.0)
-    adb(sdk, "shell", "monkey", "-p", "com.coloros.filemanager",
-        "-c", "android.intent.category.LAUNCHER", "1", timeout=60)
-    time.sleep(2.5)
+    adb(sdk, "shell", "am", "force-stop", "com.coloros.filemanager")
+    time.sleep(1.0)
+    adb(sdk, "shell", "am", "start", "-n", "com.coloros.filemanager/.Main", timeout=60)
+    time.sleep(3.0)
+    # From the home page the category page is one tap away; a re-opened manager may also land
+    # straight on 安装包, so both are tried and the second one is allowed to fail.
+    tap_node(sdk, "全部文件")
+    time.sleep(1.5)
     if not tap_node(sdk, "安装包"):
         return False
     time.sleep(2)
+    # The 安装包 tab opens on 「已安装」, and a freshly pushed APK is only listed under
+    # 「未安装」. Without this tap the page reads 无文件, `tap_node(apk.name)` answers False and
+    # the install looks like a missing prompt. Same for the test APK: it is never installed
+    # yet, so it is always in that tab.
+    if not node_bounds(sdk, apk.name):
+        tap_node(sdk, "未安装")
+        time.sleep(1.5)
     if not tap_node(sdk, apk.name):
         return False
     time.sleep(2.5)
@@ -512,13 +559,20 @@ def install_via_filemanager(sdk, apk, package):
 def install_apks(sdk, apks, force=False):
     """Install the app and test APKs ourselves instead of letting UTP hang on them.
 
+    Both APKs take the same route, and the test APK is not an exception: it is pushed and
+    installed by the file manager exactly like `app-debug.apk`. Anything that installs over
+    adb — `adb install`, `pm install`, or Gradle's `connectedDebugAndroidTest` — is refused
+    or blocked by this ROM, so a test package that a Gradle task installs is a package that
+    never lands.
+
     Three cases, and the difference between them is what the ROM allows:
     - bytes already match the phone: nothing to do, so nothing is touched;
     - package absent: go straight to the file manager. The adb path cannot succeed here — it
       ends in the owner-identity dialog, which wants the lock-screen password and stays on the
       screen until a human answers it;
     - package present: adb install is an upgrade, which ColorOS does allow, so try it first and
-      fall back to the file manager if the ROM still refuses.
+      fall back to the file manager if the ROM still refuses. The test APK reaches this case
+      after its first install, and an upgrade keeps the instrumentation target in place.
 
     Returns "ok", "blocked" (the owner has to approve on the phone) or "failed". A blocked
     install is an absent environment, not a broken build, so the caller must not report it
@@ -529,7 +583,11 @@ def install_apks(sdk, apks, force=False):
         # Whether the package is there is asked every time: --force-install overrides only the
         # byte comparison, never this. Skipping the question sent a forced reinstall of an
         # installed package down the file-manager path, which is the first-install path.
-        have = installed_sha(sdk, pkg) if pkg else ""
+        try:
+            have = installed_sha(sdk, pkg) if pkg else ""
+        except RuntimeError as e:
+            print(str(e), file=sys.stderr)
+            return "blocked"
         if have and not force and have == apk_sha(apk):
             print("  %s unchanged on the phone, skipping install" % pkg)
             continue
@@ -687,6 +745,32 @@ RESULT_STATUS = {"0": "passed", "-1": "broken", "-2": "failed", "-3": "skipped",
 ANIMATIONS = ("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
 
 
+def app_prefs(sdk, pkg):
+    """The app's own settings file, as text, or "" when it cannot be read."""
+    r = adb(sdk, "shell", "run-as", pkg, "cat", "shared_prefs/ds4ipad.xml")
+    out = (r.stdout or "") if r.returncode == 0 else ""
+    return out if out.lstrip().startswith("<?xml") else ""
+
+
+def prefs_restore(sdk, pkg, text):
+    """Put the app's settings back after the cases.
+
+    `PadMacroPressTest` points `Cfg.ip` at 127.0.0.1 to listen on a local socket and restores it in
+    `@After`. A run that is killed — a mutant, Ctrl-C, the ROM's UiAutomation crash — never reaches
+    `@After`, and the phone keeps talking to itself: the next cross-machine scenario fails as "the
+    phone never got the theme" with a healthy card on screen. This is the only place that sees
+    every ending, so the snapshot lives here rather than in the case.
+    """
+    if not text:
+        return
+    local = ROOT / "out" / "prefs-backup.xml"
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_text(text, encoding="utf-8")
+    remote = "/data/local/tmp/dsipad-prefs.xml"
+    adb(sdk, "push", str(local), remote)
+    adb(sdk, "shell", "run-as", pkg, "cp", remote, "shared_prefs/ds4ipad.xml")
+
+
 def animation_scales_off(sdk):
     """Set the three animation scales to 0 and return the values they had.
 
@@ -767,13 +851,20 @@ def run_instrumented(sdk, cls_fq):
     session, and a fresh session is exactly the guard page the install automation exists to
     survive. The package manager is now entered only when an APK really changed.
     """
-    adb(sdk, "shell", "am", "force-stop", PACKAGES["app-debug.apk"])
+    # Leave first, then `am kill`: `am force-stop` marks the package as stopped and the system
+    # clears this app's accessibility service, so the pad reads "online" while every button does
+    # nothing until a person flips that switch again. `am kill` only SIGKILLs a background proc.
+    adb(sdk, "shell", "input", "keyevent", "3")
+    time.sleep(0.6)
+    adb(sdk, "shell", "am", "kill", PACKAGES["app-debug.apk"])
     # force-stop returns before the kill has actually landed on this ROM. Starting the
     # instrumentation straight away lets the pending kill hit the freshly started process,
     # and `am instrument` reports that as "Process crashed" halfway through the suite —
     # random test, always green when run alone. Give the kill a moment to finish.
     time.sleep(1.5)
     saved = animation_scales_off(sdk)
+    pkg = PACKAGES["app-debug.apk"]
+    prefs = app_prefs(sdk, pkg)
     cmd = ["shell", "am", "instrument", "-w", "-r"]
     if cls_fq:
         cmd += ["-e", "class", cls_fq]
@@ -783,6 +874,7 @@ def run_instrumented(sdk, cls_fq):
         out = (r.stdout or "") + (r.stderr or "")
     finally:
         animation_scales_restore(sdk, saved)
+        prefs_restore(sdk, pkg, prefs)
     (ROOT / "out" / "ui-instrument.log").write_text(out, encoding="utf-8")
     return out, parse_instrument(out)
 

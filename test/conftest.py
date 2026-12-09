@@ -33,6 +33,8 @@ BUCKETS = {
 LAYER_OF = {
     "单元 · 纯计算（small）": "unit",
     "契约 · 跨端一致性（small）": "contract",
+    "测试工具 · 自点口子（small）": "contract",
+    "测试工具 · 报告（small）": "contract",
     "环回 · 守护进程收包（medium）": "loopback",
     "环回 · 弱网（medium）": "loopback",
     "环回 · 异常与并发（medium）": "loopback",

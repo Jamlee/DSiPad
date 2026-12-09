@@ -59,6 +59,9 @@ def declarations(path):
         indent, body = re.match(r"^(\s*)(.*)$", line).groups()
         if not body or body.startswith(("//", "*", "@", "}")):
             continue
+        # `private static class Entry {` / `interface X {` 不是字段：内嵌类型没有「赋值」这回事
+        if re.search(r"\b(class|interface|enum)\s", body):
+            continue
         # 缩进行里没有修饰符的，是方法体里的局部语句（`long wait = 16 - spent;`），不是成员
         if indent and not re.match(MODS + r"\b", body):
             continue
@@ -95,36 +98,65 @@ def count(corpus, name, decl_file, decl_line):
                 continue
             for m in re.finditer(r"(?<![\w$])%s(?![\w$])" % re.escape(name), line):
                 rest = line[m.end():].lstrip()
+                before = line[:m.start()].rstrip()
                 if re.match(r"(=|\+\+|--|\+=|-=|\*=|/=)", rest) and not rest.startswith("=="):
+                    writes += 1
+                elif before.endswith(("++", "--")):     # 前置自增 `++refreshSeq` 也是赋值
                     writes += 1
                 else:
                     reads += 1
     return reads, writes
 
 
+def initialized(text):
+    """声明行自带 `=` 初始化的，不算「从没赋值」。"""
+    head = text.split(";")[0]
+    return "=" in head.replace("==", "")
+
+
 def main():
     files = sorted(SRC.rglob("*.java"))
     corpus = [(str(f), strip(f.read_text(encoding="utf-8")).splitlines()) for f in files]
     rows = []
+    half = []
     for f, (path, _lines) in zip(files, corpus):
         for name, kind, line, text in declarations(f):
             reads, writes = count(corpus, name, path, line)
             if reads == 0:
                 rows.append((f.relative_to(ROOT).as_posix(), line, name, kind, reads, writes, text))
+            elif kind == "field" and writes == 0 and not initialized(text):
+                # 只读不写：声明了、被读了、从没被赋值。`MainActivity.accBar` 就是这样——字段在、
+                # 五处 `if (accBar == null) return;` 在、提示条从来没被创建过，功能是死的而编译器
+                # 一声不吭。它和「只写不读」是同一个洞的两面，只看 reads 永远看不见。
+                half.append((f.relative_to(ROOT).as_posix(), line, name, kind, reads, writes, text))
 
     OUT.mkdir(parents=True, exist_ok=True)
-    body = ["file:line name kind reads writes", ""]
+    # 一种行格式，不留空行和注释：下游（gate 的「覆盖口径」）按「路径:行号 起头」数行，
+    # 加一行说明文字就会被当成一个成员算进去。
+    body = ["file:line name kind reads writes flag", ""]
     for path, line, name, kind, reads, writes, text in rows:
-        body.append("%s:%d %s %s %d %d" % (path, line, name, kind, reads, writes))
+        body.append("%s:%d %s %s %d %d none" % (path, line, name, kind, reads, writes))
+    for path, line, name, kind, reads, writes, text in half:
+        body.append("%s:%d %s %s %d %d unwritten" % (path, line, name, kind, reads, writes))
     (OUT / "deadcode.txt").write_text("\n".join(body) + "\n", encoding="utf-8")
 
     for path, line, name, kind, reads, writes, text in rows:
         print("%s:%d  %s (%s)  reads=%d writes=%d" % (path, line, name, kind, reads, writes))
         print("    " + text)
-    print("\n%d 个成员没人读（清单写进 %s）" % (len(rows), OUT / "deadcode.txt"))
+    for path, line, name, kind, reads, writes, text in half:
+        print("%s:%d  %s (%s)  reads=%d writes=%d  ← 只读不写" % (path, line, name, kind, reads, writes))
+        print("    " + text)
+    print("\n%d 个成员没人读，%d 个字段从没被赋值（清单写进 %s）"
+          % (len(rows), len(half), OUT / "deadcode.txt"))
 
     if "--check" in sys.argv and rows:
-        print("失败：这些名字声明之后没人用，删掉或补上调用方")
+        print("失败：上面这些名字声明之后没人用，删掉或补上调用方")
+        return 1
+    # 「只读不写」先只报不判：它抓到的第一个真命中就躺在一个没人接完的功能里
+    # （VirtualPadActivity 的 macro* 那四个字段，读得到、从没赋值过，所以那个叠加层永远是空的）。
+    # 删还是接，得人决定；定了之后加 --strict-writes，让它和上面那一类一样卡门禁。
+    if "--strict-writes" in sys.argv and half:
+        print("失败：上面这些字段被读了却从没赋值，功能是死的")
         return 1
     return 0
 
