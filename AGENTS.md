@@ -226,6 +226,64 @@ those cases skip.
   phone's, and the pull gesture does not arm reliably. Treat the lab as a smoke and version
   sweep, not as the release verdict — that stays with the phone.
 
+## Simulated pads
+
+`android/simpad/` is a separate app (`com.jamlee.simpad`) for testing pad handling without hardware.
+Each of its four slots is a real `/dev/uinput` device, so Android classifies it by vendor and product
+and applies the layout of the model it claims to be — `054c:09cc` gets Sony's layout, `045e:0b12` the
+Xbox one, and the two disagree about nearly every button number. Nothing is shared with `:app`;
+installing one does not touch the other.
+
+- `python test\uipad.py prep` once per emulator boot: `adb root`, `/dev/uinput` world-writable,
+  SELinux permissive. A retail phone cannot be prepared and is not a target.
+- `python test\uipad.py run "attach 1 ds4; down 1 cross"` also exists as a broadcast
+  (`-n com.jamlee.simpad/.SimReceiver -a com.jamlee.simpad.CMD`), which is what a case uses.
+- Readback is `files/simpad.json`; assert there, not on the screen.
+- The device numbers are asserted by `:simpad:testDebugUnitTest`, because a wrong one arrives as the
+  wrong button and looks like a bug on the other end of the wire.
+- Where those numbers come from: `test/golden/keylayout/` are verbatim copies of the layouts AOSP
+  ships, `scripts/gen_pad_codes.py` generates `test/golden/pad_codes.txt` from them, and
+  `PadCodesTest` holds the tables against it. Never type a code from memory into the table or into a
+  case — a layout is what Android applies, and it is a file.
+- A layout only names kernel codes; which code a physical pad produces is the driver's business.
+  They disagree for the DS4: the layout's `0x131` = ✕ is the legacy `hid-sony` order, while
+  `hid-playstation` reports ✕ as `0x130`. The tool reproduces the layout's numbering (an Android 10
+  phone); `python test\uipad.py compare <event>` measures a real pad when one is at hand.
+
+## Using the pads in a case
+
+A case talks to `test/pads.py`, never to `adb` or to the broadcast, and it asserts what the system
+reports rather than what the tool says it sent.
+
+```python
+import pads
+
+with pads.lab().slot("ds4", 1) as pad:
+    pad.press("cross")
+    assert "BTN_EAST" in pads.lab().classify("ds4")["KeyState (pressed)"]
+```
+
+- `pads.lab()` raises `Absent` with a reason when there is no emulator, no root or no `/dev/uinput`;
+  the fixture turns it into a skip that names the missing piece. Never a pass, never a hang.
+- `with lab.slot(kind, n) as pad` attaches on entry and detaches in `finally`, so a failing case does
+  not leave a ghost pad behind for the next one.
+- `press`, `release`, `tap(hold=0.26)`, `stick`, `trigger`, `hat`, `reset` say what to do;
+  `state()` reads the tool's own view, `classify(kind)` and the device's `KeyState` / `AbsState` read
+  the system's. Only the second kind is evidence — `state()` proves bytes were written, nothing more.
+- A device is found by vendor and product, not by input id: the id shifts between boots.
+- Classify first. A device that is present but reported as `KEYBOARD` is a wrong layout, and every
+  later assertion fails for a reason that has nothing to do with the code under test.
+- `test/test_uipad.py` is the worked example (five cases). It is a bench tool's own suite, not part
+  of the gate: run it by hand like the app's own unit cases.
+
+```
+.\gradlew.bat :simpad:testDebugUnitTest              # the key tables against the golden file
+python -m pytest test\test_uipad.py                   # the system's view, on a prepared emulator
+```
+
+The gate stays out of both on purpose: `:simpad` is a tool that produces pads, and a pad suite that
+needs an emulator must not decide whether the product ships.
+
 ## Report
 
 Every runner writes one format, `test-results/v1`: one JSON object per line under
@@ -341,8 +399,10 @@ ios/rdmfi.m                RetroArch tweak
 ios/proto.h                generated, do not hand-edit
 ios/devices.h              generated, do not hand-edit
 assets/themes/             theme sources: <key>.android.jpg, <key>.ios.jpg
+android/simpad/            bench tool: four kernel-level pads through /dev/uinput, own package
 test/                      gate.py, test_contract.py, test_device.py, test_apk.py, device_ui.py,
-                           install_apks.py, localenv.py, emutray.py, test_emulator.py
+                           install_apks.py, localenv.py, emutray.py, test_emulator.py, uipad.py,
+                           pads.py (case-facing facade), test_uipad.py
 site/                      landing page, en and zh; published with wrangler, see Site
 dist/v<version>/           release archive
 ```
