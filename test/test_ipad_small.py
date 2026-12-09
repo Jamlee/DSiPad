@@ -21,6 +21,27 @@ import localenv  # noqa: E402
 
 SRC_DIR = ROOT / "ios" / "DsiPad"
 TEST_SRC = ROOT / "ios" / "test" / "LogicTest.m"
+# 黄金帧只有一个：安卓侧 PadFrameGoldenTest 逐字节钉它，iPad 侧解析器拿同一份文件核对字段。
+# 传过去的是仓库里这一份，不是 Mac 上的副本。
+GOLDEN = ROOT / "test" / "golden" / "pad_frame.txt"
+
+# 每组有多少条 check。删掉 LogicTest.m 里任何一条，这里就会对不上——不然「ok n/n」里 n 和 m
+# 一起变小，删断言永远是绿的。加用例就必须在这张表上也加一笔，diff 里看得见。
+EXPECTED = {
+    "index": 15,
+    "probe": 3,
+    "lang": 9,
+    "ips": 4,
+    "offline": 9,
+    "pad": 25,
+    "macro": 18,
+    "hud": 10,
+    "theme": 12,
+}
+# wire 组：每一行黄金帧 12 条（解析 + 位号 + 序号 + 位图 + 两个十字键 + 六个轴），G 行 1 条；
+# 另有 14 条与黄金帧无关的固定检查（旧格式 2 条、越界 2 条、短包 / 空包 2 条、RTT 4 条、GONE 4 条）。
+WIRE_PER_ROW = 12
+WIRE_FIXED = 14
 # 每一组逻辑各要一段说明：跳过（没有 Mac）时也要带着它进报告，所以说明挂在参数上，
 # 不是写在函数体里——函数体在 setup 跳过时一行都不执行。
 AREA_DOC = {
@@ -32,19 +53,23 @@ AREA_DOC = {
             "解析错会让界面语言不是用户选的那一档。",
     "ips": "收到的手机地址表：HELLO 记下的来源、去重与顺序。"
            "漏记会让主题发不到那台手机。",
+    "offline": "离线两步：2 秒没包把卡标成灰，30 秒还没包就把卡摘掉。"
+               "只灰不摘会让一张死卡永远占着一格，只摘不灰会让用户以为是拔了。",
     "pad": "设备表与收件人：位号与 hw: 状态键的对应，以及 THEME 该发给哪些人。"
            "发错人就是「iPad 切了、手机没跟」那次事故。",
     "macro": "连招串解析与回显：新旧写法都认、128 步上限、按端口保存。"
              "少认一种写法就是用户存过的连招按不出来。",
     "hud": "HUD 数值与上色门限：延迟与扳机的取值夹取、颜色档位边界。"
            "门限写错会长期显示绿灯，而操作已经拖影。",
+    "theme": "主题页网格铺满：同一块屏横着拿与竖着拿，列数不同、最后一行都贴到底边。"
+             "只按宽度算格子会让全屏页面上下各留一块空地板。",
     "wire": "报文拼装：DS4P 行的字段顺序与位图十六进制写法，与黄金帧同源。"
             "少补一位或多补一位都会被 iPad 侧解析成另一个按键。",
 }
 
 AREAS = [pytest.param(a, marks=pytest.mark.description(AREA_DOC[a.rstrip(":")]),
                       id=a.rstrip(":"))
-         for a in ("index:", "probe:", "lang:", "ips:", "pad:", "macro:", "hud:", "wire:")]
+         for a in ("index:", "probe:", "lang:", "ips:", "offline:", "pad:", "macro:", "hud:", "theme:", "wire:")]
 
 CFG = localenv.load()
 MAC = CFG.get("mac") or {}
@@ -108,6 +133,27 @@ def _mac_ready():
     return rc == 0 and "Darwin" in out
 
 
+def golden_rows():
+    """黄金帧里的数据行（# 开头是注释）：[(变体, 位号), …]"""
+    rows = []
+    for line in GOLDEN.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        cols = line.split("|")
+        if len(cols) >= 5:
+            rows.append((cols[0], cols[1]))
+    return rows
+
+
+def expected_count(area):
+    """这一组该跑多少条：wire 由黄金帧的行数算出，其余是上面那张表。"""
+    if area != "wire":
+        return EXPECTED[area]
+    rows = golden_rows()
+    return WIRE_FIXED + sum(1 if v == "G" else WIRE_PER_ROW for v, _p in rows)
+
+
 def build_on_mac():
     """Compile once on the Mac; return a callable that runs one area there."""
     rc, out = mac_ssh("mkdir -p %s" % MAC_DIR, timeout=20)
@@ -115,7 +161,8 @@ def build_on_mac():
         raise AssertionError("Mac 上建不了目录：%s" % _clean(out)[-300:])
     for local, name in ((SRC_DIR / "dslogic.h", "dslogic.h"),
                         (ROOT / "ios" / "rdlogic.h", "rdlogic.h"),
-                        (TEST_SRC, "LogicTest.m")):
+                        (TEST_SRC, "LogicTest.m"),
+                        (GOLDEN, "pad_frame.txt")):
         rc, out = mac_push(str(local), "%s/%s" % (MAC_DIR, name))
         if rc != 0:
             raise AssertionError("往 Mac 传 %s 失败：%s" % (name, _clean(out)[-300:]))
@@ -123,7 +170,8 @@ def build_on_mac():
                       % MAC_DIR, timeout=180)
     if rc != 0:
         raise AssertionError("Mac 上编译失败：\n%s" % _clean(out)[-800:])
-    return lambda area: mac_ssh("cd %s && ./dsitest --only '%s'" % (MAC_DIR, area), timeout=60)[1]
+    return lambda area: mac_ssh("cd %s && ./dsitest --only '%s' --golden ./pad_frame.txt"
+                                % (MAC_DIR, area), timeout=60)[1]
 
 
 @pytest.fixture(scope="module")
@@ -148,5 +196,17 @@ def test_ipad_pure_logic(runner, area, request):
     assert not failed, "%s 这组逻辑有 %d 条不成立：\n%s" % (area, len(failed), "\n".join(failed))
     m = re.search(r"ok (\d+)/(\d+)", body)
     assert m, "测试程序没打印结果行：\n%s" % body
-    assert m.group(1) == m.group(2), "%s 这组有 %d 条没跑起来" % (
-        area, int(m.group(2)) - int(m.group(1)))
+    ran, all_ran = int(m.group(1)), int(m.group(2))
+    assert ran == all_ran, "%s 这组有 %d 条没跑起来" % (area, all_ran - ran)
+
+    want = expected_count(area.rstrip(":"))
+    assert all_ran == want, (
+        "%s 这组跑了 %d 条，表里写的是 %d 条。删掉的断言必须在这里也删一笔，"
+        "否则「ok n/n」会随着断言一起变小，删了就永远绿：\n%s"
+        % (area, all_ran, want, "\n".join(l for l in body.splitlines() if l.startswith("PASS"))[:1500]))
+
+    if area.rstrip(":") == "wire":
+        rows = len(golden_rows())
+        assert ("rows %d" % rows) in body, (
+            "解析器没有按黄金帧跑：命令行说该有 %d 行，实际输出里没有「rows %d」——"
+            "文件没传过去或者没读着，19 条检查会变成对着空文件全过" % (rows, rows))

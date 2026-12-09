@@ -1084,31 +1084,47 @@ static UIColor *RDt(NSString *k, CGFloat a) {
 /* ---------- 主题选择：一行两个，一屏正好 4 个，多的一格往下滑 ---------- */
 @interface ThemePickVC : UIViewController
 @property (nonatomic, copy) void (^onPick)(NSUInteger idx);
+- (void)buildForSize:(CGSize)size;
 @end
 
-@implementation ThemePickVC
+@implementation ThemePickVC {
+    CGSize _builtFor;
+}
+
 - (BOOL)prefersStatusBarHidden { return YES; }
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = RD_CARD;
+}
+
+/* 横屏竖屏各算一次：格子数、宽高比都按当前屏幕重排。以前只在 viewDidLoad 里算一遍，
+   转屏之后照旧用竖屏的列宽横向铺开，底下就露出一整块空地板 */
+- (void)viewWillLayoutSubviews {
+    [super viewWillLayoutSubviews];
+    CGSize s = self.view.bounds.size;
+    if (s.width < 1 || s.height < 1) return;
+    if (CGSizeEqualToSize(s, _builtFor) && self.view.subviews.count) return;
+    _builtFor = s;
+    [self buildForSize:s];
+}
+
+- (void)buildForSize:(CGSize)size {
+    for (UIView *v in [self.view.subviews copy]) [v removeFromSuperview];
 
     /* 主题就是换整台机器的皮肤，本身该占满屏；做成小弹窗会让人以为只是改这一块 */
     CGFloat gap = 16, left = 24, head = 58, footH = 24;
-    NSInteger cols = 5;
     NSArray *allThemes = [RDTheme all];
-    NSInteger nRows = ((NSInteger)allThemes.count + cols - 1) / cols;
-    CGFloat pw = self.view.bounds.size.width;
-    CGFloat ph = self.view.bounds.size.height;
-    CGFloat cw0 = (pw - left * 2 - gap * (cols - 1)) / cols, ch0 = cw0 * 0.62;
-    /* 屏幕矮的时候按高度反推格子，保证 13 格 + 底注一屏装下，不用滚 */
-    CGFloat needH = head + 8 + nRows * (ch0 + gap) - gap + footH;
-    if (needH > ph) {
-        ch0 = (ph - head - 16 + gap - footH - nRows * gap) / nRows;
-        cw0 = ch0 / 0.62;
-    }
-    /* 全屏以后格子按宽度算完只剩上半屏，剩下那片空地板要把网格压到垂直居中 */
-    CGFloat gridH = nRows * (ch0 + gap) - gap;
-    CGFloat top = MAX(8, (ph - head - footH - gridH) / 2);
+    /* 13 格 + 右下那张说明卡跨两列，一共 15 格：格子尺寸按「铺满这块屏」反推，
+       横屏落 5×3、竖屏落 3×5，最后一行永远贴着底边 */
+    DSIThemeGrid gr = DSIThemeGridFor(size.width, size.height,
+                                      (NSInteger)allThemes.count + 2,
+                                      gap, left, head, footH);
+    if (gr.cols < 2 || gr.rows < 1 || gr.cellW < 8 || gr.cellH < 8) return;
+    NSInteger cols = gr.cols, nRows = gr.rows;
+    CGFloat cw0 = gr.cellW, ch0 = gr.cellH;
+    CGFloat pw = size.width, ph = size.height;
+    CGFloat top = head;
     UIView *panel = [[UIView alloc] initWithFrame:CGRectMake(0, 0, pw, ph)];
     panel.backgroundColor = RD_CARD;
     [self.view addSubview:panel];
@@ -1990,6 +2006,35 @@ static BOOL isXboxName(NSString *nm)
 @end
 
 /* ---------- home ---------- */
+/* 齿轮图标：8 颗齿 + 一圈机身 + 中间轴孔，纯描边。画一次的代价是几微秒，换来的是
+   跟皮肤同色、任何倍率都不糊——字形版本在 20 点下会被 emoji 字体接管 */
+static UIImage *DSIGearIcon(CGFloat size) {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 0);
+    CGPoint c = CGPointMake(size / 2, size / 2);
+    CGFloat lw = size * 0.075, rBody = size * 0.255, rTooth = size * 0.40;
+    UIBezierPath *ring = [UIBezierPath bezierPathWithArcCenter:c radius:rBody
+                                                       startAngle:0 endAngle:M_PI * 2 clockwise:YES];
+    ring.lineWidth = lw;
+    [ring stroke];
+    for (int i = 0; i < 8; i++) {
+        CGFloat a = (CGFloat)i * M_PI / 4.0;
+        UIBezierPath *tooth = [UIBezierPath bezierPath];
+        [tooth moveToPoint:CGPointMake(c.x + cos(a) * (rBody + lw * 0.2),
+                                       c.y + sin(a) * (rBody + lw * 0.2))];
+        [tooth addLineToPoint:CGPointMake(c.x + cos(a) * rTooth, c.y + sin(a) * rTooth)];
+        tooth.lineWidth = size * 0.125;
+        tooth.lineCapStyle = kCGLineCapRound;
+        [tooth stroke];
+    }
+    UIBezierPath *hub = [UIBezierPath bezierPathWithArcCenter:c radius:size * 0.095
+                                                     startAngle:0 endAngle:M_PI * 2 clockwise:YES];
+    hub.lineWidth = lw;
+    [hub stroke];
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [img imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
 @interface PadVC : UIViewController
 @property (nonatomic, strong) CAGradientLayer *bg;
 @property (nonatomic, strong) UIImageView *bgImg;
@@ -2124,21 +2169,31 @@ static BOOL isXboxName(NSString *nm)
     /* 延时不再单挂在标题右边，改成和「N 台」同一排的胶囊 */
 
     self.gear = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.gear.frame = CGRectMake(w - 62, 24, 44, 44);
-    [self.gear setTitle:@"⚙" forState:UIControlStateNormal];
-    self.gear.titleLabel.font = [UIFont systemFontOfSize:20];
-    [self.gear setTitleColor:RDt(@"ink", 1) forState:UIControlStateNormal];
+    self.gear.frame = CGRectMake(w - 50, 21, 34, 34);
+    /* 齿轮是画出来的描边图，不是 ⚙ 字形：这个字在这台机器上走彩色 emoji 字体，
+       20 点看过去是一团带彩边的糊块，也跟不了主题色。模板图只取 alpha，颜色由 tintColor 给 */
+    [self.gear setImage:DSIGearIcon(21) forState:UIControlStateNormal];
+    self.gear.tintColor = RDt(@"ink", 1);
+    self.gear.backgroundColor = RD_CARD;
+    self.gear.layer.cornerRadius = 12;
+    self.gear.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
+    self.gear.layer.borderColor = RD_LINE.CGColor;
     [self.gear addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
     /* 自检口子按名字找控件：坐标会随版式变，名字不会 */
     self.gear.accessibilityIdentifier = @"gear";
     [self.view addSubview:self.gear];
 
-    /* 主题：点一下换下一套，选中的记在 NSUserDefaults，重启还是这套 */
+    /* 主题：点一下换下一套，选中的记在 NSUserDefaults，重启还是这套。
+       名字底衬用 accentSoft 的实色，字用正文色：accent 压在 accentSoft 上只有 1.5:1（默认那套）
+       到 3.5:1（星河），等于没底；正文色对 accentSoft 在 13 套里最低也有 9:1 */
     self.themeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.themeBtn.frame = CGRectMake(w - 116, 24, 52, 44);
+    self.themeBtn.frame = CGRectMake(w - 116, 21, 52, 34);
     [self.themeBtn setTitle:[RDTheme cur].label forState:UIControlStateNormal];
     self.themeBtn.titleLabel.font = [UIFont boldSystemFontOfSize:12];
-    [self.themeBtn setTitleColor:RDt(@"accent", 1) forState:UIControlStateNormal];
+    self.themeBtn.contentEdgeInsets = UIEdgeInsetsMake(0, 13, 0, 13);
+    [self.themeBtn setTitleColor:RD_TEXT forState:UIControlStateNormal];
+    self.themeBtn.backgroundColor = RDt(@"accentSoft", 1);
+    self.themeBtn.layer.cornerRadius = 17;
     [self.themeBtn addTarget:self action:@selector(tapTheme) forControlEvents:UIControlEventTouchUpInside];
     self.themeBtn.accessibilityIdentifier = @"themeBtn";
     [self.view addSubview:self.themeBtn];
@@ -2453,22 +2508,34 @@ static BOOL isXboxName(NSString *nm)
     [self layoutUI];
 }
 
+/* 顶栏从右往左排：齿轮贴右边，主题胶囊在它左边，宽度跟着主题名走（星河 / 大墟 两个字，
+   剑气 / 剑妈 也一样，但英文档位下的 label 更长），链路胶囊再往左，左边留给标题 */
+- (void)layoutTopBar {
+    CGFloat w = self.view.bounds.size.width;
+    /* 顶栏三件（链路胶囊、主题胶囊、齿轮）同高 34、同一条基线：以前齿轮 40、主题名 30，
+       右边一排高低不齐，看着像没排过 */
+    CGFloat bh = 34, by = 21;
+    self.gear.frame = CGRectMake(w - 16 - bh, by, bh, bh);
+    CGFloat tw = MAX(52, [self.themeBtn.titleLabel sizeThatFits:CGSizeMake(240, 30)].width + 26);
+    self.themeBtn.frame = CGRectMake(CGRectGetMinX(self.gear.frame) - 8 - tw, by, tw, bh);
+    self.themeBtn.layer.cornerRadius = bh / 2;
+
+    CGRect lf = self.pLink.frame;
+    lf.origin.y = by;
+    CGFloat right = CGRectGetMinX(self.themeBtn.frame) - 16;
+    lf.size.width = MAX(66, MIN(110, right - 24));
+    lf.size.height = bh;
+    lf.origin.x = right - lf.size.width;
+    self.pLink.frame = lf;
+}
+
 - (void)layoutUI {
     CGFloat w = self.view.bounds.size.width, h = self.view.bounds.size.height;
     self.titleLabel.frame = CGRectMake(24, 14, 240, 38);
     self.subLabel.frame = CGRectMake(24, 50, 300, 16);
     self.gear.frame = CGRectMake(w - 62, 16, 44, 44);
     self.themeBtn.frame = CGRectMake(w - 116, 18, 52, 40);
-
-    {
-        /* 链路胶囊右边紧挨主题胶囊、左边留出标题的长度：标题再长也不许压上去 */
-        CGRect lf = self.pLink.frame;
-        lf.origin.y = 18;
-        CGFloat right = (w - 116) - 8 - 8;
-        lf.size.width = MAX(66, MIN(110, right - 24));
-        lf.origin.x = right - lf.size.width;
-        self.pLink.frame = lf;
-    }
+    [self layoutTopBar];
 
     /* 卡片从标题栏下面 30 点开始：以前写 132，标题栏 74 就结束，中间空掉 58 点，
        看着像顶栏特别高。数字跟着标题栏走，不是独立常量 */
@@ -2798,20 +2865,46 @@ static BOOL isXboxName(NSString *nm)
     if (now - self.lastRender < 0.05) return;
     self.lastRender = now;
     /* 底部那行说明是常驻控件，不跟着卡片重建，换主题时得自己重新取色 */
-    [self.themeBtn setTitle:[RDTheme cur].label forState:UIControlStateNormal];
+    NSString *themeLabel = [RDTheme cur].label ?: @"";
+    if (![self.themeBtn.titleLabel.text isEqualToString:themeLabel]) {
+        [self.themeBtn setTitle:themeLabel forState:UIControlStateNormal];
+        [self layoutTopBar];   /* 名字变长变短，胶囊宽度跟着变，左边的链路胶囊一起让位 */
+    }
     self.raHint.textColor = RD_SUB;
     self.raHint.layer.borderColor = RD_LINE.CGColor;
     self.raHint.layer.backgroundColor = RD_CARD2.CGColor;
     [self refreshLatencyPill];   /* 放在 return 之前，空状态也要更新 */
 
-    /* 掉线不再摘卡：2 秒没包只把这张卡降级成「离线」——位置不动、按键与摇杆停在最后一帧、
+    /* 掉线不立刻摘卡：2 秒没包只把这张卡降级成「离线」——位置不动、按键与摇杆停在最后一帧、
        柱图压平。以前是直接摘掉，四台手柄时整面墙跟着重排，看起来像"手柄自己跳走了"，
-       而且虚拟手柄只要手机端被系统杀一次，iPad 上就整张卡消失，用户根本分不清是断连还是没接 */
+       而且虚拟手柄只要手机端被系统杀一次，iPad 上就整张卡消失，用户根本分不清是断连还是没接。
+       但灰卡不能留一辈子：过了离线时限还没包，就是真的没了（手机被关、屏幕手柄收了却没来得及
+       说 GONE），它只会占着那一格，让用户以为还能连。名字缓存 gGone 留着，回来还认得出它 */
+    NSMutableArray *expired = [NSMutableArray array];
     for (NSString *k in gDevices) {
         NSMutableDictionary *i = gDevices[k];
-        BOOL off = (-[i[@"last"] timeIntervalSinceNow] > 2.0);
+        double silent = -[i[@"last"] timeIntervalSinceNow];
+        BOOL off = DSICardOffline(silent);
         if ([i[@"off"] boolValue] != off) i[@"off"] = @(off);
+        if (DSICardExpired(silent)) [expired addObject:k];
     }
+    for (NSString *k in expired) {
+        int p = [gDevices[k][@"padNo"] intValue];
+        [gDevices removeObjectForKey:k];
+        /* 收包快照也要清：8fps 的泵会拿它把卡立刻建回来 */
+        for (int i = 0; i < 16; i++) {
+            DsSnap *s = &gSnap[i];
+            if (s->padNo != p) continue;
+            s->used = 0;
+            s->hasId = 0;
+            s->did[0] = 0;
+            s->lastSeenSeq = s->seq;
+        }
+        logLine([NSString stringWithFormat:T(@"%@ 沉默了 %d 秒，卡片移除",
+                                            @"%@ silent for %d s, card removed"),
+                 k, (int)DSI_OFFLINE_LIMIT]);
+    }
+    if (expired.count) writeStateJSON();
 
     /* 卡片先清：设备已经没了就淡出、移走。放在空列表 return 之前，
        否则最后一张卡会变成看不见的僵尸，下支手柄上线时它再冒出来 */

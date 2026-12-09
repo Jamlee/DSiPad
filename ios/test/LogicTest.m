@@ -6,8 +6,8 @@
 // Nothing here touches the iPad; with no Mac answering, the runner skips with that reason.
 //
 // Case names carry an area prefix ("index:", "lang:", "probe:", "ips:", "pad:", "macro:",
-// "hud:", "wire:"); `--only <prefix>` runs one area, which is how the report gets one entry per
-// area instead of a single blob.
+// "hud:", "theme:", "wire:"); `--only <prefix>` runs one area, which is how the report gets one
+// entry per area instead of a single blob.
 // Output: "PASS <name>" per case, "FAIL <name> — expected …, got …" per failure, "ok N/M" at the end.
 // Exit code 0 only when every case that ran passed.
 
@@ -18,6 +18,7 @@
 static int gRun = 0;
 static int gBad = 0;
 static const char *gOnly = NULL;
+static const char *gGolden = NULL;
 
 static BOOL wanted(NSString *name) {
     return gOnly == NULL || strncmp(gOnly, name.UTF8String, strlen(gOnly)) == 0;
@@ -56,10 +57,19 @@ static void checkFloat(float got, float want, NSString *name) {
           [NSString stringWithFormat:@"expected %f, got %f", want, got]);
 }
 
+/* Layout numbers are points: a 0.6 pt slack absorbs the division, and nothing else. */
+static void checkClose(CGFloat got, CGFloat want, CGFloat tol, NSString *name) {
+    BOOL ok = fabs((double)(got - want)) <= (double)tol;
+    check(ok, name, ok ? @"" :
+          [NSString stringWithFormat:@"expected %.2f ±%.2f, got %.2f",
+           (double)want, (double)tol, (double)got]);
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         for (int i = 1; i < argc - 1; i++) {
             if (strcmp(argv[i], "--only") == 0) gOnly = argv[i + 1];
+            if (strcmp(argv[i], "--golden") == 0) gGolden = argv[i + 1];
         }
 
         // --- index: the saved theme index ---
@@ -114,6 +124,19 @@ int main(int argc, const char *argv[]) {
               @"ips: both addresses are kept", @"");
         check(DSIMergeIps(@[], @[]).count == 0, @"ips: no addresses means no recipients", @"");
         check(DSIMergeIps(nil, nil).count == 0, @"ips: nil lists mean no recipients", @"");
+
+        // --- offline: when a silent card goes grey, and when it leaves for good ---
+        // The card is never deleted on the first lost packet: a grey card tells the user "this one
+        // was here and stopped". Past the limit it is a ghost that holds a slot nobody can use.
+        checkBool(DSICardOffline(0), NO, @"offline: a fresh packet is online");
+        checkBool(DSICardOffline(1.9), NO, @"offline: just under the grey mark stays online");
+        checkBool(DSICardOffline(2.0), NO, @"offline: the grey mark itself is still online");
+        checkBool(DSICardOffline(2.1), YES, @"offline: past the grey mark it turns grey");
+        checkBool(DSICardExpired(-1), NO, @"offline: a clock that went backwards is not a ghost");
+        checkBool(DSICardExpired(2.1), NO, @"offline: a grey card is kept for a while");
+        checkBool(DSICardExpired(29.9), NO, @"offline: just under the limit the card is still there");
+        checkBool(DSICardExpired(30.0), NO, @"offline: the limit itself is still there");
+        checkBool(DSICardExpired(30.1), YES, @"offline: past the limit the card is gone");
 
         // --- pad: the fake controller's directions and axes (rdlogic.h) ---
         // The Y flip guards a real regression: flipping in storage turned "push up" into
@@ -238,16 +261,102 @@ int main(int argc, const char *argv[]) {
                      @"hud: a live pad with no measurement shows the unknown colour");
         }
 
-        // --- wire: packet parsing at the tweak's front door (rdlogic.h) ---
+        // --- theme: the picker grid fills the screen, whichever way the iPad is held ---
+        // 主题页曾经按宽度算格子、把网格垂直居中，全屏后上下各留一大块空地板。这里钉的是
+        // 「横屏、竖屏都从左上角铺到最后一行底边」，格子数不变（13 格 + 一张说明卡）。
+        {
+            CGFloat gap = 16, left = 24, head = 58, footH = 24;
+
+            DSIThemeGrid up = DSIThemeGridFor(768, 1024, 15, gap, left, head, footH);
+            checkInt(up.cols, 3, @"theme: portrait lays out 3 columns");
+            checkInt(up.rows, 5, @"theme: portrait lays out 5 rows");
+            checkClose(up.cols * up.cellW + gap * (up.cols - 1), 768 - left * 2, 0.6,
+                       @"theme: portrait fills the width");
+            checkClose(up.rows * up.cellH + gap * (up.rows - 1), 1024 - head - footH, 0.6,
+                       @"theme: portrait fills the height");
+
+            DSIThemeGrid side = DSIThemeGridFor(1024, 768, 15, gap, left, head, footH);
+            checkInt(side.cols, 5, @"theme: landscape keeps the 5-column design");
+            checkInt(side.rows, 3, @"theme: landscape lays out 3 rows");
+            checkClose(side.cols * side.cellW + gap * (side.cols - 1), 1024 - left * 2, 0.6,
+                       @"theme: landscape fills the width");
+            checkClose(side.rows * side.cellH + gap * (side.rows - 1), 768 - head - footH, 0.6,
+                       @"theme: landscape fills the height");
+
+            checkBool(up.cellW > up.cellH, YES,
+                      @"theme: an upright iPad gets wider-than-tall tiles");
+            checkBool(side.cellH > side.cellW, YES,
+                      @"theme: a landscape iPad keeps the tall tiles of the design");
+
+            DSIThemeGrid none = DSIThemeGridFor(40, 40, 15, gap, left, head, footH);
+            checkInt(none.cols, 0, @"theme: a box too small for the insets lays out nothing");
+            checkInt(DSIThemeGridFor(768, 1024, 0, gap, left, head, footH).rows, 0,
+                     @"theme: no tiles means no grid");
+        }
+
+        // --- wire: the same golden frame file the Android side freezes ---
+        // 手写字面量只证明「这一行能被解析」，证明不了「解析出来的位号 / 轴 / 位图和对方发的一模一样」。
+        // 两端各钉自己的字面量时，在 PadState.of 中间插一个字段、重新冻结黄金帧、改对应的 JVM 断言，
+        // 三处一起绿，而 iPad 把 l2 读成了 hx——真机上表现为「扳机怎么按都不动」。这里逐行读
+        // test/golden/pad_frame.txt，拿它的列去核对解析结果，而不是核对一句自己写的话。
+        {
+            NSString *path = gGolden ? [NSString stringWithUTF8String:gGolden] : @"pad_frame.txt";
+            NSError *err = nil;
+            NSString *txt = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding
+                                                         error:&err];
+            checkBool(txt != nil, YES,
+                      [NSString stringWithFormat:@"wire: golden frame file readable (%@)", path]);
+            int rows = 0;
+            for (NSString *line in [txt componentsSeparatedByString:@"\n"]) {
+                NSString *row = [line stringByTrimmingCharactersInSet:
+                                 [NSCharacterSet whitespaceCharacterSet]];
+                if (row.length == 0 || [row hasPrefix:@"#"]) continue;
+                NSArray *c = [row componentsSeparatedByString:@"|"];
+                if (c.count < 5) continue;
+                rows++;
+                NSString *variant = c[0];
+                NSString *portCol = c[1];
+                NSString *seqCol = c[2];
+                NSString *stateCol = c[3];
+                NSString *wire = c[c.count - 1];
+
+                if ([variant isEqualToString:@"G"]) {
+                    checkInt(RDParseGone(wire.UTF8String), portCol.intValue,
+                             [NSString stringWithFormat:@"wire: golden \"%@\" releases its port",
+                              wire]);
+                    continue;
+                }
+
+                RDPadPacket pk;
+                checkBool(RDParsePad(wire.UTF8String, &pk), YES,
+                          [NSString stringWithFormat:@"wire: golden \"%@\" parses", wire]);
+                checkInt(pk.port, portCol.intValue,
+                         [NSString stringWithFormat:@"wire: golden \"%@\" keeps its port", wire]);
+                checkInt(pk.seq, seqCol.intValue,
+                         [NSString stringWithFormat:@"wire: golden \"%@\" keeps its seq", wire]);
+
+                unsigned int bits = 0;
+                float lx = 0, ly = 0, rx = 0, ry = 0, l2 = 0, r2 = 0;
+                int hx = 0, hy = 0;
+                sscanf(stateCol.UTF8String, "%x %f %f %f %f %f %f %d %d",
+                       &bits, &lx, &ly, &rx, &ry, &l2, &r2, &hx, &hy);
+                NSString *tag = [NSString stringWithFormat:@"wire: golden \"%@\"", wire];
+                checkInt(pk.bits, (NSInteger)bits, [tag stringByAppendingString:@" bits"]);
+                checkInt(pk.hatX, hx, [tag stringByAppendingString:@" hatX"]);
+                checkInt(pk.hatY, hy, [tag stringByAppendingString:@" hatY"]);
+                checkFloat(pk.lx, lx, [tag stringByAppendingString:@" lx"]);
+                checkFloat(pk.ly, ly, [tag stringByAppendingString:@" ly"]);
+                checkFloat(pk.rx, rx, [tag stringByAppendingString:@" rx"]);
+                checkFloat(pk.ry, ry, [tag stringByAppendingString:@" ry"]);
+                checkFloat(pk.l2, l2, [tag stringByAppendingString:@" l2"]);
+                checkFloat(pk.r2, r2, [tag stringByAppendingString:@" r2"]);
+            }
+            printf("rows %d\n", rows);
+        }
+
+        // --- wire: the parts of the front door the golden rows cannot express ---
         {
             RDPadPacket pk;
-            checkBool(RDParsePad("DS4P 2 7 3ff -0.5 0.25 0.1 -0.2 0 1 -1 0", &pk), YES,
-                      @"wire: a full DS4P packet parses");
-            checkInt(pk.port, 2, @"wire: the port field selects the slot");
-            checkInt(pk.bits, 0x3ff, @"wire: bits parse as hex");
-            checkFloat(pk.ly, 0.25f, @"wire: axis values keep their sign");
-            checkInt(pk.hatX, -1, @"wire: the hat fields parse");
-
             checkBool(RDParsePad("DS4 7 1 0 0 0 0 0 0 0 1", &pk), YES,
                       @"wire: a legacy DS4 packet parses");
             checkInt(pk.port, 0, @"wire: the legacy format means port 0");
@@ -265,7 +374,6 @@ int main(int argc, const char *argv[]) {
             checkInt(RDParseRtt("RTT 4 12.5", &ms), -1, @"wire: an RTT for a dead port is refused");
             checkInt(RDParseRtt("RTT x", &ms), -1, @"wire: a malformed RTT is refused");
 
-            checkInt(RDParseGone("GONE 2"), 2, @"wire: GONE names the port to release");
             checkInt(RDParseGone("GONE 4"), -1, @"wire: GONE past the table is refused");
             checkInt(RDParseGone("GONE x"), -1, @"wire: a malformed GONE is refused");
             checkInt(RDParseGone("DS4 1 0 0 0 0 0 0 0 0 0"), -1,
