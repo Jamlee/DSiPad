@@ -53,6 +53,10 @@ python test\gate.py --level pre-release
 python -m pytest test\test_contract.py
 python -m pytest test\test_device.py
 
+# put four known defects back one at a time; each must turn its own cases red
+python test\mutate.py --check
+python test\mutate.py --check --only 2
+
 # after editing protocol.json
 python test\gen_proto.py
 ```
@@ -60,7 +64,7 @@ python test\gen_proto.py
 | Level | Runs | Time |
 |---|---|---|
 | `pre-commit` | static checks, compile, unit and behaviour cases | ~1 min |
-| `pre-push` | + APK build and artefact checks | ~1.5 min |
+| `pre-push` | + APK and androidTest builds (instrumented cases reach the compiler), mutation check | ~4 min |
 | `pre-release` | + device suites, archive, report | ~25 min |
 
 `fast`, `push` and `release` are the old names and still work.
@@ -75,16 +79,27 @@ locked iPad suspends the app, so every theme scenario skips.
 
 - Phone: *Settings → Developer options → Stay awake* while charging. Not a volume key, not a
   script that pokes the screen.
+- Pad input: *Settings → Accessibility → DSiPad* switched on. The bus only listens from two places
+  — the activity's window while it is in front, and `PadAccessibilityService` when it is not. A
+  reinstall drops the registration, and the failure looks like a code bug: the card says online
+  (the heartbeat keeps going) while every button does nothing. No `adb` command can set it on
+  ColorOS; it is a switch a person flips.
 - Language: `lang` is `auto` or `zh` in `shared_prefs/ds4ipad.xml`.
 - iPad: unlocked, *Settings → Display & Brightness → Auto-Lock → Never*.
 
 `python test\preflight.py` reads what can be read remotely — phone on `adb`, `mWakefulness`,
-`stay_on_while_plugged_in`, the `lang` slot, the iPad replying `HERE` to `WHOAMI` on 9000, and the
+`stay_on_while_plugged_in`, the accessibility service, the `lang` slot, the iPad replying `HERE`
+to `WHOAMI` on 9000, and the
 iPad's log heartbeat (the app probes the phone every 5 s, so a log that stopped growing means a
 sleeping screen or a locked iPad, whichever the reason). The gate runs it before the device layer
 and, while any item is not ready, records those steps as SKIP naming that item instead of spending
 ten minutes discovering it. The iPad's *Auto-Lock* is the one setting no probe can read; when the
 heartbeat is dead, that is where to look.
+
+`am kill` is refused on this phone: the shell uid has no `KILL_BACKGROUND_PROCESSES`, and the
+command prints the `SecurityException` as ordinary output while the app keeps running. Use
+`am force-stop` and check `pidof` — and note that force-stop clears the app's accessibility
+service, so anything that kills the app leaves the switch for a person to flip back.
 
 ## Release stages
 
@@ -132,6 +147,11 @@ own boundary (see "Report"), decided by what it needs to run.
 | Size | Covers | Where |
 |---|---|---|
 | small | one function or class, plus static checks (ports, versions, image sizes) | `android/test/*Test.java`, `test/test_contract.py` |
+| small | one physical key code through to the line that leaves the phone: key code, bit order, mapping table, bitmask, `DS4P` packet | `android/test/KeyWireTest.java` |
+| small | what one tick puts on the wire, in order: the frame, the beat after 200 ms, `GONE` before the new slot's frame, nothing at all for `P空` | `android/test/PadTxTest.java` |
+| small | booking after delivery: a dropped `GONE` is retried next tick, a dropped frame books nothing, `P空` keeps retrying, a released slot re-used sends no `GONE` | `android/test/PadBookTest.java` |
+| small | the layout of a test result itself: how a failed, a skipped and a never-run case are written | `test/test_junit_xml.py` |
+| small | the iPad's tap hook answers, read as a verdict: control missing, covered, or with no handler | `test/test_hook.py` |
 | small | the iPad's own arithmetic and string work, compiled and run on a Mac (device as fallback) | `ios/test/LogicTest.m` over `test/test_ipad_small.py` |
 | small | one interaction on one machine: theme switch, background repaint, restart persistence, all 13 skins repaint with their own art | `test/bdd/features/theme_local.feature` |
 | small | settings on the iPad alone: the gear opens the page, the language segment rebuilds and persists | `test/bdd/features/settings_local.feature` |
@@ -165,12 +185,32 @@ What the cases follow:
 - End-to-end cases go take → seed → act → verify, and each names the risk it guards (ch. 14).
 - Two controllers at once are separated by `deviceId`, never merged.
 - No coverage threshold (ch. 11). No cases written to hit a ratio.
-- A missing device is a SKIP with the reason. Manual checks are manual. Neither is a pass.
+- A missing device is a SKIP with the reason. Manual checks are manual. Neither is a pass. The gate
+  refuses to print 通过 at any level while a step or a case is a SKIP — `pre-push` included, because
+  that is the last gate before a build is handed to someone else: no Mac takes 9 iPad cases away, no
+  clang takes 25 loopback cases away, and the run still used to say 通过. `--allow-skip` is the
+  explicit waiver; it prints what it let through, and the reason goes in the commit message.
+- Cases that pass prove the code runs, not that the cases guard anything. `test/mutate.py` puts a
+  known defect back, requires the named cases to go red, restores, and requires them green again
+  (`pre-push`). Seven mutations now: four on the phone side (Gradle), two on the iPad's C logic (over
+  SSH to the Mac, ~10 s each). A mutation whose `find` string no longer appears exactly once has
+  itself expired and fails — a stale mutation is silent green otherwise.
+- `test/golden/pad_frame.txt` is the one place the wire bytes are frozen, and both ends read it: the
+  state columns are produced by `PadState.of` (not typed by hand), the Android case compares each
+  line byte for byte, and the iPad's `wire` group parses the same file and compares field by field.
+  Two hand-kept literals are how a field reorder stays green on both sides while `rdmfi` reads `l2`
+  as `hx` — on hardware that looks like "the trigger does nothing".
+- The iPad suite prints one `ok N/M` per area and `test/test_ipad_small.py` holds the `EXPECTED`
+  count per area; deleting a check in `LogicTest.m` therefore fails instead of shrinking N and M
+  together. The `wire` count is derived from the golden file's row count, so the file itself is the
+  second source.
 - Every interactive feature gets a BDD scenario in `test/bdd/features/`, phrased as the user sees
   it ("pick a theme, the background follows"), steps driving real hardware over `plink`/`adb`.
   Steps speak in verbs (`pad.pick`, `phone.applied`); the vocabulary lives in `test/bdd/domain.py`,
   the device plumbing in `test/bdd/paddev.py`. No step builds a command string or greps a log line
-  by hand, and log wording a scenario depends on is a constant in `domain.py`.
+  by hand, and log wording a scenario depends on is a constant in `domain.py`. A step line in a
+  `.feature` must match a definition in `test/bdd/conftest.py`; `test_contract.py` checks that
+  statically, because pytest-bdd only complains when the scenario finally runs on hardware.
 - Both ends expose a probe for tests: `Documents/state.json` on the iPad and `files/state.json` on
   the phone (read over adb as `run-as com.jamlee.ds4ipad cat files/state.json`), fields
   `theme` / `themeIdx` / `bg` / `langMode` / `source` / `ts` / `devices` / `phoneIps`, plus the
@@ -181,6 +221,9 @@ What the cases follow:
   the probe. `phoneIps` is the list of Android handsets that checked in over `HELLO`; a theme key
   goes to those as well as to the registered pads, otherwise a freshly restarted iPad has an empty
   device table and reports "THEME not sent".
+  A second file, `files/acc.json` (`on`, `ts`), carries the app's own answer to "is my
+  accessibility service on" — the top bar is drawn from it, so a scenario can hold it against
+  `settings get secure` instead of trusting either one. `test/test_contract.py` pins both files.
   A behaviour that only lives in a unit case leaves regressions like "iPad switched, the phone did
   not follow" free to come back.
 - The iPad has no test target (no Mac, no Xcode), so a scenario reaches its buttons through a
@@ -195,6 +238,11 @@ What the cases follow:
   Identifiers in use: `themeBtn`, `gear`, `tile:<themeKey>`. A new interactive control gets one when
   its scenario is written; identifiers carry no layout meaning, so re-laying out the top bar does not
   break a scenario.
+  The hook's own report is one source, not enough on its own: it lives on the same side as the
+  accessibility tree, so a control whose handler does nothing answers `sent: true` and the screen
+  looks fine. A tap that is supposed to change something passes `probe=("field", before)` to
+  `Pad.tap`; the case then needs both the landing and a different value in the probe afterwards.
+  `test/test_hook.py` pins both halves offline.
 - The iPad has no Xcode project, so its small cases are plain Objective-C:
   `ios/DsiPad/dslogic.h` holds the pure decisions as `static inline` (theme index from the saved
   text, key lookup, the probe's `bg` field, language mode, theme recipients), the app and
@@ -252,6 +300,12 @@ Every run is also appended, outside the repo, to the directory named `history.di
 failed" only exist across runs, so `python test\history.py --report` is where those questions are
 answered. Recording a run never fails the gate.
 
+`python test\deadcode.py` looks for two shapes, not one. `deadcode` counts members nobody reads;
+`unwritten` counts fields that are read but never assigned — the shape a declared-but-never-created
+view takes, where the compiler is silent and every caller checks `== null` and returns. `unwritten`
+is reported and counted but does not fail `--check` yet; `--strict-writes` makes it fail. Items in that
+list are decided one by one: either the code that assigned them is missing, or they go.
+
 Suite coverage reads `merged.json`. `test/behaviors.json` declares each test suite (id, name,
 level, `decision`, optional `stage`, and the label values that join it); `test/behaviors.py` counts
 cases per suite; `gate.py` prints the judgement to the console. Cases are never
@@ -259,18 +313,33 @@ listed by name: one joins by carrying a key as `epic`, `feature`, `story`, `suit
 or an explicit `behavior` label equal to the id (the field name is legacy; its value is a suite id).
 `decision` is `test` (needs a case), `accept` (decided not to) or `blocked` (waiting on hardware);
 a `stage` later than the running gate is reported as `本阶段未执行`, not as a gap. Only `test` gaps
-fail `pre-release`, because lower levels never run the device layers. The report is automated only:
-manual checks are not a row and never count as a pass.
+fail `pre-release`, because lower levels never run the device layers. `blocked` must carry an `until`
+date — the day it passes, the entry counts as a gap again and `pre-release` fails, so the waiver cannot
+become permanent by being forgotten. The report is automated only: manual checks are not a row and
+never count as a pass.
 
 There is one human-facing output: the `== 自动化测试 ==` block `gate.py` prints. No file, no HTML
 page, no report framework. If a reader wants detail, `merged.json` is the detail.
+
+Two machine-readable files are written beside it, both from the same merged rows and neither part of
+the verdict. `out/test-results/junit.xml` is what CI and editors read: `failed` becomes `<failure>`,
+a skip keeps its reason as the message, and a case with no result at all (`pending`, or a declared
+behaviour this stage never reaches) goes into a `未执行` suite as `NOT_RUN`. Nothing is ever written
+as a passing testcase to fill a gap. The console split `可离线 / 需在场` keeps the two denominators
+apart — a green pre-commit says nothing about the device layers, and the count must not imply it does.
+
+`behaviors.json` also carries `chain`: the causal path (key → outbound packet → daemon receive →
+rdmfi injection → screen) crossed with the failure shapes that actually bit us, each cell naming the
+suite that would catch it. The console prints it with a filled count, and an empty cell is a stated
+risk rather than a missing detail. A suite that exists but has no case at this stage prints as
+`·suite`, so "nobody guards this" and "not run yet" never look the same.
 
 `layer` records what a case needs to run. It is a sort key, not a coverage claim.
 
 | layer | Size | What runs there | Fake allowed |
 |---|---|---|---|
 | `unit` | small | JVM cases in `android/test/*.java`, no Android, no socket | yes, in memory |
-| `contract` | small | `test/test_contract.py`, generated artefacts and contrast | n/a |
+| `contract` | small | `test/test_contract.py`, `test/test_hook.py`, `test/test_junit_xml.py`: generated artefacts, contrast, the shape of a result | n/a |
 | `loopback` | medium | `test/test_fakeipad.py`, the daemon's receive path against a fake socket | yes, the socket |
 | `bdd-single` | small | one device, one side of the wire, `-m small` | device only |
 | `bdd-module` | medium | JVM cases whose `@Epic` is a `BDD · ` layer: a `Transport` fake stands in for UDP | yes, the wire |
@@ -333,7 +402,7 @@ phone in hand.
 protocol.json          ports and wire tokens, generated into both sides
 devices.json           device identifier -> market name (iPad/iPhone/iPod), generated into ios/devices.h
 android/build.gradle   Gradle project: app, androidTest, JVM unit tests
-android/app/src/**/core/   pure logic: stick, protocol, key dedupe
+android/app/src/**/core/   pure logic: stick, protocol, key dedupe, outbound plan and booking
 android/app/src/**/        UI: PadBus, pages, themes, accessibility service
 android/test/              unit and integration cases
 ios/DsiPad/                UI app (UIKit, port 9000, theme images)
@@ -359,6 +428,22 @@ the bundle and picking a theme changes the colours but not the painting.
 - HUD latency colours: the pill on the iPad shows under 10 ms green, up to 16 ms yellow, above
   16 ms red. The phone does not read `PONG`, so it shows no latency at all.
 - Themes sync both ways; switching one changes the font colours too.
+- Mapping is stored per controller, not per slot (`map@<owner id>`, owner being the `own<n>` entry
+  such as `phys:hw:11`): moving a pad from P3 to P1 keeps its table, which is what the mapping page
+  promises on screen. A slot with no owner yet falls back to `map<n>`, and reads fall back to that
+  old key so an upgrade does not lose a table. Twelve comma-separated targets, read at send time:
+  the physical button at index i sends bit `cur[i]`, and press and release go through the same
+  table — mapping only the press leaves a bit lit after the finger is gone.
+- The mapping page writes on the pick, not on the button: choosing a target persists the twelve
+  cells immediately and lights 「已保存」. The save button does the same thing and then closes the
+  page, so a user who edits and presses back does not lose the edit. That page also reports where
+  its rows, chips and save button are in `files/page.json` (`rowY`, `keyXy`, `saveXy`), because its
+  layout follows the window height and any coordinate written by hand goes stale.
+- With the accessibility service off, the phone home screen keeps a bar reading 需要开启无障碍接受手柄消息
+  under the one-line intro, and tapping it opens the system accessibility page. The bar comes after
+  the intro on purpose: a task reads as a subtitle and gets skipped when it is above the explanation.
+  `am force-stop` and every install clear that switch, so the bar is the only thing that says so:
+  the service-off case looks exactly like a dead pad (cards green, heartbeat fine, no keys on the wire).
 - Android UI uses plain text buttons, no borders, no fills.
 - There is no start or stop. Muting a slot is labelled `P空` ("slot unused", the literal UI text). Before an address is bound, not one
   packet may leave the phone.
