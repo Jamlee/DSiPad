@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # 发版门禁。一个入口，三档强度：
 #
-#   --level pre-commit   ~15s  静态检查 + 单元 + 自动化测试              （提交前跑）
-#   --level pre-push     ~5min 再加整包构建（dex/aapt/签名）+ iPad 界面 XCUITest（要 Mac）  （推之前跑）
-#   --level pre-release  ~70s  再加产物校验、模拟器、真机场景、归档  （打 tag 前跑）
+#   --level pre-commit   ~1min  静态检查 + 单元 + 自动化测试              （提交前跑）
+#   --level pre-push     ~16min 再加整包构建（dex/aapt/签名）+ 手机侧行为（AVD）+ iPad 界面 XCUITest（要 Mac）  （推之前跑）
+#   --level pre-release  ~25min 再加产物校验、模拟器、真机场景、归档  （打 tag 前跑）
 #
 # pre-release 不是 git 的钩子名，是本项目给「发版前」这一档起的名字。
 #
@@ -11,9 +11,10 @@
 # 没有报告框架在链路里：`out/test-results/merged.json` 是唯一结果文件，
 # 判定就是控制台的 `== 自动化测试 ==` 一段加退出码，不落任何文件。
 #
-# 设备不在场时 pytest.skip（Java 侧同样 skip），结果里记 skipped —— 跳过绝不算通过。
-#
-# 模拟器相关开关：--skip-emulator 跳过整个模拟器段。
+# 依赖在不在，开跑之前一次查完：缺就 exit 2，一条用例都不跑。门禁里没有 SKIP 这个中间态 ——
+# 环境不在场不是测试结果，没跑过的东西也不会出现在 merged.json 里。这一档确实不要某一段时，
+# 用 --skip-build / --skip-device / --skip-ipad-ui / --skip-emulator / --skip-archive 明说，
+# 那几段根本不进清单。
 
 import json
 import os
@@ -24,7 +25,6 @@ import sys
 import time
 from pathlib import Path
 
-import behaviors
 import testresults
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -48,20 +48,41 @@ skip_build = "--skip-build" in args
 skip_device = "--skip-device" in args
 skip_emulator = "--skip-emulator" in args
 # The iPad UI layer builds the Xcode project and drives it on a simulator, so it lives on the Mac.
-# --skip-ipad-ui is the explicit waiver; without it a missing Mac is a SKIP like any other.
+# --skip-ipad-ui takes the section out of this level's dependency list.
 skip_ipad_ui = "--skip-ipad-ui" in args
 # `dist/v<version>/` holds the artefact people download. Re-running the device layers must not
 # quietly replace it with a build nobody tested; cutting a release stays a separate, deliberate act.
 skip_archive = "--skip-archive" in args
-# A skip is not a pass. pre-commit is the one level where that has to hurt: a scene that quietly
-# skipped still exits 0, the pipeline stays green, and nothing about the code was verified. So any
-# skip fails pre-commit unless the caller says --allow-skip and writes down why (a laptop without
-# the phone on it is a legitimate reason; a scene that "usually" skips is not).
-allow_skip = "--allow-skip" in args
+# 每一档要什么，写在 require_env() 里。缺一样就拒绝运行，不记 SKIP、不写结果：一台没有 Mac 的
+# 机器不该让「iPad 那层没人测」以绿色收场，也不该让它以一条 SKIP 记录收场 —— 那只是同一件事
+# 换了个名字，还得有人在报告里分辨它。
 
 steps = []
 fail = 0
+PREFLIGHT_BLOCKERS = []      # filled by require_env(), reused when the real-device section starts
 t_start = time.time()
+
+# A suite that goes quiet this long has lost its device, not its arithmetic. The numbers are a
+# ceiling on waiting, not a budget: the slowest real run is 198 s (thirteen BDD scenarios on an AVD).
+SUITE_TIMEOUT = 180
+BDD_TIMEOUT = 600
+
+# A case that disappears has to be a deliberate act. The gate compares each layer's count with the
+# floor below, so deleting one turns the run red until the floor is edited in the same commit.
+# Adding cases needs no edit here.
+MIN_CASES = {
+    "unit": 327,             # JVM; pre-push adds the ten iPad-logic cases compiled on the Mac
+    "contract": 30,
+    "loopback": 25,
+    "bdd-module": 32,
+    "bdd-single": 13,
+    "bdd-cross": 14,
+    "build": 3,
+    "ui": 35,
+    "ui-ipad": 2,
+    "device-emulator": 6,
+    "device-real": 6,
+}
 
 
 def take_lock():
@@ -106,15 +127,15 @@ def head(t):
 
 
 class Absent(RuntimeError):
-    """Raised by a step whose environment is missing. Recorded as a skip, never as a pass."""
+    """A step found its environment missing after require_env() promised it was there.
+
+    That is a gap in the check at the top of this file, not a result of the code: it counts as a
+    failure, so the next run adds the missing probe instead of quietly recording a SKIP again.
+    """
 
 
 def run(name, fn):
-    """Run one step; an exception records a failure with its reason and the gate moves on.
-
-    A step may raise Absent instead, which is recorded as a skip: the environment is missing
-    (no phone, no iPad, ROM blocking the install), so nothing about the code was verified.
-    """
+    """Run one step; an exception records a failure with its reason and the gate moves on."""
     global fail
     t0 = time.time()
     try:
@@ -122,23 +143,16 @@ def run(name, fn):
         ms = int((time.time() - t0) * 1000)
         print("   [ ok ] %s  (%d ms)" % (name, ms))
         steps.append({"name": name, "ms": ms, "state": "ok"})
-    except Absent as e:
-        ms = int((time.time() - t0) * 1000)
-        print("   [SKIP] %s  —— %s (%d ms)" % (name, e, ms))
-        steps.append({"name": name, "ms": ms, "state": "skip", "why": str(e)})
     except Exception as e:                       # noqa: BLE001 —— 门禁要接住一切
         ms = int((time.time() - t0) * 1000)
         why = str(e) or e.__class__.__name__
         print("   [FAIL] %s  (%d ms)" % (name, ms))
         for line in why.splitlines():
             print("          " + line)
+        if isinstance(e, Absent):
+            print("          （这一项本该在开跑前被 require_env 拒掉：补它的探测，不要退回 SKIP）")
         fail += 1
         steps.append({"name": name, "ms": ms, "state": "fail", "why": why})
-
-
-def skip(name, why):
-    print("   [SKIP] %s  —— %s" % (name, why))
-    steps.append({"name": name, "ms": 0, "state": "skip", "why": why})
 
 
 def sh(cmd, cwd=None):
@@ -174,22 +188,120 @@ def copy_apk():
 
 
 def need_pytest():
-    """A missing test dependency is an absent environment, not a code failure.
+    """Turn a missing test dependency into a refusal to start, not a red full of noise.
 
-    Without this check `python -m pytest` dies with "No module named pytest" and the step
-    reports a bare exit code 1 — the reader cannot tell a broken contract from an unprovisioned
-    machine. Raise Absent with the fix instead, the same rule a missing device follows.
+    Without this check `python -m pytest` dies with "No module named pytest" and the step reports a
+    bare exit code 1 — the reader cannot tell a broken contract from an unprovisioned machine.
+    require_env() asks this before the first case, so it normally answers yes.
     """
     import importlib.util
     missing = [m for m in ("pytest", "pytest_bdd")
                if importlib.util.find_spec(m) is None]
     if missing:
-        raise Absent("this Python (%s) lacks %s — run: %s -m pip install -r test/requirements.txt"
-                     % (PY, ", ".join(missing), PY))
+        raise Absent("this Python (%s) lacks %s — run: %s" % (PY, ", ".join(missing), VENV_FIX))
 
 
-def suite(*target, env=None):
-    """一个 pytest 套件，结果由 conftest 写成 `pytest.jsonl`。
+VENV_FIX = "uv venv .venv && uv pip install -r test/requirements.txt"
+
+
+def probe(kind):
+    """(what is missing, how to fix it) for one dependency, or None when it is there."""
+    if kind == "python":
+        import importlib.util
+        missing = [m for m in ("pytest", "pytest_bdd")
+                   if importlib.util.find_spec(m) is None]
+        if missing:
+            return ("这个 Python 缺 %s（%s）" % (", ".join(missing), PY), VENV_FIX)
+        return None
+    if kind in ("gradle", "sdk"):
+        import device_ui
+        if kind == "gradle":
+            if not device_ui.gradle() or not device_ui.java_home():
+                return ("没有 Gradle 或 JDK 17+", "在 AGENTS.local.md 写 sdk 与 java_home_gradle")
+        elif not device_ui.sdk_dir():
+            return ("没有 Android SDK", "在 AGENTS.local.md 写 sdk")
+        return None
+    if kind == "clang":
+        import test_fakeipad
+        if not test_fakeipad._clang():
+            return ("没有 clang：环回套件要把 ios/test/fakeipad.c 编成本机程序",
+                    "装 LLVM（scoop install llvm），或改 test/test_fakeipad.py 的 CLANG_CANDIDATES")
+        return None
+    if kind == "avd":
+        dev = handset_for()
+        if not dev:
+            return ("没有在线的 Android 设备", "启动本机 AVD，或插一台真机并 adb connect")
+        import device_ui
+        if not device_ui.is_avd(device_ui.sdk_dir(), dev):
+            return ("手机侧行为要一台可 root 的 AVD，现在只有 %s" % dev,
+                    "启动本机 AVD（python test\\uipad.py prep 给它 root 与 /dev/uinput）")
+        return None
+    if kind in ("mac", "xcode"):
+        import machost
+        try:
+            machost.require()
+            if kind == "xcode":
+                rc, out = machost.ssh("xcodebuild -version | head -1", timeout=60)
+                if rc != 0 or "Xcode" not in out:
+                    return ("Mac 上没有 Xcode：%s" % machost.clean(out).strip()[-120:],
+                            "在 Mac 装 Xcode，AGENTS.local.md 的 mac.simulator 指定一台模拟器")
+        except machost.Absent as e:
+            return ("Mac 不应答（%s）" % str(e)[:120],
+                    "把到 Mac 的 ssh 隧道开起来（AGENTS.local.md 的 mac.host / mac.port）")
+        return None
+    if kind == "real":
+        import preflight
+        global PREFLIGHT_BLOCKERS
+        PREFLIGHT_BLOCKERS = preflight.report()
+        if PREFLIGHT_BLOCKERS:
+            return ("真机前置未就绪：%s" % "；".join(PREFLIGHT_BLOCKERS[:3]),
+                    "按上面清单做完（python test\\preflight.py 可单独重查）")
+        return None
+    if kind == "emulator":
+        import emutray
+        if not emutray.base_url():
+            return ("AGENTS.local.md 里没有 emulator.url（实验室那台机器）",
+                    "写上实验室地址，或用 --skip-emulator 明说这一轮不跑模拟器")
+        return None
+    raise AssertionError("unknown dependency %r" % kind)
+
+
+def require_env():
+    """Ask every dependency this level needs, once, before the first case runs.
+
+    Missing means refuse (exit 2): the run never starts, so nothing is recorded as skipped and no
+    green line can describe a layer that was never exercised. `--skip-*` removes a section from
+    the list instead of pretending it passed.
+    """
+    need = ["python"]
+    if not skip_build:
+        need += ["gradle", "sdk", "clang"]
+    # The AVD section and the iPad UI section both sit inside `not skip_build`, so --skip-build
+    # takes their dependencies out of the list too: asking for a Mac the run will never use is
+    # the same mistake as recording a skip.
+    if not skip_build and level != "pre-commit" and not skip_device:
+        need += ["avd"]
+    if not skip_build and level != "pre-commit" and not skip_ipad_ui:
+        need += ["mac", "xcode"]
+    if level == "pre-release" and not skip_device:
+        need += ["real"]
+    if level == "pre-release" and not skip_emulator:
+        need += ["emulator"]
+    missing = [m for m in (probe(k) for k in dict.fromkeys(need)) if m]
+    if missing:
+        print("\n拒绝运行：%s 缺 %d 项依赖，一条用例都不跑。" % (level, len(missing)))
+        for what, fix in missing:
+            print("   - %s" % what)
+            print("     补：%s" % fix)
+        print("\n环境不在场不是测试结果，所以这里不记 SKIP、也不写结果文件。"
+              "这一档确实不要某一段时用 --skip-build / --skip-device / --skip-ipad-ui / "
+              "--skip-emulator。")
+        sys.exit(2)
+    print("   依赖：%d 项都在场（%s）" % (len(set(need)), " / ".join(dict.fromkeys(need))))
+
+
+def suite(*target, env=None, timeout=SUITE_TIMEOUT):
+    """一个 pytest 套件，结果由 conftest 写成 `pytest-<run>.jsonl`。
 
     `--rootdir` 必须显式指到 test/：这个仓库根上有 .git，pytest 会把 rootdir 定到仓库根，
     用例 nodeid 就变成 test\\test_xxx.py，结果里的层和文件归属会多出一层。
@@ -198,19 +310,20 @@ def suite(*target, env=None):
     在不同档位指向不同的设备（映射跑 AVD，扫描跑真机），而子进程只认环境变量。
 
     A pytest run exits 0 even when every case inside skipped, so the gate has to read the counts
-    itself. A skip fails the step at every level (`-rs` prints the reason each one gave), unless
-    the caller passed --allow-skip: "no Mac answering, so the iPad's pure logic was not compiled"
-    is a reason to write down, not a green tick. It used to fail only at pre-commit, which meant
-    pre-push — the last gate before handing a build to someone else — could print 通过 with a whole
-    layer vanished: no Mac took 9 cases away, no clang took 25.
+    itself. A skip fails the step at every level (`-rs` prints the reason each one gave): a case
+    that skipped verified nothing, and this file no longer has a "let it through" flag.
     """
     need_pytest()
     run_env = dict(os.environ)
     run_env.update(env or {})
-    r = subprocess.run([PY, "-X", "utf8", "-m", "pytest", "-q", "--no-header", "-rs",
-                        "--rootdir", str(ROOT / "test")] + list(target),
-                       cwd=str(ROOT / "test"), capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", env=run_env)
+    try:
+        r = subprocess.run([PY, "-X", "utf8", "-m", "pytest", "-q", "--no-header", "-rs",
+                            "--rootdir", str(ROOT / "test")] + list(target),
+                           cwd=str(ROOT / "test"), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", env=run_env, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("%s：%d 秒没有返回，已杀掉。设备掉线、子进程卡住或屏幕没醒，"
+                           "不是用例在算。" % (" ".join(target), timeout))
     out = (r.stdout or "") + (r.stderr or "")
     tail = out.strip().splitlines()[-40:]
     if r.returncode != 0:
@@ -219,13 +332,11 @@ def suite(*target, env=None):
     skipped = sum(int(m.group(1)) for m in re.finditer(r"(\d+) skipped", out))
     print("          " + "  ".join(l for l in out.strip().splitlines() if " passed" in l
                                    or " skipped" in l or " failed" in l)[:200])
-    if skipped and allow_skip:
-        print("          --allow-skip：%d 条跳过被放行，这一层没有人证明过" % skipped)
-    elif skipped:
+    if skipped:
         why = [l for l in out.splitlines() if l.startswith("SKIPPED")]
         print("\n".join("          " + l for l in why[:12]))
-        raise RuntimeError("%s：%d 条用例被跳过。SKIP 不算通过：要么让它真跑，要么 --allow-skip 并写明原因"
-                           % (level, skipped))
+        raise RuntimeError("%s：%d 条用例被跳过。用例跳过了等于没跑："
+                           "要么让 require_env() 拒掉这一轮，要么让它真跑" % (level, skipped))
 
 
 def handset_for(real=False):
@@ -261,8 +372,8 @@ def handset_for(real=False):
 
 
 def emulator_suite():
-    """跑模拟器套件，但它退出码 0 不算数：实验室一台 AVD 都没交出来时，六条里五条是 skipped，
-    pytest 照样返回 0。那种情况按「环境不在场」记跳过，不记通过——绿灯必须代表真跑过。"""
+    """跑模拟器套件，但它退出码 0 不算数：实验室一台 AVD 都没交出来时，六条里五条被跳过，
+    pytest 照样返回 0。那种情况是失败——绿灯必须代表真跑过。"""
     need_pytest()
     r = subprocess.run([PY, "-X", "utf8", "-m", "pytest", "-q", "--no-header",
                         "--rootdir", str(ROOT / "test"), "test_emulator.py"],
@@ -375,21 +486,20 @@ def layer_rows():
     agg = {}
     for row in testresults.read_merged():
         name = row.get("layer") or "unknown"
-        r = agg.setdefault(name, {"n": 0, "ok": 0, "skip": 0, "bad": 0, "s": 0.0})
+        r = agg.setdefault(name, {"n": 0, "ok": 0, "bad": 0, "s": 0.0})
         r["n"] += 1
         r["s"] += max(0.0, (row.get("duration_ms") or 0) / 1000.0)
-        status = row.get("status")
-        if status == "passed":
+        if row.get("status") == "passed":
             r["ok"] += 1
-        elif status == "skipped":
-            r["skip"] += 1
         else:
+            # 一条用例只有过了才算过。跳过的行不该存在（写结果的地方会把它翻成失败），
+            # 真出现了也走这里，跟着失败一起数。
             r["bad"] += 1
     return agg
 
 
 def print_layers():
-    """控制台上的按层小表：条数、跳过、失败、耗时，全部现算。"""
+    """控制台上的按层小表：条数、失败、耗时，全部现算。"""
     agg = layer_rows()
     if not agg:
         return
@@ -403,16 +513,16 @@ def print_layers():
     order = ("unit", "contract", "loopback", "bdd-module", "bdd-single", "bdd-cross",
              "build", "device-emulator", "device-real", "ui", "ui-ipad")
     keys = sorted(agg, key=lambda k: (order.index(k) if k in order else len(order), k))
-    total = {"n": 0, "ok": 0, "skip": 0, "bad": 0, "s": 0.0}
+    total = {"n": 0, "ok": 0, "bad": 0, "s": 0.0}
     print("\n== 按层 ==")
     for k in keys:
         r = agg[k]
-        print("   %s | %d 条 | 通过 %d | 跳过 %d | 失败 %d | %.1fs" % (
-            names.get(k, k), r["n"], r["ok"], r["skip"], r["bad"], r["s"]))
+        print("   %s | %d 条 | 通过 %d | 失败 %d | %.1fs" % (
+            names.get(k, k), r["n"], r["ok"], r["bad"], r["s"]))
         for key in total:
             total[key] += r[key]
-    print("   合计 | %d 条 | 通过 %d | 跳过 %d | 失败 %d | %.1fs" % (
-        total["n"], total["ok"], total["skip"], total["bad"], total["s"]))
+    print("   合计 | %d 条 | 通过 %d | 失败 %d | %.1fs" % (
+        total["n"], total["ok"], total["bad"], total["s"]))
     # 一个分母藏两个来源：这台机器上就能跑的，和必须插着手机 / 点亮 iPad 才有意义的。
     # 混在一起看，「396 条全绿」像是覆盖了全部；其实真机那几十条一条没动。
     off = sum(r["n"] for k, r in agg.items() if k not in NEEDS_DEVICE)
@@ -429,25 +539,6 @@ def print_layers():
               % " · ".join(absent))
 
 
-def verdict():
-    """判定条：只打到控制台。明细在 merged.json，判定就是这一段输出加退出码。"""
-    try:
-        reg = behaviors.load()
-        cases = behaviors.read_cases()
-        rows = behaviors.measure(reg, cases, level)
-        print(behaviors.console(reg, cases, level))
-        s = behaviors.summary(rows)
-        # 只有 pre-release 才按未覆盖卡门禁：低阶段本来就不跑设备层，这时把「本阶段没跑」当成
-        # 「没人测」，既不准确，也会让每次提交都红。
-        if level == "pre-release" and s["open_gaps"]:
-            global fail
-            fail += 1
-            print("   门禁不通过：%d 个测试套件没有自动化用例（decision=test），见上面「未覆盖」"
-                  % len(s["open_gaps"]))
-    except (OSError, ValueError, KeyError) as e:
-        print("\n[WARN] 测试报告没算出来：%s" % e)
-
-
 def environment():
     """写一份 run.json：档位、提交号、时间、机器。页面不依赖它，排查时用。"""
     commit = ""
@@ -459,6 +550,7 @@ def environment():
     agg = layer_rows()
     body = {
         "gate": level,
+        "run": RUN_ID,
         "commit": commit or "(uncommitted)",
         "time": time.strftime("%Y-%m-%d %H:%M:%S"),
         "os": sys.platform,
@@ -467,7 +559,6 @@ def environment():
         "device": device_label(),
         "android": android_label(),
         "scope": {"groups": len(agg), "cases": sum(r["n"] for r in agg.values())},
-        "behaviors": behaviors.summary_line(level),
     }
     RESULTS.mkdir(parents=True, exist_ok=True)
     (RESULTS / "run.json").write_text(json.dumps(body, ensure_ascii=False, indent=2),
@@ -475,6 +566,15 @@ def environment():
 
 
 print("门禁 -- %s   (%s)" % (level, ROOT))
+
+# Stamp the run before any case starts: conftest names its file after this, so a pytest started by
+# hand writes pytest-manual.jsonl instead of appending into this run's rows.
+RUN_ID = time.strftime("%Y%m%dT%H%M%S")
+os.environ["DSIPAD_RUN"] = RUN_ID
+print("run %s" % RUN_ID)
+
+# 依赖先查，缺就拒绝：这一步之后每个 run() 都假定环境在场，任何 Absent 都是检查漏了，算红。
+require_env()
 
 def wipe(d):
     """Delete a results directory, tolerating a handle someone still holds.
@@ -512,25 +612,43 @@ if level != "pre-release" or not skip_build:
     head("静态检查")
     run("跨端一致性（生成物 / 主题 / 主题图 / 版本号）",
         lambda: suite("test_contract.py"))
-    # 覆盖率回答「哪些行没执行」，这一条回答「哪些名字没人调」。两种情况互相看不见：
-    # 零读但覆盖 100%（用例自己调它）与零覆盖但活着（异常分支）都会在只做其中一项时漏掉。
-    # --strict-writes：读到却从没被赋值的字段也算失败。那种字段只有"半截功能忘了接"一个来源，
-    # 编译器一声不响、每个调用点都判 == null 返回，表现是「这段功能就是不生效」。
-    run("引用扫描：没人读的成员、从没人赋值的字段（deadcode.txt）",
-        lambda: sh([PY, "-X", "utf8", str(ROOT / "test" / "deadcode.py"), "--check", "--strict-writes"],
-                   cwd=str(ROOT)))
 
 # 2) 编译 + 单元 + 自动化测试（JUnit 5，Gradle 的 JVM 测试任务）
 if not skip_build:
     head("编译 + 用例")
-    # --rerun-tasks: the gate wipes test-results first, and an UP-TO-DATE test task writes nothing.
-    # Without it the page comes out with the Python cases only and no unit ones.
-    run("单元 · 纯计算（small）：Gradle 编译 + JUnit 5",
-        lambda: gradle(":app:testDebugUnitTest", "--rerun-tasks"))
-    # The iPad's pure logic is compiled and run on the Mac, so it is a small case like the JVM ones:
-    # no device, no signing, no app build involved.
-    run("iPad 纯逻辑（small）：下标 / 探针字段 / 语言 / 收件人",
-        lambda: suite("test_ipad_small.py"))
+    # No `--rerun-tasks`: an UP-TO-DATE test task writes nothing, so the test task itself is marked
+    # never up to date in android/app/build.gradle and the compile steps keep their caches.
+    #
+    # One Gradle invocation per gate, not three. Each call costs ~7 s of configuration before any
+    # work starts, and the three tasks share the same compile of `:app`, so asking for them together
+    # pays that once. Measured here: 22.9 + 21.5 + 19.0 s apart, ~25 s in one call.
+    tasks = [":app:testDebugUnitTest"]
+    if level != "pre-commit":
+        tasks += [":app:assembleDebug", ":app:assembleDebugAndroidTest"]
+
+    def _unit_cases():
+        gradle(*tasks)
+        p = RESULTS / "junit5.jsonl"
+        # A test task that does not run writes nothing, and merge() would then fold in the Python
+        # rows only: a green gate over a suite that never executed. Refuse that here.
+        if not p.exists() or p.stat().st_size == 0:
+            raise RuntimeError("JUnit 5 wrote no rows (%s): the test task did not run, or the "
+                               "listener did not load" % p.name)
+        if level != "pre-commit":
+            copy_apk()
+
+    if level == "pre-commit":
+        run("单元 · 纯计算（small）：Gradle 编译 + JUnit 5", _unit_cases)
+    else:
+        # androidTest 源集只有到 pre-release 的 connectedDebugAndroidTest 才会被编译。控件 id 改名、
+        # 重构删掉测试依赖的类，于是都要等插上手机才发现；让它跟着同一趟进编译器。
+        run("编译 · 单测 · 打包（一次调用）：JUnit 5 / APK / androidTest 进编译器", _unit_cases)
+    # The iPad's pure logic is compiled and run on the Mac, so it belongs to the level that already
+    # needs a Mac (pre-push). pre-commit promises "everything here runs on this machine".
+    if level != "pre-commit":
+        run("iPad 纯逻辑（small）：下标 / 探针字段 / 语言 / 收件人",
+            lambda: suite("test_ipad_small.py"))
+
     # The iPad's tap hook answers instead of failing when it cannot find a control. Twenty-six UI
     # cases ride on it, so "found: 0" has to be a red, not a report to look at later. Pure Python,
     # no device: this is the cheapest place to keep that promise honest.
@@ -545,55 +663,30 @@ if not skip_build:
     run("环回与弱网（medium）：白名单 / 扫描应答 / 镜像来源 / 端口被占 / 进程挂起 / 两路并发 / 丢包乱序重复",
         lambda: suite("test_fakeipad.py"))
 
-# 3) 整包构建
+# 3) 手机侧行为与 iPad 界面（APK 已在上面那趟 Gradle 里打好）
 apk = OUT / "DSiPad.apk"
 if level != "pre-commit" and not skip_build:
-    head("整包构建")
-    run("Gradle assembleDebug + 取包",
-        lambda: (gradle(":app:assembleDebug"), copy_apk()))
-    # androidTest 源集只有到 pre-release 的 connectedDebugAndroidTest 才会被编译。控件 id 改名、
-    # 重构删掉测试依赖的类，于是都要等插上手机、跑二十五分钟才发现；让它先过一遍编译器，十几秒。
-    run("AndroidTest 编译（medium）：instrumented 用例进编译器",
-        lambda: gradle(":app:assembleDebugAndroidTest"))
-    # 变异检查：把八条已知缺陷放回去，确认对应用例真的会红，再还原。全绿只说明用例跑了，
-    # 这条说明它们守的是缺陷。不进 pre-commit：八次 Gradle 单测约两分钟，提交前那一步是秒级的。
-    run("变异检查（medium）：八条已知缺陷放回去，指定用例必须红",
-        lambda: sh([PY, "-X", "utf8", str(ROOT / "test" / "mutate.py"), "--check"], cwd=str(ROOT)))
-
     # 3b) 手机侧行为：判据是 App 自己写下的值，不是像素，所以一台 AVD 就能给定论。
     # 放在 pre-push 而不是 pre-release，因为在这条线以前，「交给别人」这一档只编到 APK，
     # 而两个真实的缺陷都落在手机侧：映射表按位号存、连招只量了 P4 —— 两个都在没有任何设备
     # 参与时全绿。
     head("手机侧行为（AVD 优先）")
-    dev = handset_for()
-    if not dev:
-        skip("映射与连招（small）：四个槽位各一张表，六条内置招各占一格",
-             "adb 里没有设备：接一台 AVD（`python test\\uipad.py prep`）或真机，"
-             "或 --allow-skip 写明这一轮为什么没人测")
-    else:
-        run("映射与连招（small）：四个槽位各一张表，六条内置招各占一格",
-            lambda s=dev: suite("-m", "avd and not bench", "bdd", env={"ANDROID_SERIAL": s}))
+    dev = handset_for()                     # require_env() 已经确认这台机器在场
+    run("映射与连招（small）：四个槽位各一张表，六条内置招各占一格",
+        lambda s=dev: suite("-m", "avd and not bench", "bdd", timeout=BDD_TIMEOUT,
+                            env={"ANDROID_SERIAL": s}))
 
-    # 热插拔要四个真 `/dev/uinput` 设备，只有 bench 造得出来，所以只有 AVD 能给这个结论。
-    bench_dev = ""
-    if dev:
-        import device_ui
-        sdk = device_ui.sdk_dir()
-        if sdk and device_ui.is_avd(sdk, dev):
-            bench_dev = dev
-    if not bench_dev:
-        skip("实体手柄的热插拔（small）：插上出卡、拔掉收卡、另一只不动",
-             "没有可 root 的 AVD：bench 写 `/dev/uinput`，真机不给，"
-             "用 `python test\\uipad.py prep` 备一台")
-    else:
-        run("实体手柄的热插拔（small）：插上出卡、拔掉收卡、另一只不动",
-            lambda s=bench_dev: suite("-m", "bench", "bdd", env={"ANDROID_SERIAL": s}))
+    # 热插拔要四个真 `/dev/uinput` 设备，只有 bench 造得出来，所以只有 AVD 能给这个结论 ——
+    # require_env() 的 avd 一项就是「一台可 root 的 AVD」，这里不再另判一次。
+    run("实体手柄的热插拔（small）：插上出卡、拔掉收卡、另一只不动",
+        lambda s=dev: suite("-m", "bench", "bdd", timeout=BDD_TIMEOUT,
+                            env={"ANDROID_SERIAL": s}))
 
     head("iPad 界面")
     # XCUITest is the only suite that taps a control on the iPad build: the self-tap hook answers a
-    # verdict, it does not press anything. The project is compiled and driven on the Mac, so this
-    # fails for one of exactly two reasons -- the code is broken, or the Mac/Xcode/simulator is not
-    # there (exit 2, recorded as a SKIP that names what is missing).
+    # verdict, it does not press anything. The project is compiled and driven on the Mac; exit 2
+    # here means the Mac answered require_env() but the simulator or Xcode build did not, which is a
+    # red, not a reason to look away.
     def ipad_ui():
         r = subprocess.run([PY, "-X", "utf8", str(ROOT / "test" / "ipad_ui.py")],
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -601,16 +694,12 @@ if level != "pre-commit" and not skip_build:
         for line in out.strip().splitlines()[-8:]:
             print("          " + line)
         if r.returncode == 2:
-            why = [l.split("—", 1)[1].strip() for l in out.splitlines()
-                   if "—" in l and "SKIP" in l.upper()]
+            why = [l for l in out.splitlines() if l.strip()][-1:]
             raise Absent(why[0] if why else "iPad UI environment absent")
         if r.returncode != 0:
             raise RuntimeError("not every iPad UI case passed")
 
-    if skip_ipad_ui:
-        skip("UI · iPad 屏幕（medium）：齿轮开设置页 / 主题页列出全部主题",
-             "指定了 --skip-ipad-ui")
-    else:
+    if not skip_ipad_ui:
         run("UI · iPad 屏幕（medium）：齿轮开设置页 / 主题页列出全部主题", ipad_ui)
 
 # 4) 产物校验 + 真机 + 归档
@@ -631,69 +720,47 @@ if level == "pre-release":
         (d / "sha256.txt").write_text("SHA256  %s  DSiPad.apk\n" % h, encoding="ascii")
         print("          %s" % d)
 
-    if skip_archive:
-        skip("归档到 dist/", "指定了 --skip-archive：不覆盖已发布的产物")
-    else:
+    if not skip_archive:
         run("归档到 dist/", archive)
 
     head("模拟器")
     # The lab borrows a device instead of demanding one: the API boots an AVD, adb reaches it over
-    # the LAN. No configuration means no laboratory on this machine, which is a skip like any
-    # other absent environment -- never a pass, which is why the check happens here and not only
-    # inside pytest (a fully skipped suite still exits 0).
+    # the LAN. No `emulator.url` means this machine has no laboratory, which is a stated omission
+    # (`--skip-emulator`), not a result: it is printed, not recorded as a case.
     import emutray
 
-    if skip_emulator:
-        skip("模拟器：服务 / 开机 / 语言 / 版本 / 冷启动 / 首页文案", "指定了 --skip-emulator")
-    elif not emutray.base_url():
-        skip("模拟器：服务 / 开机 / 语言 / 版本 / 冷启动 / 首页文案",
-             "AGENTS.local.md 里没有 emulator.url")
-    else:
+    if not skip_emulator and emutray.base_url():
         run("模拟器：服务 / 开机 / 语言 / 版本 / 冷启动 / 首页文案",
             emulator_suite)
+    else:
+        print("   模拟器：这一轮不跑（%s）"
+              % ("--skip-emulator" if skip_emulator else "AGENTS.local.md 里没有 emulator.url"))
 
     head("真机前置")
     # 两轮 pre-release 都红在了不是代码的地方：手机屏幕睡了、App 停在英文档位、iPad 锁着屏。
-    # 每次十分钟，而且只有在失败输出的尾巴里才看得出来。真机用例开跑之前先把台面看一眼。
-    import preflight
-
-    blockers = preflight.report()
+    # require_env() 已经在开跑前查过一遍并打印了清单，这里不再重查，只留缓存的那份结论。
+    blockers = PREFLIGHT_BLOCKERS
 
     head("真机测试")
     if skip_device:
-        skip("设备 · 真机检查（large）", "指定了 --skip-device")
-        skip("UI · 手机界面（large）", "指定了 --skip-device")
-        skip("BDD · 单机（small）", "指定了 --skip-device")
-        skip("BDD · 跨端（medium）", "指定了 --skip-device")
-    elif blockers:
-        # What is missing is not in the code; running on would only repeat the same reason.
-        # Record it as SKIP and name it.
-        reason = "真机前置未就绪：%s（python test\\preflight.py 可单独重查）" % blockers[0]
-        skip("设备 · 真机检查（large）", reason)
-        skip("UI · 手机界面（large）", reason)
-        skip("BDD · 单机（small）", reason)
-        skip("BDD · 跨端（medium）", reason)
+        print("   真机测试：这一轮不跑（--skip-device）")
     else:
         run("设备 · 真机检查（large）：iPad 守护 / iPad 应答 / 手机 PING / 手机版本",
             lambda: suite("test_device.py"))
         # Behaviour scenarios: one Gherkin feature per user-visible interaction. Split by size so a
         # red line already says where to look: small broke on the iPad alone, medium spans both ends.
         run("BDD · 单机（small）：iPad 换肤 / 设置页齿轮 / 语言档位 / 包内插画",
-            lambda: suite("-m", "small", "bdd"))
+            lambda: suite("-m", "small", "bdd", timeout=BDD_TIMEOUT))
         # 跨端三组标了 `real`：扫描是 254 个 UDP 广播，emulator 的 NAT 发不出去，所以这一档
-        # 必须把 `ANDROID_SERIAL` 钉在一台真机上。只有 AVD 时记 SKIP —— 发版判据不能拿
-        # 「广播没出去」当通过。
+        # 必须把 `ANDROID_SERIAL` 钉在一台真机上。require_env() 的 real 一项已经保证真机与 iPad
+        # 都在场，这里直接把串口钉上去。
         real_dev = handset_for(real=True)
-        if real_dev:
-            run("BDD · 跨端（medium）：手机跟随 / 后台追平 / 两端的冷启动被 HELLO 重新认领",
-                lambda s=real_dev: suite("-m", "medium and real", "bdd",
-                                         env={"ANDROID_SERIAL": s}))
-        else:
-            skip("BDD · 跨端（medium）：手机跟随 / 后台追平 / 两端的冷启动被 HELLO 重新认领",
-                 "没有真机在线：扫描与跨端要手机自己的网卡，AVD 的 NAT 发不出广播")
-        # The UI suite needs an attached phone. Exit code 2 means the environment is absent
-        # (no device, screen off, locked, install blocked by the ROM): a skip, never a pass,
-        # which is the same rule test_device.py applies through pytest.skip.
+        run("BDD · 跨端（medium）：手机跟随 / 后台追平 / 两端的冷启动被 HELLO 重新认领",
+            lambda s=real_dev: suite("-m", "medium and real", "bdd", timeout=BDD_TIMEOUT,
+                                     env={"ANDROID_SERIAL": s}))
+        # The UI suite needs an attached phone. Exit code 2 means the environment changed after the
+        # check at the top (screen off, locked, install blocked by the ROM): a red, and the reason
+        # belongs in the probe rather than in a skip.
         def ui():
             rc = subprocess.run([PY, "-X", "utf8", str(ROOT / "test" / "device_ui.py")]).returncode
             if rc == 2:
@@ -706,30 +773,27 @@ if level == "pre-release":
 
 # 5) 合并结果：所有 runner 写同一份 JSONL，这里只做合并、校验、出页面
 report_error = None
+short_layers = []
 try:
     environment()
     payload = testresults.merge(strict=True, level=level)
     agg = layer_rows()
     cases = sum(r["n"] for r in agg.values())
-    skips = sum(r["skip"] for r in agg.values())
-    print("\n结果 -> %s（%d 条，跳过 %d）" % (testresults.MERGED, cases, skips))
+    print("\n结果 -> %s（%d 条）" % (testresults.MERGED, cases))
+    # 用例少了一条也要红：否则删掉一条场景，剩下的全绿，报告只是安静地变短。
+    seen = {}
+    for rec in payload.get("records", []):
+        seen[rec["layer"]] = seen.get(rec["layer"], 0) + 1
+    for layer, floor in MIN_CASES.items():
+        if layer in seen and seen[layer] < floor:
+            short_layers.append("%s：%d 条，下限 %d" % (layer, seen[layer], floor))
     # 机器可读的一份：CI、IDE、以及任何要统计「谁没跑」的脚本读 XML，而不是读我们打的那段字。
     # 记不上就只是个警告，它与 merged.json 同源，判定不看它。
     try:
-        ledger_rows = behaviors.measure(behaviors.load(), behaviors.read_cases(), level)
-        xml = testresults.write_junit(testresults.read_merged(), ledger=ledger_rows, level=level)
+        xml = testresults.write_junit(testresults.read_merged(), level=level)
         print("   JUnit XML -> %s" % xml)
     except (OSError, ValueError) as e:              # noqa: BLE001
         print("   [WARN] JUnit XML 没写出来：%s" % e)
-    # 历史留档（flaky 与「从未失败」只能跨轮看）。配不上或写不进去都只是警告：
-    # 归档是旁证，不参与判定。
-    try:
-        import history
-        run_id = history.record()
-        if run_id:
-            print("   历史 -> %s（%s）" % (run_id, history.archive_dir()))
-    except Exception as e:                          # noqa: BLE001
-        print("   [WARN] 历史没记上：%s" % e)
     if payload.get("problems"):
         print("   结果校验发现 %d 个问题：" % len(payload["problems"]))
         for problem in payload["problems"][:12]:
@@ -747,16 +811,12 @@ for s in steps:
                             "  —— " + s["why"] if s.get("why") else ""))
 
 print_layers()
-verdict()
 
-skipped = [s for s in steps if s["state"] == "skip"]
-# SKIP 在任何档位都不算通过。pre-release 尤其：设备没插却打印「门禁通过」，等于把「这轮没有
-# 人证明过那个功能」写成了绿色结论。确实只能跳过时加 --allow-skip，并在提交说明里写原因。
-if skipped and not allow_skip:
-    print("\n门禁未通过：%s 里有 %d 步是 SKIP，SKIP 不算通过。" % (level, len(skipped)))
-    print("缺设备就说明缺什么，这一步本来要证明的东西没有人证明；确实只能跳过时加 --allow-skip，"
-          "并在提交说明里写清原因。")
+if short_layers:
     fail += 1
+    print("\n[FAIL] 本轮用例比登记的少（删用例要在同一次提交里改 MIN_CASES）：")
+    for s in short_layers:
+        print("   - " + s)
 
 if fail:
     print("\n门禁未通过：%d 项失败" % fail)

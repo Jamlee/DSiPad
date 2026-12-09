@@ -25,4 +25,4 @@ decision, and for one of the two models the two do not agree:
 `simpad` reproduces the numbering the layout was written for: that is what an Android 10 phone has,
 which is the device DSiPad is measured on. A kernel with `hid-playstation` reports a real DS4 one code
 apart on the four face buttons; that combination is not reproduced, and
-`python test\uipad.py compare <event>` measures it when a physical pad is at hand.
+`python test/uipad.py compare <event>` measures it when a physical pad is at hand.

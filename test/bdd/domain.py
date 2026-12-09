@@ -6,6 +6,7 @@
 #
 # paddev stays pure plumbing: sockets, plink, adb, files. This file is the vocabulary on top.
 
+import os
 import re
 import subprocess
 import time
@@ -314,6 +315,15 @@ class Phone:
     # reading it again inside one step was most of the wall clock. Input clears it immediately.
     CACHE_TTL = 0.35
 
+    # Same idea for the app's own snapshot: one `cat` is cheap, but a step that asks three times
+    # should not cost three round trips. Input clears it, so a tap is never followed by the text
+    # from before it.
+    SNAP_TTL = 0.3
+    # How old the file may be and still describe this moment. The app rewrites it on a 300 ms tick,
+    # so anything older means the tick stopped (a killed process, another window on top) and the
+    # caller has to fall back to a dump.
+    SNAP_MAX_AGE = 2.0
+
     # Every Phone built in this process, so a run can total where its seconds went without
     # threading a statistics object through the step fixtures.
     INSTANCES = []
@@ -324,6 +334,15 @@ class Phone:
         self._raw = ""
         self._raw_ts = 0.0
         self._raw_focus = ""
+        self._snap = []
+        self._snap_desc = []
+        self._snap_why = ""
+        self._snap_ts = 0.0
+        # The last state the probe described, kept so the settle loop can hand it back without
+        # asking the device twice for the same beat.
+        self._probe = {}
+        self._probe_ts = 0.0
+        self._state_hint = ""
         self._dirty = True
         self.acc_off = False
         self.acc_lost = False
@@ -374,6 +393,11 @@ class Phone:
         return self
 
     def awake(self):
+        """Whether the display is on. The probe answers this for free while the app is drawing: the
+        tick only runs with a window attached, so a fresh `ui.json` means the screen cannot be off.
+        `dumpsys power` costs 0.8 s on an AVD and that is what the fallback is for."""
+        if self._probe_raw().get("texts") and self._fresh():
+            return True
         out = D.adb(self.serial, "shell", "dumpsys power | grep mWakefulness")
         return "Awake" in (out or "")
 
@@ -403,6 +427,15 @@ class Phone:
     # ---------- lifecycle ----------
 
     def in_front(self):
+        """Whether our window is the one in front.
+
+        The probe answers this for free while the app is drawing and focused, which is the state
+        every step but the "go to the home screen" ones is in; `dumpsys` is two calls (0.4 s each)
+        and only worth it when the app says it lost focus or has nothing to say.
+        """
+        snap = self._probe_raw()
+        if self._fresh() and snap.get("page") and snap.get("focus"):
+            return True
         return D.phone_focused(self.serial)
 
     def _start(self):
@@ -554,10 +587,75 @@ class Phone:
     def touched(self):
         """Anything that may have moved the screen: the next hierarchy must be read twice."""
         self._dirty = True
+        self._snap_ts = 0.0
+
+    def _probe_raw(self):
+        """The probe file as it stands, deduplicated for a moment only.
+
+        `_settle` and `screen()` ask within the same step and both want the same read; one
+        `run-as cat files/ui.json` is 65 ms on an AVD and a step must not pay for it twice. The
+        50 ms window is short enough that the settle loop (60 ms apart) still sees every beat.
+        """
+        now = time.monotonic()
+        if now - self._probe_ts < 0.05:
+            return self._probe
+        self._probe = D.phone_ui(self.serial) or {}
+        self._probe_ts = now
+        # Kept current here so `_settle` can compare against "the window the tap happened on"
+        # without a read of its own: every probe read refreshes it.
+        if self._fresh():
+            self._state_hint = "%s%s" % (self._probe.get("page") or "?",
+                                        "" if self._probe.get("focus") else "-")
+        else:
+            self._state_hint = ""
+        return self._probe
+
+    def _fresh(self):
+        """Whether the probe describes this moment rather than the one before the last tap."""
+        try:
+            age = (time.time() * 1000 - float(self._probe.get("ts") or 0)) / 1000.0
+        except (TypeError, ValueError):
+            return False
+        return age <= self.SNAP_MAX_AGE
+
+    def _snapshot(self):
+        """The app's own answer to "what is on screen", or [] when it has nothing to say.
+
+        One `run-as cat files/ui.json` instead of a `uiautomator` JVM. The file is rewritten by the
+        app on a 300 ms tick while one of its windows is attached, so an entry older than
+        `SNAP_MAX_AGE` is not a picture of this moment and is treated as absent — the caller then
+        pays for a dump. Every read also carries the page it was written on, because a label found
+        on the wrong page is a wrong tap.
+        """
+        now = time.monotonic()
+        if now - self._snap_ts < self.SNAP_TTL:
+            return self._snap
+        snap = self._probe_raw()
+        self._snap_ts = now
+        self._snap = []
+        self._snap_desc = []
+        if not snap.get("texts"):
+            self._snap_why = "文件里没有文字（page=%r）" % (snap.get("page"),)
+            return self._snap
+        if not self._fresh():
+            self._snap_why = "文件太旧（page=%r）" % (snap.get("page"),)
+            return self._snap
+        self._snap = [(str(t), int(x), int(y)) for t, x, y in snap.get("texts") or []]
+        self._snap_desc = [(str(d), int(x), int(y)) for d, x, y in snap.get("desc") or []]
+        return self._snap
 
     def screen(self):
-        """屏幕上每一段文字和它的中心点。读 uiautomator 的 dump，不猜坐标：布局一改坐标全废，
-        文字是用户真看到的东西，用例按它点才和人的操作对得上。"""
+        """屏幕上每一段文字和它的中心点。
+
+        先读 App 自己写的 files/ui.json（一次 `cat`，约 0.15 s），读不到或太旧才退回
+        `uiautomator` 的 dump（一次 1.7 s 手机、4.6 s AVD）。两条路给的是同一件事：用户真看到的
+        文字和它的中心点；坐标不写死，布局一改也不会失效。
+        """
+        got = self._snapshot()
+        if got:
+            return got
+        if os.environ.get("BDD_TIME") == "1":
+            print("\n  [dump] %s — 退回 uiautomator" % (self._snap_why or "unknown"))
         return self._texts(self._dump())
 
     def desc_point(self, desc):
@@ -566,6 +664,10 @@ class Phone:
         A port-dialog row and the card's own chip both read "P1", so no text lookup can tell them
         apart; the dialog rows carry `slot:P1` as a description for exactly that reason.
         """
+        if self._snapshot():
+            for d, x, y in self._snap_desc:
+                if d == desc:
+                    return x, y
         a, b = self._raw_bounds(self._dump(), desc)
         if not a:
             return None
@@ -611,11 +713,40 @@ class Phone:
 
     def has(self, *labels, contains=False):
         """屏幕上有没有这些字。contains 用于标题那种带着设备名的句子
-        （「「Wireless Controller」指到哪一位」），按开头匹配会漏。"""
+        （「「Wireless Controller」指到哪一位」），按开头匹配会漏。
+
+        A miss is where the snapshot could be wrong — it knows TextViews and content descriptions,
+        not something painted on a canvas — so a miss is checked once more against a real dump.
+        A hit needs no second opinion: the app read its own views a few hundred milliseconds ago.
+        """
+        def found(texts):
+            if contains:
+                return any(any(l in t for l in labels) for t in texts)
+            return any(any(t.startswith(l) for l in labels) for t in texts)
+
         texts = [t for t, _, _ in self.screen()]
-        if contains:
-            return any(any(l in t for l in labels) for t in texts)
-        return any(any(t.startswith(l) for l in labels) for t in texts)
+        if found(texts):
+            return True
+        if not self._snap:
+            return False
+        # The app had this screen a moment before the tap; its tick needs up to 300 ms to catch up.
+        # One more read costs 0.1 s where a dump costs 1.7 s on the phone and 4.6 s on an AVD.
+        #
+        # A miss stays a miss after that: the probe lists every `TextView` and content description
+        # in the window, and a step that asks whether something is *gone* is as common as one that
+        # asks whether it arrived — a dump per negative answer made the suite slower than before.
+        # The dump still runs when the snapshot is missing, stale or empty, which is what a window
+        # that paints its own text looks like.
+        #
+        # Polled inside the same 0.25 s window instead of sleeping all of it: a label that is there
+        # answers on the first beat, and only a genuine absence pays the whole window.
+        deadline = time.monotonic() + 0.25
+        while time.monotonic() < deadline:
+            time.sleep(0.06)
+            self._snap_ts = 0.0
+            if found([t for t, _, _ in self._snapshot()]):
+                return True
+        return False
 
     def point_of(self, label):
         """某段文字在屏幕上的中心点，找不到返回 None。熄屏之后要靠它记住按钮原来的位置。"""
@@ -635,22 +766,50 @@ class Phone:
         self.t_move += time.monotonic() - t0
         return out
 
-    def _settle(self, floor=0.25, cap=1.2):
+    def _snap_page(self):
+        """Which page the app is showing, from its own probe file: 0.10 s against 0.40 s for a
+        `dumpsys window` call.
+
+        The file also names the dialog on top, so "the window changed and then stopped changing"
+        works for a sheet exactly as it does for a page. Empty when the app wrote nothing — a
+        killed process, or a build from before this file existed — and then the caller pays for
+        dumpsys.
+        """
+        snap = self._probe_raw()
+        if not self._fresh():
+            return ""
+        if not snap.get("focus"):
+            return ""            # attached but behind something else: not "in front"
+        return str(snap.get("page") or "")
+
+    def _state(self):
+        """The window as a value that changes when the screen does, for the settle loop.
+
+        Empty only when the probe is stale or absent, which is when a `dumpsys` is worth its 0.4 s.
+        """
+        self._probe_raw()
+        return self._state_hint
+
+    def _settle(self, floor=0.15, cap=1.2):
         """等窗口停下来，别用一个固定的 sleep 猜它停没停。
 
         `input tap` 在 App 反应之前就返回了，所以总得等一下；但一次固定 `sleep(1.0)`，乘上
-        一条场景里十几个动作，就是十几秒纯等待。读窗口名只要 0.12s，连续两次读到的窗口名一样，
-        在这台机器上就够当「动画完了」用了。
+        一条场景里十几个动作，就是十几秒纯等待。读窗口名只要 0.1s，连续两次读到的窗口名一样，
+        在这台机器上就够当「动画完了」用了。The floor only has to outlast the start of the
+        transition: the loop below keeps polling until the window name stops changing.
+
+        A tap costs two reads 0.06 s apart: a window that has not started moving yet looks exactly
+        like one that never will, and the second read is what tells them apart.
         """
         time.sleep(floor)
-        last = self._focus()
+        last = self._state() or self._focus()
         while cap > 0:
-            time.sleep(0.1)
-            now = self._focus()
+            time.sleep(0.06)
+            now = self._state() or self._focus()
             if now == last:
                 return
             last = now
-            cap -= 0.1
+            cap -= 0.06
 
     PAGE = {"首页": "MainActivity", "映射页": "MapActivity", "设置页": "SettingsActivity",
             "主题页": "ThemeActivity", "运行日志页": "LogActivity"}
@@ -658,6 +817,16 @@ class Phone:
     def page(self):
         """当前这一页是谁（Activity 简名）。映射页的文字读不进无障碍树，只能看窗口名。
         窗口名长这样：com.jamlee.ds4ipad/com.jamlee.ds4ipad.MapActivity；不是本 App 就返回空。"""
+        snap = self._snap_page()
+        if snap:
+            return snap
+        out = D.adb(self.serial, "shell", "dumpsys window | grep mCurrentFocus")
+        m = re.search(r"com\.jamlee\.ds4ipad/(?:com\.jamlee\.ds4ipad\.)?([A-Za-z]+)", out or "")
+        if m:
+            return m.group(1)
+        # A window starting up or going away has no component in `mCurrentFocus` for a moment.
+        # Asking again beats reporting "not on any page", which reads as a wrong tap.
+        time.sleep(0.15)
         out = D.adb(self.serial, "shell", "dumpsys window | grep mCurrentFocus")
         m = re.search(r"com\.jamlee\.ds4ipad/(?:com\.jamlee\.ds4ipad\.)?([A-Za-z]+)", out or "")
         return m.group(1) if m else ""
@@ -685,11 +854,13 @@ class Phone:
         self._settle(floor=0.3)
 
     def wait(self, *labels, timeout=8.0, contains=False):
+        """Poll the screen until the labels arrive. The cadence is this short because one probe read
+        is 65 ms on an AVD: sleeping longer than the read throws away the speed the probe bought."""
         deadline = time.time() + timeout
         while time.time() < deadline:
             if self.has(*labels, contains=contains):
                 return True
-            time.sleep(0.5)
+            time.sleep(0.2)
         return False
 
     def tap(self, *labels):
@@ -891,10 +1062,15 @@ class Phone:
         self._settle(floor=0.25, cap=settle)
 
     def clear_events(self):
-        """Start of scenario: wipe logcat and the probe, so an old write cannot answer for this run."""
+        """Start of scenario: wipe logcat and the probe, so an old write cannot answer for this run.
+
+        `ui.json` goes too: it is rewritten by a tick inside the app, and a file left by the
+        previous process would otherwise describe the screen of a run that already ended.
+        """
         D.adb(self.serial, "shell", "logcat", "-c")
         D.adb(self.serial, "shell",
-              "run-as %s rm -f files/state.json 2>/dev/null" % D.PHONE_PKG)
+              "run-as %s rm -f files/state.json files/ui.json 2>/dev/null" % D.PHONE_PKG)
+        self._snap_ts = 0.0
 
     def events(self):
         return D.phone_theme_events(self.serial)

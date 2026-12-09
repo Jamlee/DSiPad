@@ -38,7 +38,6 @@ that as neither a pass nor a failure.
 """
 
 import hashlib
-import json
 import os
 import re
 import shutil
@@ -700,13 +699,7 @@ def doc_of(class_name, method_name):
 
 
 def declared_cases():
-    """Every instrumented case, read off the sources: one entry per `@Test` method.
-
-    Used when the phone is not there. A suite that writes nothing is indistinguishable, in the
-    report, from a suite nobody wrote cases for — one shows up as a hole that has to be filled,
-    the other as "not this machine". So the declared cases go out as skipped with the reason,
-    which is what this project means by a skip.
-    """
+    """Every instrumented case, read off the sources: one entry per `@Test` method."""
     cases = []
     for cls in sorted(FEATURES):
         src = SRC / (cls + ".java")
@@ -714,18 +707,23 @@ def declared_cases():
             continue
         text = src.read_text(encoding="utf-8", errors="replace")
         for m in re.finditer(r"@Test\b[\s\S]{0,600}?public void (\w+)\s*\(", text):
-            cases.append({"class": cls, "name": m.group(1), "status": "skipped",
+            cases.append({"class": cls, "name": m.group(1), "status": "failed",
                           "time": 0, "message": None})
     return cases
 
 
 def absent(why):
-    """Write one skipped record per declared case, then exit 2: neither a pass nor a failure."""
+    """The phone went away after the gate promised it: every declared case is a failure.
+
+    Not a skip: a skipped row is a third state the reader has to interpret, and this project now
+    answers "did it run" with yes or no. Exit 2 says the environment vanished mid-run; the gate
+    turns that into a red step, and the rows say which cases nobody exercised.
+    """
     cases = declared_cases()
     for c in cases:
         c["message"] = why
     write_results(cases)
-    print(why + " (neither a pass nor a failure)")
+    print(why + " -> every declared case recorded as failed")
     return 2
 
 
@@ -739,7 +737,7 @@ def write_results(cases):
         status = c.get("status") or "failed"
         if status == "broken":
             status = "failed"
-        if status not in ("passed", "failed", "skipped"):
+        if status not in ("passed", "failed"):
             status = "failed"
         rows.append(testresults.record(
             case_id, name, status=status,
@@ -747,20 +745,18 @@ def write_results(cases):
             layer="ui",
             mounts=[cls, FEATURES.get(cls, cls)],
             labels={"sub_suite": [cls], "feature": [FEATURES.get(cls, cls)]},
-            skip_reason=c.get("message") if status == "skipped" else None,
             error=c.get("message") if status == "failed" else None,
             title=name,
-            description=c.get("description") or (
-                "这条没有运行：%s。跳过不等于通过。" % (c.get("message") or "没写原因")
-                if status == "skipped" else ""),
+            description=c.get("description") or "instrumented 用例 %s" % name,
             source="device-ui",
         ))
     testresults.write_jsonl(RESULTS_OUT / "device-ui.jsonl", rows)
 
 
 # INSTRUMENTATION_STATUS_CODE as AndroidJUnitRunner reports it: 1 started, 0 passed,
-# -1 error, -2 failure, -3 ignored, -4 assumption failure.
-RESULT_STATUS = {"0": "passed", "-1": "broken", "-2": "failed", "-3": "skipped", "-4": "skipped"}
+# -1 error, -2 failure, -3 ignored, -4 assumption failure. Ignored and assumed count as failures:
+# the case never ran, and the report has no third state to park it in.
+RESULT_STATUS = {"0": "passed", "-1": "broken", "-2": "failed", "-3": "failed", "-4": "failed"}
 
 ANIMATIONS = ("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
 

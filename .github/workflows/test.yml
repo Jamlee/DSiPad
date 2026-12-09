@@ -1,5 +1,4 @@
-# Every push / PR runs the pre-commit gate and publishes the single-file report page.
-# A version tag additionally builds the APK and keeps it as a workflow artifact.
+# Every push / PR runs the pre-commit gate; a version tag also builds and checks the APK.
 #
 # The Android side is Gradle, so the runner is plain ubuntu + JDK 17 + Android SDK;
 # nothing in the build assumes Windows.
@@ -12,11 +11,6 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
-
-# The report goes to the gh-pages branch, so the job needs write access.
-# Without this block the default token is read-only and the push fails with 403.
-permissions:
-  contents: write
 
 concurrency:
   group: test-${{ github.ref }}
@@ -93,8 +87,20 @@ jobs:
       - name: 装 Python 依赖
         run: python -m pip install -r test/requirements.txt
 
-      - name: 构建整包（pre-push）
-        run: python test/gate.py --level pre-push
+      # --level pre-push cannot run here: require_env() asks for an AVD, a Mac and Xcode, and an
+      # Ubuntu runner has none of them, so the gate refuses before the first case. A tag still needs
+      # the package, so build it with Gradle and check it with the same cases the gate would run.
+      - name: 构建整包
+        working-directory: android
+        run: ./gradlew --no-daemon :app:assembleDebug
+
+      - name: 取包到 out/DSiPad.apk
+        run: |
+          mkdir -p out/test-results
+          cp android/app/build/outputs/apk/debug/app-debug.apk out/DSiPad.apk
+
+      - name: 校验包名 / 版本 / 签名
+        run: python -m pytest test/test_apk.py -q
 
       - uses: actions/upload-artifact@v4
         with:
@@ -112,8 +118,8 @@ jobs:
   #
   # Scope is InstallSmokeTest -- package present, version native to this build, debuggable. That is
   # the part an API bump can actually break. The interaction cases stay on real hardware: the pull
-  # gesture and the accessibility prompt are known to read differently on an AVD, which is why the
-  # lab lands at 20-21 of 23 and why a red run here would say nothing about the code.
+  # gesture and the accessibility prompt are known to read differently on an AVD, so a red run here
+  # over those would say nothing about the code.
   emulator:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest

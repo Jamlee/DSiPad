@@ -11,11 +11,13 @@
 弱网由本文件里的 Proxy 造：固定种子，丢包、延迟、乱序、重复都可复现，不依赖 Linux 的
 `tc netem`，也不改宿主网络。
 
-环境不在场（没有 C 编译器）时 SKIP 并写明缺什么，不假装通过。
+没有 C 编译器时这条用例是红的，不是跳过：`require_env()` 不会拦它（编译器不是整档的依赖），
+要点是「跑不了」必须看得出来，而不是记成通过。
 """
 
 import ctypes
 import heapq
+import os
 import pathlib
 import random
 import re
@@ -30,7 +32,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 SRC = ROOT / "ios" / "test" / "fakeipad.c"
 EXE = ROOT / "out" / "fakeipad.exe"
 LOG = ROOT / "out" / "fakeipad.log"
-CLANG_CANDIDATES = ["clang", r"C:\Users\jamlee\scoop\apps\llvm\current\bin\clang.exe"]
+# `clang` from PATH. A machine that keeps it elsewhere points CLANG at the binary: a path written
+# here would name one person's install.
+CLANG_CANDIDATES = [os.environ.get("CLANG") or "", "clang"]
 
 _H = {}          # 当前假 iPad 的进程与端口，供挂起/恢复用
 
@@ -48,13 +52,17 @@ def _clang():
 def exe():
     cc = _clang()
     if not cc:
-        pytest.skip("这台机器没有 clang：环回套件要把 C 判定编成本机程序，装 clang 或改 CLANG_CANDIDATES")
+        raise AssertionError("这台机器没有 clang：环回套件要把 C 判定编成本机程序，"
+                             "装 clang 或改 CLANG_CANDIDATES")
     EXE.parent.mkdir(parents=True, exist_ok=True)
-    r = subprocess.run([cc, "-O1", "-D_CRT_SECURE_NO_WARNINGS",
-                        "-D_WINSOCK_DEPRECATED_NO_WARNINGS",
-                        "-o", str(EXE), str(SRC), "-lws2_32"],
-                       capture_output=True, text=True, timeout=180)
-    assert r.returncode == 0, "编不出 fakeipad：%s" % r.stderr.strip()[-800:]
+    # The source barely moves between runs and clang is a second per compile; a binary newer than
+    # its only source is the same binary, so rebuild only when that stops being true.
+    if not (EXE.exists() and EXE.stat().st_mtime >= SRC.stat().st_mtime):
+        r = subprocess.run([cc, "-O1", "-D_CRT_SECURE_NO_WARNINGS",
+                            "-D_WINSOCK_DEPRECATED_NO_WARNINGS",
+                            "-o", str(EXE), str(SRC), "-lws2_32"],
+                           capture_output=True, text=True, timeout=180)
+        assert r.returncode == 0, "编不出 fakeipad：%s" % r.stderr.strip()[-800:]
     return EXE
 
 

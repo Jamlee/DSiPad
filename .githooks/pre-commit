@@ -1,5 +1,5 @@
 #!/bin/sh
-# Before a commit: static checks, compile, cases. No device needed, about a minute.
+# Before a commit: static checks, compile, cases. No device needed.
 root=$(git rev-parse --show-toplevel) || exit 1
 cd "$root" || exit 1
 # The venv in the tree comes first: `uv pip install -r test/requirements.txt` put the suite's

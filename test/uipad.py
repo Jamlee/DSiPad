@@ -47,7 +47,7 @@ def prep():
     for the shell-owned adbd on an emulator image.
 
     It also cuts the emulator off the LAN. An AVD carries the same saved iPad address as the phone
-    and reaches 192.168.31.x through `eth0` (the qemu NAT), so a scenario running there sends HELLO,
+    and reaches 10.1.2.x through `eth0` (the qemu NAT), so a scenario running there sends HELLO,
     THEME and GONE to the real iPad and restarts its app — while a person is using it. The emulator
     has no business on that network: every case it is allowed to run reads the app's own probe or
     the screen's texts, and neither needs a socket. `adb` is unaffected — it travels the qemu pipe,
@@ -65,6 +65,11 @@ def prep():
     shell("settings put global airplane_mode_on 1")
     shell("am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true >/dev/null 2>&1")
     print("offline: %s" % shell("settings get global airplane_mode_on").strip())
+    # A fresh image leaves the app's own permission prompt on screen. It covers the home card, so
+    # every scenario fails with "找不到「映射」" while the build is perfectly fine — that cost a run.
+    # Granting is what a person tapping 「允许」 does, and it is idempotent.
+    if "com.jamlee.ds4ipad" in shell("pm list packages com.jamlee.ds4ipad"):
+        shell("pm grant com.jamlee.ds4ipad android.permission.POST_NOTIFICATIONS")
     return 0
 
 

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Before a push: pre-commit plus the packaging builds. Still no device.
+# Before a push: pre-commit plus the packaging builds, the phone cases on an AVD and the iPad UI
+# cases on the Mac. A missing AVD, Mac or Xcode is exit 2 before the first case, never a skip.
 root=$(git rev-parse --show-toplevel) || exit 1
 cd "$root" || exit 1
 # Same interpreter hunt as pre-commit: the tree's venv first, then DSIPAD_PYTHON and the PATH names.

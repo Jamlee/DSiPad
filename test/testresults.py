@@ -1,18 +1,19 @@
 """The one result model every suite writes, and the only file the page reads.
 
 A runner writes JSON Lines in `test-results/v1` shape; `merge()` folds those files into
-`out/test-results/merged.json`. The page, the gate and the behaviour ledger read that one
-file. JUnit XML is an input only where a runner cannot write JSON itself (Android instrumentation);
-it is converted here once.
+`out/test-results/merged.json`. The gate and anyone reading a run read that one file. JUnit XML is
+an input only where a runner cannot write JSON itself (Android instrumentation); it is converted
+here once.
 
 Fields are deliberately small. A field exists only when a reader makes a decision with it:
-`status`/`duration_ms` for the verdict, `layer` for the scope line, `mounts`/`behaviors` for the
-behaviour ledger, `skip_reason` so a skip cannot masquerade as a pass. Attachments live beside the
-records under `artifacts/<id>/`, not inside the JSON.
+`status`/`duration_ms` for the verdict, `layer` for the scope line, `mounts` for what the case hangs
+off, `skip_reason` so a skip cannot masquerade as a pass. Attachments live beside the records under
+`artifacts/<id>/`, not inside the JSON.
 """
 
 import datetime
 import json
+import os
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -80,37 +81,8 @@ def read_jsonl(path):
     return rows
 
 
-def _registry(path=None):
-    p = Path(path) if path else (ROOT / "test" / "behaviors.json")
-    return json.loads(p.read_text(encoding="utf-8"))
-
-
-def resolve_behaviors(rows, registry=None):
-    """Map a case's mount values to declared behaviour ids.
-
-    A case carries the values it was annotated with (`epic`, `feature`, `story`, `sub_suite`);
-    the registry decides which behaviour owns them. An explicit `behavior` label wins.
-    """
-    reg = registry if registry is not None else _registry()
-    by_key = {}
-    for b in reg.get("behaviors") or []:
-        for key in b.get("keys") or []:
-            by_key.setdefault(key, []).append(b["id"])
-    known = {b["id"] for b in reg.get("behaviors") or []}
-    for row in rows:
-        ids = list(row.get("behaviors") or [])
-        for value in row.get("mounts") or []:
-            if value in known:
-                ids.append(value)
-            ids.extend(by_key.get(value, []))
-        row["behaviors"] = sorted(set(ids))
-    return rows
-
-
-def validate(rows, registry=None):
+def validate(rows):
     """Return a list of human-readable problems; empty means the file is usable."""
-    reg = registry if registry is not None else _registry()
-    known = {b["id"] for b in reg.get("behaviors") or []}
     problems, seen = [], set()
     for i, row in enumerate(rows):
         where = row.get("case_id") or row.get("id") or "#%d" % i
@@ -132,21 +104,28 @@ def validate(rows, registry=None):
         if rid in seen:
             problems.append("%s: id 重复" % where)
         seen.add(rid)
-        for bid in row.get("behaviors") or []:
-            if bid not in known:
-                problems.append("%s: 套件 %r 不在 behaviors.json" % (where, bid))
     return problems
 
 
-def merge(out_dir=None, registry=None, strict=True, level=""):
-    """Read every writer's file, resolve mounts, validate, and publish `merged.json`."""
+def merge(out_dir=None, strict=True, level=""):
+    """Read every writer's file, validate, and publish `merged.json`."""
     out_dir = Path(out_dir) if out_dir else OUT
     out_dir.mkdir(parents=True, exist_ok=True)
-    reg = registry if registry is not None else _registry()
     started = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     rows = []
+    mine = "pytest-%s.jsonl" % os.environ["DSIPAD_RUN"] if os.environ.get("DSIPAD_RUN") else ""
+    foreign = []
     for f in sorted(out_dir.glob("*.jsonl")):
+        # Only the gate's own pytest file counts. `pytest-manual.jsonl` is a run somebody started by
+        # hand outside the environment check; `pytest.jsonl` is what older code wrote. Either way its
+        # rows describe a run whose preconditions this gate never verified. Read alone (no
+        # DSIPAD_RUN) every file is taken as it stands — that is someone merging by hand.
+        if mine and ((f.name.startswith("pytest-") and f.name != mine) or f.name == "pytest.jsonl"):
+            foreign.append(f.name)
+            continue
         rows.extend(read_jsonl(f))
+    for name in foreign:
+        print("   %s 不在这一轮里（不是门禁起的 pytest，不计入）" % name)
     for f in sorted(out_dir.glob("*.json")):
         if f.name == "merged.json":
             continue
@@ -159,13 +138,9 @@ def merge(out_dir=None, registry=None, strict=True, level=""):
         elif isinstance(body, dict) and isinstance(body.get("records"), list):
             rows.extend(body["records"])
     rows = [r for r in rows if isinstance(r, dict)]
-    resolve_behaviors(rows, registry)
-    problems = validate(rows, registry)
-    # A result file without the registry's hash cannot say which declaration it was measured
-    # against: the ledger can be edited after the run and the file still looks green.
+    problems = validate(rows)
     payload = {
         "schema_version": SCHEMA_VERSION,
-        "spec_hash": (reg or {}).get("spec_hash") or "",
         "level": level,
         "started_at": started,
         "records": rows,
@@ -196,14 +171,12 @@ def case_id_for(nodeid):
     return re.sub(r"\s+", " ", "::".join(parts)).strip()
 
 
-def write_junit(rows, path=None, ledger=None, level=""):
+def write_junit(rows, path=None, level=""):
     """Publish the merged rows as JUnit XML — the shape CI and every IDE already read.
 
-    Three states must stay distinguishable, because "not run" and "failed" lead to opposite
+    Two states must stay distinguishable, because "not run" and "failed" lead to opposite
     decisions: a case that could not run is `<skipped message=...>`, a case that ran and failed is
-    `<failure>`, and a declared suite with no case at all is a `<skipped>` carrying `NOT_RUN` in a
-    suite of its own. Nothing becomes a green testcase, so no reader can count 457 green ticks
-    where 46 of them never opened a socket.
+    `<failure>`. Nothing becomes a green testcase.
     """
     path = Path(path) if path else (OUT / "junit.xml")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -238,18 +211,6 @@ def write_junit(rows, path=None, ledger=None, level=""):
             else:
                 ET.SubElement(case, "skipped", {
                     "message": row.get("skip_reason") or ("NOT_RUN" if status == "pending" else "skipped")})
-    not_run = [r for r in (ledger or []) if not r.get("n")]
-    if not_run:
-        suite = ET.SubElement(suites, "testsuite", {
-            "name": "未执行", "tests": str(len(not_run)),
-            "failures": "0", "skipped": str(len(not_run)), "time": "0.000",
-        })
-        for r in not_run:
-            why = "NOT_RUN: 本阶段未执行（stage %s）" % (r.get("stage") or "?") \
-                if r.get("state") == "scope" else "NOT_RUN: 还没有用例"
-            ET.SubElement(ET.SubElement(suite, "testcase", {
-                "classname": "behaviour.%s" % r["id"], "name": "%s %s" % (r["id"], r.get("name", "")),
-                "time": "0.000"}), "skipped", {"message": why})
     ET.ElementTree(suites).write(path, encoding="utf-8", xml_declaration=True)
     return path
 

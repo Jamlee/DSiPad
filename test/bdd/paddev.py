@@ -298,6 +298,16 @@ def phone_state(serial):
     return _json_of(adb(serial, "shell", "run-as %s cat files/state.json 2>/dev/null" % PHONE_PKG))
 
 
+def phone_ui(serial):
+    """What the app itself says is on screen: {"page", "texts": [[text, x, y]], "desc": [...]}.
+
+    `uiautomator dump` starts a JVM per call — 1.7 s on the phone, 4.6 s on an AVD — and a scenario
+    taps ten labelled controls, so the suite was spending its minutes in that JVM. The app walks
+    its own window on a 300 ms tick and writes this file, which costs one `cat` instead.
+    """
+    return _json_of(adb(serial, "shell", "run-as %s cat files/ui.json 2>/dev/null" % PHONE_PKG))
+
+
 def phone_page_state(serial):
     """The mapping page cannot answer questions through uiautomator (it is drawn, so the dump
     comes back as the previous window). The app writes page.json instead: tab, the twelve values

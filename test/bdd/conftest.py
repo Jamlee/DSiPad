@@ -542,6 +542,17 @@ def phone_unbind(phone):
     pytest.fail("点掉「重设」之后没回到扫描界面：现在有 %r" % [t for t, _, _ in phone.screen()])
 
 
+def _ipad_ip(text):
+    """`iPad 的地址` in a feature stands for `ipad.ip` from `AGENTS.local.md`.
+
+    An address typed into a feature file breaks the day the LAN changes, and it names a house. The
+    step reads the address the run is configured for; anything else in the quotes is used as typed.
+    """
+    if text == "iPad 的地址":
+        return (D.IPAD or {}).get("ip") or ""
+    return text
+
+
 @when(parsers.parse('在地址框里填「{text}」'))
 @then(parsers.parse('在地址框里填「{text}」'))
 def phone_fill_address(phone, text):
@@ -550,6 +561,7 @@ def phone_fill_address(phone, text):
     这台 ROM 上 `input text` 打出来的点号是全角「。」，跟中文输入法用户手填时遇到的是同一个坑：
     地址会变成 192。168。31。123，包永远发不出去，界面只回一句「没有回应，确认同网」。
     所以这一步不修输入，要的是 App 自己把点号清回来。"""
+    text = _ipad_ip(text)
     if not phone.fill_address(text):
         pytest.fail("填不进地址框：没找到「手动填写地址」，或者地址格不在屏幕上（现在有 %r）"
                     % [t for t, _, _ in phone.screen()])
@@ -565,6 +577,7 @@ def phone_fill_address(phone, text):
 def phone_bound_address(phone, ip):
     """看 App 自己写到 prefs 里的地址，不看输入框：输入框里可能还留着全角句号，
     真正拿去发包的是 prefs 里那一份。等一会儿是给 WHOAMI 往返留时间（本地网内通常几十毫秒）。"""
+    ip = _ipad_ip(ip)
     deadline = time.time() + 10
     while time.time() < deadline:
         if phone.bound_addr() == ip:

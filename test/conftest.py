@@ -2,15 +2,16 @@
 
 The runner already knows the status and duration; this file only adds what JUnit XML cannot carry:
 which behaviour a case mounts to, which layer it ran in, and why it skipped. Every case is written
-once, as one line, into `out/test-results/pytest.jsonl`; `testresults.merge()` folds it into
+once, as one line, into `out/test-results/pytest-<run>.jsonl`; `testresults.merge()` folds it into
 `merged.json`.
 
 Markers supply what a bare status line cannot carry: `epic`, `feature`, `story`, `suite`, `title`,
 `description`, `behavior`, `parent_suite`, `scenario`, `layer`. A marker carries the same string a
-person wrote before, so `behaviors.json` keeps working without a translation table.
+person wrote before, so the report needs no translation table.
 """
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -20,12 +21,18 @@ import testresults
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "out" / "test-results"
+# The gate stamps its run into DSIPAD_RUN, so a pytest started by hand cannot append rows into the
+# gate's file and be counted as a case the gate ran. A bare run writes pytest-manual.jsonl, which
+# merge() ignores: two people looking at the same directory must not judge each other's half.
+RUN_FILE = OUT / ("pytest-%s.jsonl" % (os.environ.get("DSIPAD_RUN") or "manual"))
 
 BUCKETS = {
     "test_device": "设备 · 真机检查（large）",
     "test_emulator": "设备 · 模拟器检查（medium）",
     "test_apk": "构建产物 · 包检查（medium）",
     "test_contract": "契约 · 跨端一致性（small）",
+    "test_hook": "测试工具 · 自点口子（small）",
+    "test_junit_xml": "测试工具 · 报告（small）",
     "test_ipad_small": "单元 · 纯计算（small）",
     "test_fakeipad": "环回 · 守护进程收包（medium）",
     "test_uipad": "模拟手柄 · uinput（medium）",
@@ -91,9 +98,17 @@ def _first(item, name, default=""):
 
 
 def _skip_reason(report):
+    """The human half of a skipped report.
+
+    pytest hands back a tuple repr — `('/path/test_x.py', 222, 'Skipped: ...')` — so the whole
+    string reads like a stack frame. Pull out the sentence after `Skipped:`; a reader needs the
+    reason the case did not run, not where the call happened to sit.
+    """
     text = str(getattr(report, "longrepr", "") or "")
-    text = re.sub(r"^(?:Skipped|skipped):\s*", "", text).strip()
-    return text.splitlines()[0][:500] if text else "no reason recorded"
+    hit = re.search(r"Skipped:\s*(.+?)(?:'\)?)?\s*$", text, re.S)
+    body = (hit.group(1) if hit else text).strip()
+    body = re.sub(r"^(?:Skipped|skipped):\s*", "", body).strip()
+    return body.splitlines()[0][:500] if body else "no reason recorded"
 
 
 def _error(report):
@@ -117,23 +132,31 @@ def _write(item, report):
     description = _first(item, "description")
     labels = {}
     # parent_suite 不进 labels：它是模块级的桶，只用来推 layer，不是这条用例自己声明的归属。
-    # 写进去会让一份记录同时挂到两个套件名下，按 labels 统计的人和按 behaviors 统计的人
-    # 会得到两个数（LOOP-01 16 条还是 25 条），然后各说各话。
+    # 写进去会让一份记录同时挂到两个套件名下，按 labels 数人头的人会得到两个数
+    # （LOOP-01 16 条还是 25 条），然后各说各话。
     for name in ("epic", "feature", "story", "suite", "sub_suite"):
         vals = _values(item, name)
         if vals:
             labels[name] = vals
     case_id = testresults.case_id_for(item.nodeid)
-    status = "failed" if report.failed else "skipped" if report.skipped else "passed"
+    # 跳过就是没跑，写进结果只能是失败：报告里留着 skipped 这个第三态，读的人还得判断它算不算
+    # 通过，这正是原来那套机制难管的地方。环境不在该由 gate 开跑前拒绝，不该走到这里。
+    if report.skipped:
+        status = "failed"
+        error = "case skipped, so nothing was verified: %s" % _skip_reason(report)
+    elif report.failed:
+        status, error = "failed", _error(report)
+    else:
+        status, error = "passed", None
     row = testresults.record(
         case_id, item.name, status=status, duration_ms=int(report.duration * 1000),
         layer=layer, mounts=mounts, behaviors=explicit,
         scenarios=_values(item, "scenario"),
-        skip_reason=_skip_reason(report) if report.skipped else None,
-        error=_error(report) if report.failed else None,
+        error=error,
         title=title, description=description, source="pytest", labels=labels,
     )
-    with (OUT / "pytest.jsonl").open("a", encoding="utf-8") as fh:
+    OUT.mkdir(parents=True, exist_ok=True)
+    with RUN_FILE.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 

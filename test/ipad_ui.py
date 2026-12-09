@@ -11,7 +11,8 @@ case that never appears in the output is a failure, and a method that appears wi
 too. That rule is the same one `test_ipad_small.py` applies with its `EXPECTED` counts.
 
 Exit codes: 0 every case passed, 1 something failed, 2 the environment is absent (no Mac, no
-Xcode, no simulator) — rows are written as skipped with the reason, never as passed.
+Xcode, no simulator) — nothing is written and the reason goes to stdout, which the gate reads as a
+red step. A case that XCUITest itself reports as skipped becomes a failure: nothing was verified.
 """
 
 import re
@@ -77,6 +78,9 @@ def rows(status, reason=None, results=None):
         if status == "passed" and not hit:
             got, err = "failed", ("declared but never reported: the case was renamed or removed, "
                                   "or the run stopped before it")
+        if got == "skipped":
+            # 没跑就是没跑。报告里不留第三态：读的人不该替它决定这算不算通过。
+            got, err = "failed", "XCUITest skipped it: %s" % (reason or "no reason given")
         out.append(testresults.record(
             case_id="ipad_ui.py::%s" % method,
             name=method,
@@ -87,8 +91,6 @@ def rows(status, reason=None, results=None):
             layer=LAYER,
             mounts=[SUITE],
             labels={"story": [METHODS], "suite": [LAYER]},
-            skip_reason=((reason or (hit or {}).get("skip_reason") or "reported skipped by XCUITest")
-                         if got == "skipped" else None),
             error=err if got == "failed" else None,
             source="xcuitest",
         ))
@@ -174,9 +176,10 @@ def parse(output):
 
 
 def main():
+    # 环境不在就拒绝：不写任何记录，直接 exit 2，让门禁把它当红。写一行 skipped 只会把同一件
+    # 事换个名字塞进报告，读的人还得再判断一次它算不算通过。
     if not machost.MAC.get("host"):
-        recs = rows("skipped", reason="AGENTS.local.md has no mac.host: XCUITest needs Xcode")
-        publish(recs)
+        print("AGENTS.local.md has no mac.host: XCUITest needs Xcode on the Mac")
         return 2
     try:
         machost.require()
@@ -185,13 +188,13 @@ def main():
             raise machost.Absent("no Xcode on the Mac: %s" % machost.clean(ver).strip()[-160:])
         output, secs, code = install_and_run()
     except machost.Absent as e:
-        publish(rows("skipped", reason=str(e)))
+        print(str(e))
         return 2
 
     if "Unable to find a destination matching" in output:
         why = [l for l in output.splitlines() if "Unable to find a destination" in l][:1]
-        publish(rows("skipped", reason="no such simulator: %s (mac.simulator in AGENTS.local.md)"
-                     % (why[0].strip() if why else "?")))
+        print("no such simulator: %s (mac.simulator in AGENTS.local.md)"
+              % (why[0].strip() if why else "?"))
         return 2
 
     recs = rows("passed", results=parse(output))
