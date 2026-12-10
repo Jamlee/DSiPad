@@ -7,9 +7,12 @@ All notable changes to DSiPad are listed here. The format follows
 Versions start at 0.1.0, the first public release. That section lists everything up to it; later
 sections list only what changed since the one before.
 
-## [0.2.0-beta.1] - 2026-12-06
+## [0.2.0-beta.1] - 2026-12-10
 
 ### Added
+
+- `scripts/ipad.py`: `status`, `ra restart`, `ra stop`, `log`, `tweak install` for the jailbroken iPad, each with a bounded wait and a named exit code instead of a `kill -9`.
+- `tools/macro-pad/`: a desktop sender for the same combo packets, with the six presets and the phone's own sequence notation.
 
 - BDD suite `test/bdd/`: one Gherkin feature per user-visible interaction, steps driving real hardware over `plink`/`adb`, wired into the pre-push and pre-release gates.
 - 13 themes, synced both ways; switching one changes fonts and colours. The panel is a thumbnail grid instead of a button row.
@@ -20,7 +23,7 @@ sections list only what changed since the one before.
 ### Changed
 
 - Read pads without root: the accessibility service is enough, no `adb shell` daemon, plus a keepalive channel.
-- Sticks are arcade 8-way with no easing, and no dead zone either: RetroArch owns that setting, so the phone reports every bit off centre instead of filtering drift twice.
+- Sticks are arcade 8-way with no easing. The neutral band is the flat range the pad declares (`MotionRange.getFlat()`, padded by one raw step when it declares none); RetroArch still owns its own dead zone.
 - Scan survives the lock screen and keeps the slot; OPPO phantom pads filtered out; the reply now carries iPad model and OS version.
 - `protocol.json` is the single source for ports and wire tokens; theme images are generated from one source per theme.
 - Tests and gate: every script rewritten in Python, JUnit 5 plus behaviour scenarios on the Java side; three gate levels, pre-commit / pre-push / pre-release; GitHub Actions runs pre-commit and keeps `out/test-results` as a workflow artifact for seven days.
@@ -29,6 +32,10 @@ sections list only what changed since the one before.
 
 ### Fixed
 
+- A pad at rest read as full deflection down-right: a 0..255 axis rests at 128, which normalises to +0.0039, and only a literal 0 counted as neutral. The character walked on its own, and RetroArch's menus could not be operated.
+- Combos were built on the UI thread, where the socket call is refused as `NetworkOnMainThreadException` and swallowed, so pressing a shoulder-button combo produced nothing. Sending now runs on its own thread.
+- The tweak read combo packets into a 256-byte buffer. A long combo arrives as one datagram (a 3-hit string is ~540 bytes) and was silently truncated, losing its last hits. The buffer is 2048 bytes.
+- Combo timing: an attack is held 153 ms and released 153 ms, which is what the game accepts. The earlier 51/34 ms pair came out as a 2-hit combo. Two new cases hold that spacing and fail if a preset is tightened again.
 - UI cases: a capture taken on the first frame made two different pages look identical. Screenshots now wait for the page to settle, and the P1/P2 threshold matches the measured difference of the profile number alone.
 - File-manager install: the confirm button on the ROM's install page is drawn and has no accessibility label, so no text tap reached it and the install waited for a human. It is now tapped by position, and the package on the phone decides when the install is done.
 - iPad theme index is stored in `Documents/dsipad.theme` as well as defaults. `NSUserDefaults` does not persist on this device, so a picked theme was read back as the old one and the background never followed the pick.
