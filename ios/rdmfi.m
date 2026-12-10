@@ -620,7 +620,10 @@ static void rd_udp_thread(void)
     }
     RDLog("[v5] UDP listening %d", UDP_PORT);
 
-    char buf[256];
+    /* 2048, not 256: a combo arrives as one datagram and a long one (3 hits at 9 frames a step,
+       ~540 bytes unmerged) used to be silently truncated to its first 25 frames — the last hits
+       simply never existed. `recv` truncation raises no error, so the cut was invisible. */
+    char buf[2048];
     for (;;) {
         ssize_t n = recv(fd, buf, sizeof(buf) - 1, 0);
         if (n <= 0) continue;
