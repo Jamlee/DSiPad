@@ -46,7 +46,7 @@ public class HardwarePad {
      * @param mapCsv 这位手柄的映射表（{@link com.jamlee.ds4ipad.core.KeyMap}，十二格逗号分隔）。
      *               按下和松开都走同一张表：只给按下做映射、松开照物理键码清位，会留下一个永远按着的键
      */
-    public static boolean onKey(Slot s, KeyEvent e, int port, OnMacro cb, String mapCsv) {
+    public static boolean onKey(Slot s, KeyEvent e, int port, boolean comboOn, OnMacro cb, String mapCsv) {
         int code = e.getKeyCode();
         int bit = bitOf(code);
         int phys = bit;
@@ -65,8 +65,9 @@ public class HardwarePad {
         /* 按住会持续来 ACTION_DOWN，repeatCount 递增；那是同一个按下，不是新的按下 */
         if (com.jamlee.ds4ipad.core.KeyRepeat.held(down, e.getRepeatCount())) return true;
 
-        /* L1 当组合键：按住 L1 再按面键 = 打那一格连招，面键本身不发给游戏 */
-        if (bit >= 0 && bit <= 3 && down && (s.bits & (1 << 4)) != 0) {
+        /* L1 当组合键：按住 L1 再按面键 = 打那一格连招，面键本身不发给游戏。
+           连招总开关关掉时，整条拦截跳过，面键和肩键都原样进位图 */
+        if (comboOn && bit >= 0 && bit <= 3 && down && (s.bits & (1 << 4)) != 0) {
             if (cb != null) cb.macro(port, bit, (s.bits & (1 << 5)) != 0);
             return true;
         }
@@ -104,8 +105,11 @@ public class HardwarePad {
         stick8(dev, MotionEvent.AXIS_X, MotionEvent.AXIS_Y, rawLX, rawLY, dir);
         s.lx = dir[0];
         s.ly = dir[1];
-        stick8(dev, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ,
-                axis(e, MotionEvent.AXIS_Z), axis(e, MotionEvent.AXIS_RZ), dir);
+        /* Right stick reports RX/RZ on most pads, Z/RZ on others; Z is a fallback for X only. */
+        float rawRX = axis(e, MotionEvent.AXIS_RX);
+        if (rawRX == 0f) rawRX = axis(e, MotionEvent.AXIS_Z);
+        float rawRY = axis(e, MotionEvent.AXIS_RZ);
+        stick8(dev, MotionEvent.AXIS_RX, MotionEvent.AXIS_RZ, rawRX, rawRY, dir);
         s.rx = dir[0];
         s.ry = dir[1];
 

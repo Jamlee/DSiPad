@@ -8,8 +8,8 @@ Pointers: `README.md` (users), `docs/build.md` (toolchain), `AGENTS.local.md` (m
 
 ## Rules
 
-- **Do not commit on your own.** Leave changes in the working tree until asked. Tags, releases and
-  uploaded assets need an explicit go-ahead.
+- **Do not commit or push on your own.** Leave changes in the working tree until asked. `git commit`,
+  `git push`, tags, releases and uploaded assets each need an explicit go-ahead from the owner.
 - **No secrets or machine paths in the repo.** Addresses, passwords, host keys and drive letters go in
   `AGENTS.local.md`, read by `test/localenv.py`; no templates or example values. A machine that signs
   sets `DSIPAD_KEYSTORE`, `DSIPAD_STORE_PASSWORD`, `DSIPAD_KEY_ALIAS`, `DSIPAD_KEY_PASSWORD`; without
@@ -43,9 +43,15 @@ uv pip install -r test/requirements.txt
 
 ```powershell
 python test\gate.py --level pre-commit     # static checks, compile, JVM cases, no device
-python test\gate.py --level pre-push       # + APK/androidTest builds, AVD, iPad UI on the simulator
+python test\gate.py --level pre-push       # + APK/androidTest builds, AVD, iPad UI on the simulator; no phone, no Mac means the iPad sections are skipped
 python test\gate.py --level pre-release    # + phone and iPad suites, archive to dist/
+python scripts\build_ios.py                 # cross-compile the three iPad binaries on the Mac
+python scripts\install.py                  # the release onto both real devices
 ```
+
+`scripts\install.py` is the only way a release reaches a device: the APK through `test/device_ui.py`,
+the deb through `dpkg -i` over SSH. Never walk a phone's installer by looking at screenshots — if the
+script cannot do it, the script is what gets fixed.
 
 | Level | Time |
 |---|---|
@@ -62,7 +68,9 @@ python test\gate.py --level pre-release    # + phone and iPad suites, archive to
   writes `pytest-manual.jsonl`, which `merge()` skips and names on the console.
 - `require_env()` runs before the first case and exits 2 with no results: `pre-commit` wants python,
   Gradle/JDK, SDK and clang (the loopback suite compiles `fakeipad` for Windows); `pre-push` adds a
-  rootable AVD and the Mac with Xcode; `pre-release` adds the phone, the iPad and `emulator.url`.
+  rootable AVD and never a physical phone; `pre-release` adds the Mac with Xcode, the phone, the iPad
+  and `emulator.url`. No Mac is the one exemption: `pre-push` names the two iPad sections as skipped and runs
+  the rest. The `unit` floor counts the JVM cases only, so it does not move.
 
 ## Tests
 
@@ -84,6 +92,10 @@ Sizes follow *Software Engineering at Google* ch. 11–14. `layer` says what a c
 - **No SKIP.** A missing dependency is exit 2 before the first case or a red step; `pytest.skip` is
   written as a failure. `--skip-build` / `--skip-device` / `--skip-ipad-ui` / `--skip-emulator` /
   `--skip-archive` drop a section and say so on the console.
+- **A broken environment fails fast.** `offline`, `unauthorized`, a service that is down or a binary
+  that is missing is a red step or exit 2 within seconds. Do not wait it out, retry it, reload it or
+  relax the case to get past it — fix the machine. A retry that turns red into green is the one change
+  that never ships.
 - Every case carries `@Doc` / `@pytest.mark.description`: premise, expectation, consequence. Public
   entry points only, assert state. The name is the claim; the failure shows expected and actual.
 - `core/Transport` is the only seam. Anything that decides to send is a pure class taking a
@@ -169,9 +181,16 @@ npx wrangler pages deploy site --project-name dsipad --branch main --commit-dirt
 
 ## CI
 
-`.github/workflows/test.yml`: Ubuntu, `--level pre-commit`, `out/test-results` kept as an artifact for
-seven days; no page is published. A tag also builds the APK. A second job boots API 31/33/34/35/36
-emulators and runs `InstallSmokeTest` only. Real-device suites never run there.
+`.github/workflows/test.yml`, three jobs, all on Ubuntu:
+
+- `gate` — every push and PR: `--level pre-commit`, then `:app:assembleDebug` + `test/test_apk.py`,
+  then an Android 10 emulator running the instrumented cases (minus `@RealScreen`). `out/test-results`
+  and the APK are kept as artifacts. The controller cases stay local: `prep` needs `adb root`, and
+  root makes `uiautomator dump` answer an empty string.
+- `emulator` — main and tags: API 30–36, instrumented cases only, minus `@RealScreen`.
+- `ipad-ui` — off unless the repo variable `DSIPAD_MACOS` is `1`; this account gets no macOS runner.
+
+Real-device suites never run there.
 
 ## Code style
 
@@ -190,8 +209,9 @@ sides; `android/app/src/**/core/` is pure logic while the rest of the app is UI;
 separate bench app, not part of `:app`; `test/` holds the gate, the runners and the BDD steps;
 `dist/v<version>/` is the release archive.
 
-`ios/DsiPad/build.sh` installs `assets/*.jpg` with the binary, so art and the code naming it ship from
-one build; installing the binary alone leaves the previous art in the bundle.
+Every iPad binary — `DsiPad`, `rdmfi.dylib`, `dsipadd` — is cross-compiled on a Mac and packaged by
+`scripts/build_deb.py`, which ships each theme's `assets/*.jpg` inside the package: art and the code
+naming it go out in one build, and a package with the binary alone leaves the previous art in place.
 
 ## Product behaviour
 

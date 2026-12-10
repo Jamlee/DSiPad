@@ -1,17 +1,30 @@
-// rdmfi.m v5 — a fake MFi controller inside the RetroArch process (up to 4, one per player).
+// rdmfi.m v5 — a fake MFi controller injected into RetroArch and PPSSPP
+// (up to 4 ports, P1–P4).
 //
-// Matches RetroArch 1.22.2 input/drivers_joypad/mfi_joypad.m, the iOS<13 branch:
-//   - reads only extendedGamepad (microGamepad / gamepad must be nil)
+// Two consumers read this fake controller in different ways, so every element
+// keeps both paths:
+//   - RetroArch polls .pressed / .value on each element.
+//   - PPSSPP registers valueChangedHandler blocks on each element and never
+//     polls; those blocks are stored and fired on the main thread when the
+//     element's state changes.
+//
+// Matches the extendedGamepad profile (microGamepad / gamepad stay nil):
 //   - dpad.{up,down,left,right}.pressed, buttonA/B/X/Y.pressed,
-//     leftShoulder/rightShoulder.pressed, leftTrigger/rightTrigger.pressed + .value,
+//     leftShoulder/rightShoulder.pressed, leftTrigger/rightTrigger.value,
 //     leftThumbstick/rightThumbstick.{xAxis,yAxis}.value
-//   - @available(iOS 12.1) reads leftThumbstickButton/rightThumbstickButton.pressed
-//   - on iOS<13 it only sets controllerPausedHandler (Start/Select pulse through that callback)
+//   - leftThumbstickButton/rightThumbstickButton.pressed (iOS 12.1+)
+//   - Pre-iOS 13 Start/Select also pulse through controllerPausedHandler
 //
-// Input comes from UDP 9003 on this machine; DsiPad receives on 9000 and forwards here.
+// Input comes from a loopback UDP port chosen for the host app: RetroArch 9003, PPSSPP 9004,
+// forwarded here by dsipadd from port 9000.
 //   DS4P <port> <seq> <bits_hex> <lx> <ly> <rx> <ry> <l2> <r2> <hatX> <hatY>
-//   the old DS4 <seq> <bits> <lx> <ly> <rx> <ry> <l2> <r2> <hatX> <hatY> is still accepted, port 0
-// A port is created on its first packet, so RetroArch is never handed four empty controllers.
+//   Legacy DS4 <seq> <bits> <lx> <ly> <rx> <ry> <l2> <r2> <hatX> <hatY> (port 0).
+// A controller is created on the first packet for its port, so no empty pads
+// are injected.
+//
+// Each injected process owns its own loopback port, so a stuck background app holding
+// its fd cannot block the other app's input. The app still releases its fd on resignActive
+// and rebinds on becomeActive for a clean later relaunch.
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -31,9 +44,19 @@
 
 #include "proto.h"
 #include "rdlogic.h"   /* pure decisions, shared with the host-compiled cases in test/LogicTest.m */
-#define UDP_PORT   PORT_RDMFI
 #define N_PORTS    RD_MAX_PORTS
 #define STALL_SEC  RD_STALL_SEC
+
+/* Each injected app owns its own loopback port. RetroArch keeps 9003; PPSSPP takes 9004, so a
+   stuck background app holding its fd cannot block the other app's only input port. */
+static int gUdpPort = PORT_RDMFI;
+static volatile int gIsPsp = 0;
+
+static int rd_port_for_bundle(NSString *bid)
+{
+    if (bid && [bid isEqualToString:@"org.ppsspp.ppsspp"]) return PORT_RDMFI_PSP;
+    return PORT_RDMFI;
+}
 
 /* ---------------- logging ---------------- */
 static int gLogFD = -1;
@@ -96,9 +119,9 @@ static NSString *rd_read_mode(void)
     NSString *s = [NSString stringWithContentsOfFile:rd_mode_path()
                                              encoding:NSUTF8StringEncoding
                                                 error:NULL];
-    if (!s) return @"probe";
+    if (!s) return @"fake";
     s = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    return s.length ? s : @"probe";
+    return s.length ? s : @"fake";
 }
 
 static void rd_write_mode(NSString *m)
@@ -155,8 +178,9 @@ static unsigned rd_bits(int p)
 
 /* ---------------- element objects ---------------- */
 @interface RDBtn : NSObject
-{ @public int _port; int _bit; }
+{ @public int _port; int _bit; id _h; BOOL _prev; float _prevVal; }
 - (instancetype)initPort:(int)p bit:(int)b;
+- (void)rd_refresh;
 @end
 
 @implementation RDBtn
@@ -179,15 +203,28 @@ static unsigned rd_bits(int p)
 }
 - (BOOL)isAnalog { return (_bit == 6 || _bit == 7) ? YES : NO; }
 - (id)collection { return nil; }
-- (id)valueChangedHandler { return nil; }
-- (void)setValueChangedHandler:(id)h { (void)h; }
+- (id)valueChangedHandler { return _h; }
+- (void)setValueChangedHandler:(id)h { _h = h; }
+- (void)rd_refresh
+{
+    BOOL pressed = [self isPressed];
+    float val = [self value];
+    if (_h == nil) { _prev = pressed; _prevVal = val; return; }
+    if (pressed == _prev && val == _prevVal) return;
+    _prev = pressed; _prevVal = val;
+    id h = _h;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ((void (^)(id, float, BOOL))h)(self, val, pressed);
+    });
+}
 - (NSString *)localizedName { return @"button"; }
 - (NSString *)description { return [NSString stringWithFormat:@"<RDBtn p%d bit=%d>", _port, _bit]; }
 @end
 
 @interface RDAxis : NSObject
-{ @public int _port; int _axis; }
+{ @public int _port; int _axis; id _h; float _prevVal; }
 - (instancetype)initPort:(int)p axis:(int)a;
+- (void)rd_refresh;
 @end
 
 @implementation RDAxis
@@ -206,8 +243,19 @@ static unsigned rd_bits(int p)
 }
 - (BOOL)isAnalog { return YES; }
 - (id)collection { return nil; }
-- (id)valueChangedHandler { return nil; }
-- (void)setValueChangedHandler:(id)h { (void)h; }
+- (id)valueChangedHandler { return _h; }
+- (void)setValueChangedHandler:(id)h { _h = h; }
+- (void)rd_refresh
+{
+    float v = [self value];
+    if (_h == nil) { _prevVal = v; return; }
+    if (v == _prevVal) return;
+    _prevVal = v;
+    id h = _h;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ((void (^)(id, float))h)(self, v);
+    });
+}
 - (NSString *)localizedName { return @"axis"; }
 - (NSString *)description { return [NSString stringWithFormat:@"<RDAxis p%d a%d>", _port, _axis]; }
 @end
@@ -217,6 +265,10 @@ static BOOL rd_dir_pressed(int p, int kind, int dir)
     RDPort *s = &gPorts[p];
     s->reads++;
     if (kind == 0) {
+        /* PPSSPP reads camera/view off the dpad: mirror the right stick onto the dpad so its
+           view adjustment follows the right stick. The right thumbstick axes still carry rx/ry
+           unchanged. RetroArch keeps the hat on the dpad. */
+        if (gIsPsp) return RDStickPressed(dir, s->rx, s->ry);
         MFrm *f = rd_cur(p);
         int hx = f ? f->hx : s->hatX;
         int hy = f ? f->hy : s->hatY;
@@ -228,8 +280,9 @@ static BOOL rd_dir_pressed(int p, int kind, int dir)
 }
 
 @interface RDDir : NSObject
-{ @public int _port; int _kind; int _dir; }
+{ @public int _port; int _kind; int _dir; id _h; BOOL _prev; float _prevVal; }
 - (instancetype)initPort:(int)p kind:(int)k dir:(int)d;
+- (void)rd_refresh;
 @end
 
 @implementation RDDir
@@ -242,8 +295,20 @@ static BOOL rd_dir_pressed(int p, int kind, int dir)
 - (float)value { return [self isPressed] ? 1.0f : 0.0f; }
 - (BOOL)isAnalog { return NO; }
 - (id)collection { return nil; }
-- (id)valueChangedHandler { return nil; }
-- (void)setValueChangedHandler:(id)h { (void)h; }
+- (id)valueChangedHandler { return _h; }
+- (void)setValueChangedHandler:(id)h { _h = h; }
+- (void)rd_refresh
+{
+    BOOL pressed = [self isPressed];
+    float val = [self value];
+    if (_h == nil) { _prev = pressed; _prevVal = val; return; }
+    if (pressed == _prev && val == _prevVal) return;
+    _prev = pressed; _prevVal = val;
+    id h = _h;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ((void (^)(id, float, BOOL))h)(self, val, pressed);
+    });
+}
 - (NSString *)localizedName { return @"dir"; }
 - (NSString *)description { return [NSString stringWithFormat:@"<RDDir p%d>", _port]; }
 @end
@@ -277,6 +342,11 @@ static BOOL rd_dir_pressed(int p, int kind, int dir)
 - (BOOL)isAnalog { return YES; }
 - (id)valueChangedHandler { return nil; }
 - (void)setValueChangedHandler:(id)h { (void)h; }
+- (void)rd_refresh
+{
+    [_xa rd_refresh]; [_ya rd_refresh];
+    [_up rd_refresh]; [_down rd_refresh]; [_left rd_refresh]; [_right rd_refresh];
+}
 - (NSString *)localizedName { return @"stick"; }
 - (NSString *)description { return [NSString stringWithFormat:@"<RDStick p%d>", _port]; }
 @end
@@ -325,16 +395,14 @@ static BOOL rd_dir_pressed(int p, int kind, int dir)
 - (id)buttonB { return _b; }
 - (id)buttonX { return _x; }
 - (id)buttonY { return _y; }
-/* Shoulder and triggers are withheld: on the Android side L1/L2/R1/R2 became the combo keys and
-   those bits never arrive. Returning nil for the right shoulder and both triggers keeps RetroArch
-   from building input entries for them.
-   The left shoulder stays, because it is what fakes Select: gForceLS makes that bit report
-   "pressed" for a moment while controllerPausedHandler delivers the pulse. Returning nil there
-   would take Select with it. */
+/* leftShoulder stays exposed: the Select pulse reuses it — gForceLS briefly reports
+   this bit as pressed and pairs it with controllerPausedHandler; hiding it would
+   drop Select too. rightShoulder and the two triggers are exposed for PPSSPP
+   (PSP L/R); their bits come from Android bit4–7. */
 - (id)leftShoulder { return _l1; }
-- (id)rightShoulder { return nil; }
-- (id)leftTrigger { return nil; }
-- (id)rightTrigger { return nil; }
+- (id)rightShoulder { return _r1; }
+- (id)leftTrigger { return _l2; }
+- (id)rightTrigger { return _r2; }
 - (id)leftThumbstick { return _ls; }
 - (id)rightThumbstick { return _rs; }
 - (id)leftThumbstickButton { return _l3; }
@@ -342,6 +410,12 @@ static BOOL rd_dir_pressed(int p, int kind, int dir)
 - (id)buttonMenu { return _menu; }
 - (id)buttonOptions { return _opts; }
 - (id)buttonHome { return _home; }
+- (void)rd_refresh
+{
+    [_dpad rd_refresh]; [_ls rd_refresh]; [_rs rd_refresh];
+    RDBtn *btns[] = { _a, _b, _x, _y, _l1, _r1, _l2, _r2, _l3, _r3, _menu, _opts, _home };
+    for (size_t i = 0; i < sizeof(btns) / sizeof(btns[0]); i++) [btns[i] rd_refresh];
+}
 - (id)valueChangedHandler { return nil; }
 - (void)setValueChangedHandler:(id)h { (void)h; }
 - (id)saveSnapshot { return nil; }
@@ -447,6 +521,16 @@ static void rd_fire_pause(int p)
     void (^h)(id) = gPaused[p];
     if (!h) return;
     dispatch_async(dispatch_get_main_queue(), ^{ if (h) h(gCtls[p]); });
+}
+
+/* Re-run every element's stored handler after a state update. Called from the UDP
+   thread; each element hops to the main queue before invoking its block. */
+static void rd_refresh_controller(int p)
+{
+    if (!gCtls[p]) return;
+    RDController *ctl = (RDController *)gCtls[p];
+    RDGamepad *gp = ctl->_gp;
+    if (gp) [gp rd_refresh];
 }
 
 /* ---------------- latency pill ---------------- */
@@ -597,10 +681,26 @@ static void rd_hud_start(void)
     });
 }
 
-static void rd_udp_thread(void)
+/* Each injected app owns its own loopback port: RetroArch on 9003, PPSSPP on 9004. The daemon
+   fans frames out to both, so a stuck background app holding its fd cannot block the other app's
+   input. The background app still releases its fd on resignActive and rebinds on becomeActive;
+   the fd is released so a later launch of the same app can rebind cleanly. */
+static int gUdpFD = -1;
+static pthread_mutex_t gUdpLock = PTHREAD_MUTEX_INITIALIZER;
+
+static void rd_udp_close(void)
 {
+    pthread_mutex_lock(&gUdpLock);
+    if (gUdpFD >= 0) { close(gUdpFD); gUdpFD = -1; }
+    pthread_mutex_unlock(&gUdpLock);
+}
+
+static void rd_udp_bind(void)
+{
+    pthread_mutex_lock(&gUdpLock);
+    if (gUdpFD >= 0) { close(gUdpFD); gUdpFD = -1; }
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd < 0) { RDLog("[v5] socket fail"); return; }
+    if (fd < 0) { RDLog("[v5] socket fail"); pthread_mutex_unlock(&gUdpLock); return; }
 
     int one = 1, rcv = 1 << 20;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
@@ -609,22 +709,37 @@ static void rd_udp_thread(void)
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;
-    /* Loopback only: dsipadd and RetroArch run on the same iPad, and binding INADDR_ANY would let
-       LAN scan packets into this hot path. */
+    /* Loopback only: dsipadd and the target app run on the same iPad, and binding
+       INADDR_ANY would let LAN scan packets into this hot path. */
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    a.sin_port = htons(UDP_PORT);
+    a.sin_port = htons(gUdpPort);
     if (bind(fd, (struct sockaddr *)&a, sizeof(a)) < 0) {
-        RDLog("[v5] bind %d fail", UDP_PORT);
+        RDLog("[v5] bind %d fail (held by another injected app?)", gUdpPort);
         close(fd);
+        pthread_mutex_unlock(&gUdpLock);
         return;
     }
-    RDLog("[v5] UDP listening %d", UDP_PORT);
+    struct timeval tv = { 0, 200000 };   /* 200ms timeout: the thread wakes to rebind after the background app released */
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    gUdpFD = fd;
+    pthread_mutex_unlock(&gUdpLock);
+    RDLog("[v5] UDP listening %d", gUdpPort);
+}
+
+static void rd_udp_thread(void)
+{
+    rd_udp_bind();
 
     /* 2048, not 256: a combo arrives as one datagram and a long one (3 hits at 9 frames a step,
        ~540 bytes unmerged) used to be silently truncated to its first 25 frames — the last hits
        simply never existed. `recv` truncation raises no error, so the cut was invisible. */
     char buf[2048];
     for (;;) {
+        pthread_mutex_lock(&gUdpLock);
+        int fd = gUdpFD;
+        pthread_mutex_unlock(&gUdpLock);
+        if (fd < 0) { sleep(1); continue; }
+
         ssize_t n = recv(fd, buf, sizeof(buf) - 1, 0);
         if (n <= 0) continue;
         buf[n] = 0;
@@ -700,6 +815,11 @@ static void rd_udp_thread(void)
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ rd_post_connect(p); });
         }
+
+        /* Fire stored valueChangedHandler blocks for any element that changed.
+           RetroArch polls instead and ignores these; PPSSPP only receives input
+           through this callback, so without this refresh its handlers never fire. */
+        rd_refresh_controller(p);
 
         /* iOS 12: Start / Select can only pulse through controllerPausedHandler */
         int st = (bits >> 10) & 1;
@@ -807,11 +927,25 @@ static void rdmfi_init(void)
 
     dlopen("/System/Library/Frameworks/GameController.framework/GameController", RTLD_NOW);
 
+    NSString *bid = [[NSBundle mainBundle] bundleIdentifier];
+    gIsPsp = [bid isEqualToString:@"org.ppsspp.ppsspp"] ? 1 : 0;
+    gUdpPort = rd_port_for_bundle(bid);
+    RDLog("[v5] bundle %s -> port %d", [bid UTF8String] ?: "(null)", gUdpPort);
+
     NSString *mode = rd_read_mode();
     RDLog("[v5] mode = %s", [mode UTF8String]);
     if ([mode isEqualToString:@"off"]) return;
 
     rd_install_hook();
+
+    /* The app releases its fd on resignActive and rebinds on becomeActive; each app already
+       owns its own port, so this just keeps the socket reusable across a later relaunch. */
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) { rd_udp_bind(); }];
+    [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) { rd_udp_close(); }];
+
     rd_spawn(rd_udp_thread);
 
     if ([mode isEqualToString:@"fake"]) {

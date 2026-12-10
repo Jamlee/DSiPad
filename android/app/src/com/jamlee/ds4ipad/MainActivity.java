@@ -143,28 +143,6 @@ public class MainActivity extends Activity {
        重建时不再回发（Ui.load 只读本地），不会来回打乒乓 */
     private static MainActivity cur;
 
-    /* 手柄上的 PS / Xbox 键：一个开关。游戏在 iPad 上跑，这里只送一句话过去，
-       开 RA 还是从 RA 退回界面由 iPad 判断 —— 只有它知道前台是哪个 App。本机不装也不起 */
-    static void toggleRetroArch() {
-        /* 主界面不一定活着：虚拟手柄页在前台、或者界面被系统收走时 cur 是 null，
-           以前这里直接 return，按 Xbox / PS 键就什么都不会发生。发开关这件事只依赖总线，
-           只有「提示」需要 Activity */
-        final MainActivity a = cur;
-        Runnable send = new Runnable() {
-            public void run() {
-                if (a != null && a.blackoutView != null) a.exitBlackout();   /* 黑屏模式下先亮回来 */
-                boolean sent = PadBus.get().openApp("retroarch");
-                if (!sent) {
-                    if (a != null) Toast.makeText(a, L.s("还没连上 iPad", "No iPad connected"),
-                            Toast.LENGTH_SHORT).show();
-                    android.util.Log.w("DSiPad", "toggle retroarch: bus not ready");
-                    return;
-                }
-                android.util.Log.i("DSiPad", "ask ipad to toggle retroarch");
-            }
-        };
-        if (a != null) a.runOnUiThread(send); else send.run();
-    }
 
     /** iPad 上点了「忘记」：把这台设备的端口绑定、按键映射一起清掉，界面跟着重画 */
     static void onRemoteForgot(final String id) {

@@ -564,8 +564,8 @@ public class PadView extends View {
 
                 int code = hit(x, y);
                 /* L1 当组合键：按住 L1 再点面键，出那一格的招；R1 按着就是镜像（往右打）。
-                   L2/R2 不参与，按住也没用 */
-                if (code >= 0 && code <= 3) {
+                   L2/R2 不参与，按住也没用；连招总开关关掉时，不吞这一指，面键正常上报 */
+                if (comboOn() && code >= 0 && code <= 3) {
                     boolean l1 = pointerCode.containsValue(BIT_L1);
                     if (l1 && slotBound[code]) {
                         if (listener != null) listener.onMacro(code, pointerCode.containsValue(BIT_R1));
@@ -651,13 +651,17 @@ public class PadView extends View {
         return dy < 0 ? DPAD_UP : DPAD_DOWN;
     }
 
+    /** Master combo switch from settings; off lets every shoulder pass through to the wire. */
+    private boolean comboOn() { return new Cfg(getContext()).combo(); }
+
     private void recompute() {
         int b = 0, hx = 0, hy = 0;
         float ax = 0, ay = 0;
+        boolean comboOn = comboOn();
         /* 肩键按着的时候，面键一律不上报：L1 是连招组合键，这时候按面键只可能是在叫连招。
            宁可空槽不出招，也不让面键漏成普通攻击（差一帧就会多打一下） */
-        boolean modHeld = pointerCode.containsValue(BIT_L1) || pointerCode.containsValue(BIT_R1)
-                || pointerCode.containsValue(BIT_L2) || pointerCode.containsValue(BIT_R2);
+        boolean modHeld = comboOn && (pointerCode.containsValue(BIT_L1) || pointerCode.containsValue(BIT_R1)
+                || pointerCode.containsValue(BIT_L2) || pointerCode.containsValue(BIT_R2));
         for (Map.Entry<Integer, Integer> en : pointerCode.entrySet()) {
             int code = en.getValue();
             if (code < 0) continue;
@@ -684,8 +688,9 @@ public class PadView extends View {
             else if (code == DPAD_RIGHT) hx = 1;
             else if (code == BIT_START) b |= (1 << BIT_START);
             else if (code == BIT_SEL)   b |= (1 << BIT_SEL);
-            /* 只发四个面键：L1/L2/R1/R2 是本机组合键，不往 iPad 送；肩键按着时面键也不发 */
+            /* 连招开：只发四个面键，肩键当本机组合键；连招关：肩键原样进位图一起转给 iPad */
             else if (code >= 0 && code < 4 && !modHeld) b |= (1 << code);
+            else if (!comboOn && code >= BIT_L1 && code <= BIT_R2) b |= (1 << code);
         }
         bits = b;
         hatX = hx;

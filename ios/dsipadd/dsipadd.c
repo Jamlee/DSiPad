@@ -1,5 +1,5 @@
-/* dsipadd — the daemon: takes the Android stream on 9000, forwards it to rdmfi (9003) and
-   mirrors it to the DsiPad app (9009). */
+/* dsipadd — the daemon: takes the Android stream on 9000, forwards it to rdmfi on both the
+   RetroArch port (9003) and the PPSSPP port (9004), and mirrors it to the DsiPad app (9009). */
 #include "proto.h"
 #include "daddlogic.h"
 #include <stdio.h>
@@ -103,23 +103,31 @@ static void L(const char *fmt, ...) {
     if ((++gLogLines % 2000) == 0) rotate_if_needed();
 }
 
-/* Bundle ids of RetroArch and of our app: the PS / Xbox button toggles between these two. */
+/* Known apps' bundle ids. Friendly names resolve in open_app; anything not in the
+   table passes through as a raw bundle id. */
 static const char *RA_BUNDLE = "com.libretro.dist.RetroArch";
+static const char *PPSSPP_BUNDLE = "org.ppsspp.ppsspp";
 static const char *UI_BUNDLE = "com.example.dsipad";
 
-/* Whether RetroArch is in front right now.
-   This used to ask SpringBoardServices for SBFrontmostApplicationDisplayIdentifier; called from a
-   root daemon that crashed the process (EXC_BAD_ACCESS, 0x10000003), the crash ate that OPEN, and
-   the symptom was exactly "the Xbox button did nothing". So we remember it ourselves: whoever we
-   opened is in front. */
-static int ra_front = 0;
+/* The app we last brought to the front; "" means board/UI. Front state must not be
+   queried through SpringBoardServices: SBFrontmostApplicationDisplayIdentifier faults the
+   root daemon with EXC_BAD_ACCESS and loses this OPEN. We only track what we opened. */
+static const char *gFront = "";
 
-/* Bring an app on this iPad to the front. The daemon runs as root, so LSApplicationWorkspace
-   works from here; the phone only sends "OPEN retroarch" and the real bundle id is translated
-   below, the same way the app's own button does it. Not open(1): whether that exists on a
-   jailbroken system is luck.
-   "OPEN retroarch" is a toggle now — RetroArch already in front goes back to DsiPad, anything
-   else brings RA up. The decision lives here because only the iPad knows who is in front. */
+/* Friendly name -> bundle id; unknown names come back as a raw bundle id. */
+static const char *resolve_target(const char *name)
+{
+    if (strcmp(name, "retroarch") == 0) return RA_BUNDLE;
+    if (strcmp(name, "ppsspp") == 0) return PPSSPP_BUNDLE;
+    if (strcmp(name, "dsipad") == 0) return UI_BUNDLE;
+    return name;
+}
+
+/* Bring an app to the front. The daemon is root, so LSApplicationWorkspace works here
+   directly; the phone sends a friendly name and the real bundle id resolves on this side.
+   open(1) is unreliable on a jailbreak, so it is not used.
+   An OPEN for the app already in front falls back to the UI; any other target launches.
+   This toggle lives here, not on the phone, because only the iPad knows the front app. */
 static void open_app(const char *what, size_t len)
 {
     char name[96];
@@ -130,10 +138,10 @@ static void open_app(const char *what, size_t len)
     }
     name[k] = 0;
     if (!name[0]) { L("OPEN: nothing named"); return; }
-    const char *bundle = strcmp(name, "retroarch") == 0 ? RA_BUNDLE : name;
+    const char *bundle = resolve_target(name);
     if (!strchr(bundle, '.')) { L("OPEN %s: neither an app name nor a bundle id", name); return; }
-    if (!strcmp(bundle, RA_BUNDLE) && ra_front) {
-        L("OPEN retroarch: RA in front -> back to the app");
+    if (strcmp(bundle, gFront) == 0) {
+        L("OPEN %s: already in front -> back to the app", bundle);
         bundle = UI_BUNDLE;
     }
     if (!dlopen("/System/Library/PrivateFrameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_LAZY)
@@ -152,13 +160,14 @@ static void open_app(const char *what, size_t len)
         CFRelease(cs);
     }
     L("OPEN %s -> %s", bundle, ok ? "ok" : "fail");
-    /* Only a real launch flips the state: on failure the next press still means "open RA". */
-    if (ok) ra_front = !strcmp(bundle, RA_BUNDLE);
+    /* Only a successful open updates the front state; on failure the next press still
+       reads as "open target from the UI". */
+    if (ok) gFront = bundle;
 }
 
-/* Measure link RTT per port, then push "RTT <port> <ms>" to rdmfi (9003), which draws the pill
-   inside RetroArch. Kept out of the receive loop: one blocking recvfrom there would park every
-   pad packet that arrives meanwhile in the buffer. */
+/* Measure link RTT per port, then push "RTT <port> <ms>" to rdmfi on both loopback ports, which
+   draws the pill inside each emulator. Kept out of the receive loop: one blocking recvfrom there
+   would park every pad packet that arrives meanwhile in the buffer. */
 static void *rtt_thread(void *arg)
 {
     (void)arg;
@@ -167,11 +176,15 @@ static void *rtt_thread(void *arg)
     struct timeval tv = { 0, 40000 };        /* 40 ms is plenty; LAN RTT is usually under 15 ms */
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
 
-    struct sockaddr_in out3;
+    struct sockaddr_in out3, out4;
     memset(&out3, 0, sizeof out3);
     out3.sin_family = AF_INET;
     out3.sin_port = htons(PORT_RDMFI);
     out3.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    memset(&out4, 0, sizeof out4);
+    out4.sin_family = AF_INET;
+    out4.sin_port = htons(PORT_RDMFI_PSP);
+    out4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
     while (1) {
         char ip[64];
@@ -196,6 +209,7 @@ static void *rtt_thread(void *arg)
                         char b[64];
                         int bl = snprintf(b, sizeof b, "RTT %d 0", p);
                         sendto(s, b, bl, 0, (struct sockaddr *)&out3, sizeof out3);
+                        sendto(s, b, bl, 0, (struct sockaddr *)&out4, sizeof out4);
                     }
                     continue;
                 }
@@ -225,6 +239,7 @@ static void *rtt_thread(void *arg)
                     char b[64];
                     int bl = snprintf(b, sizeof b, "RTT %d %.1f", p, gRtt[p]);
                     sendto(s, b, bl, 0, (struct sockaddr *)&out3, sizeof out3);
+                    sendto(s, b, bl, 0, (struct sockaddr *)&out4, sizeof out4);
                 }
             }
         }
@@ -248,12 +263,14 @@ int main(void) {
     if (bind(s, (struct sockaddr *)&a, sizeof a) != 0) { L("bind 0.0.0.0:9000 failed errno=%d", errno); return 2; }
     /* The outward path is the real entry: Android sends to <ipad>:9000. 9003 and 9009 are loopback.
        Keep the two apart in the log, or a later reader diagnoses the wrong direction. */
-    L("dsipadd started pid=%d : listening 0.0.0.0:9000 <- Android, forwarding 127.0.0.1:9003(rdmfi) + 127.0.0.1:9009(DsiPad)",
+    L("dsipadd started pid=%d : listening 0.0.0.0:9000 <- Android, forwarding 127.0.0.1:9003(RA) + 127.0.0.1:9004(PPSSPP) + 127.0.0.1:9009(DsiPad)",
       getpid());
 
     int f = socket(AF_INET, SOCK_DGRAM, 0);
-    struct sockaddr_in ra, ui; memset(&ra, 0, sizeof ra); memset(&ui, 0, sizeof ui);
+    struct sockaddr_in ra, psp, ui;
+    memset(&ra, 0, sizeof ra); memset(&psp, 0, sizeof psp); memset(&ui, 0, sizeof ui);
     ra.sin_family = AF_INET; ra.sin_port = htons(PORT_RDMFI); ra.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    psp.sin_family = AF_INET; psp.sin_port = htons(PORT_RDMFI_PSP); psp.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     ui.sin_family = AF_INET; ui.sin_port = htons(PORT_APP); ui.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
     char buf[2048];
@@ -286,6 +303,7 @@ int main(void) {
         if (m.port >= 0) gPadSeen[m.port] = now_ms();
         if (m.kind == D_MTRIG) L("macro packet %dB -> rdmfi replay", (int)n);
         sendto(f, buf, n, 0, (struct sockaddr *)&ra, sizeof ra);
+        sendto(f, buf, n, 0, (struct sockaddr *)&psp, sizeof psp);
         /* The mirror carries the real source address; without it the app would only ever see
            127.0.0.1 and its latency readout would be meaningless. */
         char mb[2100];

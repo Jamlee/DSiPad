@@ -533,3 +533,35 @@ def test_探针字段三处一致():
                     if '"%s"' % f not in domain and '"%s"' % f not in conftest)
     assert not unread, ("bdd 里没按名字读这些字段：%s（写了却没人读，等于没验）"
                         % ", ".join(unread))
+
+
+KEY_FILE_SUFFIXES = (".jks", ".keystore", ".p12", ".pem", ".bks")
+KEY_PASSWORD_LITERAL = re.compile(r'(?:store|key)Password\s*[=:]\s*["''][^"'']+["'']')
+
+
+def tracked():
+    out = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True,
+                         encoding="utf-8", check=True)
+    return [l for l in out.stdout.splitlines() if l]
+
+
+@pytest.mark.description(
+    "仓库是公开的：一个密钥库提交进来，任何人都能签出能覆盖安装的同名包。"
+    "这里查两件事——被跟踪的文件名里没有密钥库，构建脚本里没有写死的口令，"
+    "口令只从环境变量进来（AGENTS.md 的四个 DSIPAD_* 变量）。")
+def test_仓库里没有密钥库与明文口令():
+    names = [p for p in tracked() if p.lower().endswith(KEY_FILE_SUFFIXES)]
+    assert not names, "这些密钥库被跟踪了，挪出仓库并轮换：%s" % ", ".join(names)
+
+    offenders = []
+    for rel in tracked():
+        path = ROOT / rel
+        if path.stat().st_size > 512 * 1024:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if KEY_PASSWORD_LITERAL.search(text):
+            offenders.append(rel)
+    assert not offenders, "这些文件写死了签名口令，改成读环境变量：%s" % ", ".join(offenders)

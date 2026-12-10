@@ -60,6 +60,10 @@ public class Cfg {
     public int timeout() { return sp.getInt("timeout", 10); }
     public void setTimeout(int v) { sp.edit().putInt("timeout", v).apply(); }
 
+    /** App the PS / Xbox key opens: "retroarch" (default) or "ppsspp". */
+    public String openTarget() { return sp.getString("openTarget", "retroarch"); }
+    public void setOpenTarget(String v) { sp.edit().putString("openTarget", v).apply(); }
+
     /* ---------------- 设备 id ↔ 名字 ---------------- */
 
     /** id 对应的显示名；没登记过就认为 id 本身就是名字（老数据） */
@@ -240,6 +244,15 @@ public class Cfg {
     public boolean muted(int p) { return sp.getBoolean("mute" + p, false); }
 
     public void setMuted(int p, boolean v) { sp.edit().putBoolean("mute" + p, v).apply(); }
+
+    /**
+     * Master switch for the L1 + face-button combo macro.
+     * Off: every shoulder (L1/R1/L2/R2/L3/R3) passes through as a plain button;
+     * no combo macro fires.
+     */
+    public boolean combo() { return sp.getBoolean("combo", true); }
+
+    public void setCombo(boolean v) { sp.edit().putBoolean("combo", v).apply(); }
 
     /* ---------------- 映射 ----------------
        表按「哪台手柄」存：键是 own<p> 里那台设备的 id，不是位号。

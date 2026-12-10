@@ -21,6 +21,7 @@ import os
 import pathlib
 import random
 import re
+import signal
 import socket
 import subprocess
 import threading
@@ -30,7 +31,9 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SRC = ROOT / "ios" / "test" / "fakeipad.c"
-EXE = ROOT / "out" / "fakeipad.exe"
+# The harness is portable C: Winsock on Windows, BSD sockets elsewhere. Only the link line differs.
+WINDOWS = os.name == "nt"
+EXE = ROOT / "out" / ("fakeipad.exe" if WINDOWS else "fakeipad")
 LOG = ROOT / "out" / "fakeipad.log"
 # `clang` from PATH. A machine that keeps it elsewhere points CLANG at the binary: a path written
 # here would name one person's install.
@@ -59,12 +62,20 @@ def exe():
     # The source barely moves between runs and clang is a second per compile; a binary newer than
     # its only source is the same binary, so rebuild only when that stops being true.
     if not (EXE.exists() and EXE.stat().st_mtime >= SRC.stat().st_mtime):
-        r = subprocess.run([cc, "-O1", "-D_CRT_SECURE_NO_WARNINGS",
-                            "-D_WINSOCK_DEPRECATED_NO_WARNINGS",
-                            "-o", str(EXE), str(SRC), "-lws2_32"],
-                           capture_output=True, text=True, timeout=180)
+        r = subprocess.run(build_args(cc), capture_output=True, text=True, timeout=180)
         assert r.returncode == 0, "编不出 fakeipad：%s" % r.stderr.strip()[-800:]
     return EXE
+
+
+def build_args(cc):
+    """The link line for this host. `-lws2_32` is Winsock and does not exist on Linux or macOS."""
+    args = [cc, "-O1"]
+    if WINDOWS:
+        args += ["-D_CRT_SECURE_NO_WARNINGS", "-D_WINSOCK_DEPRECATED_NO_WARNINGS"]
+    args += ["-o", str(EXE), str(SRC)]
+    if WINDOWS:
+        args.append("-lws2_32")
+    return args
 
 
 @pytest.fixture(scope="session")
@@ -139,8 +150,12 @@ def _mirrored(token):
 
 
 def _suspend(resume=False):
-    """让假 iPad 停住/继续，验证"进程卡住"和"网络不通"在日志上是不是两回事。"""
-    h = ctypes.windll.kernel32.OpenProcess(0x0800, False, _H["proc"].pid)  # PROCESS_SUSPEND_RESUME
+    """Stop or resume the fake iPad, so "process stalled" and "network down" stay two things."""
+    pid = _H["proc"].pid
+    if not WINDOWS:
+        os.kill(pid, signal.SIGCONT if resume else signal.SIGSTOP)
+        return
+    h = ctypes.windll.kernel32.OpenProcess(0x0800, False, pid)  # PROCESS_SUSPEND_RESUME
     assert h, "拿不到进程句柄，挂起用例没法做"
     fn = ctypes.windll.ntdll.NtResumeProcess if resume else ctypes.windll.ntdll.NtSuspendProcess
     fn(h)

@@ -8,7 +8,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 手机发给 iPad 的那一行状态正文。单元测试，规模 small。
@@ -51,14 +51,15 @@ public class PadStateTest {
     }
 
     @Test
-    @DisplayName("肩键位（4..7）不进包：手机上的组合键不能漏给游戏")
-    @Description("前置：按键位写成 0xFF（连组合键位一起按）。期望：包里只有 f，高四位被抹掉。"
-            + "失败说明手机上按 L1+R1 会让游戏以为肩键被按住，玩格斗会连击乱掉。")
-    void comboBitsStripped() {
-        assertEquals("f 0.000 0.000 0.000 0.000 0.000 0.000 0 0",
+    @DisplayName("肩键/扳机位（4..7）随帧发出：注入的 RA / PPSSPP 要读到 L/R")
+    @Description("前置：按键位写成 0xFF（连肩键/扳机位一起按）。期望：高四位原样进包，首段是 ff。"
+            + "失败说明肩键被抹掉，PPSSPP 里 PSP L/R 永远收不到按下。")
+    void comboBitsSent() {
+        assertEquals("ff 0.000 0.000 0.000 0.000 0.000 0.000 0 0",
                 PadState.of(0xFF, 0f, 0f, 0f, 0f, 0f, 0f, 0, 0));
-        assertFalse(PadState.of(0xF0, 0f, 0f, 0f, 0f, 0f, 0f, 0, 0).startsWith("f"),
-                "只按组合键却发出了按键");
+        assertTrue(
+                PadState.of(0xF0, 0f, 0f, 0f, 0f, 0f, 0f, 0, 0).startsWith("f"),
+                "只按肩键也要发出按键");
     }
 
     @Test

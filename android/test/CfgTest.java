@@ -477,6 +477,18 @@ public class CfgTest {
     }
 
     @Test
+    @DisplayName("连招总开关：新装默认开，写进去能读回来")
+    @Description("前置：空设置。期望：combo() 默认为真；setCombo(false) 读到假，再设回真读到真。"
+            + "失败说明默认档位被改，新装用户的肩键直接被当成普通按键。")
+    void comboSwitchRoundTrip() {
+        assertTrue(cfg.combo(), "新装默认就关了连招，肩键行为与旧版不一致");
+        cfg.setCombo(false);
+        assertFalse(cfg.combo());
+        cfg.setCombo(true);
+        assertTrue(cfg.combo());
+    }
+
+    @Test
     @DisplayName("关闭接口只给 id 不给名字：不崩、不多写")
     @Description("前置：空设置。期望：setOffId(aa, null, true) 之后名单里只有 aa，"
             + "开关两向都生效。失败说明传 null 名字时把 null 写进了名单。")

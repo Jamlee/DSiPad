@@ -41,10 +41,46 @@ The keystore is not in the repo. Without `DSIPAD_KEYSTORE`, `DSIPAD_STORE_PASSWO
 debug key: enough to install and run the cases, not enough to ship. A build signed with the debug key
 cannot upgrade an install made with the release key, so uninstall first when switching.
 CI runs `pre-commit` on Ubuntu and builds the APK on a tag
-(`.github/workflows/test.yml`); the device suites need hardware. The iOS side splits in two:
-`ios/DsiPad.xcodeproj` builds the app and the UI cases on a Mac's simulator (`test/ipad_ui.py`),
-while `rdmfi.dylib` and the daemon still compile on the device — see `ios/DsiPad/README.md` and
-`ios/dsipadd/README.md`.
+(`.github/workflows/test.yml`); the device suites need hardware.
+
+### iOS
+
+All three iPad binaries are built on a Mac. Nothing compiles on the iPad — no `clang` on the device,
+no SDK there, and a build that only exists on a jailbroken iPad cannot be reproduced.
+
+```sh
+python scripts/build_ios.py            # DsiPad, rdmfi.dylib, dsipadd -> dist/ipad/
+python scripts/build_ios.py app        # one product only: app / tweak / daemon
+```
+
+The app target is built with `xcodebuild` (`iphoneos`, Release, signing off); the tweak and daemon
+are built with `xcrun --sdk iphoneos clang`. The project has signing switched off, so the app
+target produces an unsigned `DsiPad`; `ldid` signs it at the final path on the device. The three
+products go in `dist/ipad/` as `DsiPad`, `rdmfi.dylib` and `dsipadd`, and `python scripts/build_deb.py`
+packages them together with the art and the daemon plist. `python scripts/ipad.py tweak install` ships
+`dist/ipad/rdmfi.dylib` alone to a device that is already installed.
+
+`ios/DsiPad.xcodeproj` also builds the UI cases, which run on a Mac's simulator (`test/ipad_ui.py`).
+
+## Install on the devices
+
+One command for both real devices, from the archive of the current version:
+
+```sh
+python scripts/install.py            # phone + iPad, version from test/contract.json
+python scripts/install.py phone      # the phone only, --force to reinstall the same bytes
+python scripts/install.py ipad       # the iPad only
+```
+
+It reads `dist/v<version>/DSiPad.apk` and `dist/v<version>/dsipad_<version>_iphoneos-arm.deb`. Nothing
+in it reads a screenshot or taps the phone's installer by eye: the phone goes through
+`test/device_ui.py`, which is the only path ColorOS allows (sha256 against the installed package, an
+adb upgrade when the package is present, the ROM's file manager — scripted — for a first install), and
+the iPad takes `dpkg -i` over SSH with the maintainer script signing the three binaries.
+
+Exit codes: 0 installed or already current, 2 environment absent (no phone on adb, no SSH to the iPad,
+no archive), 1 anything else. `test/install_apks.py` stays what it is — the debug APKs the UI suite
+needs, not a release.
 
 ## Test
 

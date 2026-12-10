@@ -78,6 +78,7 @@ public class FullscreenTest {
     }
 
     @Test
+    @RealScreen
     @Doc("横屏时状态栏与导航栏都不该留在画面上。判据是窗口顶部内边距为 0：只要它大于 0，"
             + "就说明系统栏还占着一条、内容被整体往下推了。失败通常意味着沉浸式标志没生效——"
             + "比如只在 onCreate 设过一次，转屏重建走的是另一条路径，或者被别的 setSystemUiVisibility 覆盖掉。")

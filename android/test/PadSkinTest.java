@@ -46,6 +46,18 @@ class PadSkinTest {
     }
 
     @Test
+    @DisplayName("十二位叫法：Xbox 换 LB/RB/LT/RT/LSB/RSB/MENU/VIEW")
+    @Description("映射页按品牌显示整套叫法。DS4 仍是 L1 R1 L2 R2 L3 R3 START SELECT，Xbox 换成 LB RB LT RT LSB RSB MENU VIEW；位序不变，只换印字。")
+    void allLabels() {
+        assertArrayEquals(
+                new String[]{"✕", "○", "△", "□", "L1", "R1", "L2", "R2", "L3", "R3", "START", "SELECT"},
+                PadSkin.all("Wireless Controller"), "DS4 标签保持原样");
+        assertArrayEquals(
+                new String[]{"A", "B", "Y", "X", "LB", "RB", "LT", "RT", "LSB", "RSB", "MENU", "VIEW"},
+                PadSkin.all("Xbox Wireless Controller"), "Xbox 标签换成双套叫法");
+    }
+
+    @Test
     @DisplayName("位图顺序与框图顺序不能混")
     @Description("协议位图是 bit0..3 = 下 右 上 左，框图画的是 上 右 下 左，两者要能对上同一颗键。")
     void marksMatchFace() {

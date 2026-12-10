@@ -9,19 +9,13 @@ package com.jamlee.ds4ipad.core;
  */
 public final class PadState {
 
-    /**
-     * 4..7 位是手机上的组合键（L1+R1 之类），不是游戏看得到的按键。
-     * 发之前按这层掩码抹掉，否则手机上按组合键会让游戏以为肩键被按。
-     */
-    public static final int COMBO_MASK = 0xF0;
-
     private PadState() {
     }
 
     /**
      * 拼一行状态。
      *
-     * @param bits  按键位，肩键位会被抹掉
+     * @param bits  按键位，肩键/扳机位（4..7）随帧发出，供注入的 RA / PPSSPP 读 L/R 与扳机
      * @param lx ly 左摇杆，-1..1
      * @param rx ry 右摇杆，-1..1
      * @param l2 r2 两个扳机，0..1
@@ -30,7 +24,7 @@ public final class PadState {
     public static String of(int bits, float lx, float ly, float rx, float ry,
                             float l2, float r2, int hatX, int hatY) {
         StringBuilder sb = new StringBuilder(48);
-        sb.append(Integer.toHexString(bits & ~COMBO_MASK)).append(' ');
+        sb.append(Integer.toHexString(bits)).append(' ');
         sb.append(fixed3(lx)).append(' ');
         sb.append(fixed3(ly)).append(' ');
         sb.append(fixed3(rx)).append(' ');

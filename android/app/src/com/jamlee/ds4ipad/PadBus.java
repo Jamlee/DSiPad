@@ -79,7 +79,12 @@ public class PadBus {
         new Thread(new Runnable() {
             public void run() {
                 while (true) {
-                    hello.beat(android.os.SystemClock.elapsedRealtime());
+                    /* Re-push the current target on the same cadence: after an iPad restart the app
+                        rebuilds its card table, and without this the hint falls back to RetroArch
+                        until the next target change */
+                    if (hello.beat(android.os.SystemClock.elapsedRealtime())) {
+                        sendTarget(cfg() == null ? "retroarch" : cfg().openTarget());
+                    }
                     try { Thread.sleep(1000); } catch (InterruptedException ignored) { }
                 }
             }
@@ -206,10 +211,9 @@ public class PadBus {
     /* ---------------- 事件入口 ---------------- */
 
     public boolean onKey(KeyEvent e) {
-        /* PS / Xbox 键（BUTTON_MODE，110）当开关：iPad 上把 RetroArch 拉起来，
-           再按一次从 RA 退回界面 —— 开还是回由 iPad 判断（只有它知道前台是谁）。
-           有些 ROM 会把它改映射成 HOME(3) 或 ASSIST(219)，一并接住。
-           这个键不进位图：iPad 侧的手柄协议里没有它 */
+        /* PS / Xbox 键（BUTTON_MODE，110）：直接让守护进程拉起记住的目标应用。选择框在 iPad
+           卡片上弹，手机屏会熄灭，不在本机问。有些 ROM 会把它改映射成 HOME(3) 或 ASSIST(219)，
+           一并接住。这个键不进位图：它不是假手柄上的某个按键，只是开 App 的开关。 */
         int kc = e.getKeyCode();
         if (kc == KeyEvent.KEYCODE_BUTTON_MODE || kc == KeyEvent.KEYCODE_HOME
                 || kc == KeyEvent.KEYCODE_ASSIST) {
@@ -219,7 +223,7 @@ public class PadBus {
                             android.os.SystemClock.elapsedRealtime())) return true;
             if (e.getAction() == KeyEvent.ACTION_DOWN) {
                 android.util.Log.i("DSiPad", "mode key code=" + kc + " dev=" + e.getDeviceId());
-                MainActivity.toggleRetroArch();
+                openApp(cfg() == null ? "retroarch" : cfg().openTarget());
             }
             return true;
         }
@@ -243,7 +247,8 @@ public class PadBus {
         /* 映射按这位手柄读：位号就是 Cfg 里存表用的那个下标（映射页拿的也是它）。
            每按一次读一遍，用户存完表立刻生效，不用重启、不用重连 */
         String map = cfg() == null ? com.jamlee.ds4ipad.core.KeyMap.IDENTITY : cfg().map(port);
-        boolean used = HardwarePad.onKey(s, e, port, new HardwarePad.OnMacro() {
+        boolean comboOn = cfg() == null || cfg().combo();
+        boolean used = HardwarePad.onKey(s, e, port, comboOn, new HardwarePad.OnMacro() {
             public void macro(int port, int slot, boolean flip) { trigger(port, slot, flip); }
         }, map);
         return used;
@@ -614,6 +619,22 @@ public class PadBus {
             }
         }, "pad-open").start();
         return true;
+    }
+
+    /** Mirror the chosen MODE-key target to the iPad app (9009), so its card hint and guide
+        label follow the selection instead of a fixed RetroArch. Goes to the app port, not the
+        daemon: this is UI state, the daemon does not render it. */
+    public void sendTarget(final String target) {
+        if (target == null) return;
+        new Thread(new Runnable() {
+            public void run() {
+                if (!udp.send(Proto.TOK_TARGET + target, Proto.PORT_APP)) {
+                    android.util.Log.w("DSiPad", "target skip: socket not ready");
+                    return;
+                }
+                android.util.Log.i("DSiPad", "target -> ipad " + target);
+            }
+        }, "pad-target").start();
     }
 
     private void send(int slot) {

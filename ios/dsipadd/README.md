@@ -27,10 +27,8 @@ draws the overlay. Because the thread is separate, a blocked probe never backs u
 
 ## Build
 
-```sh
-cp ../proto.h ../devices.h .          # generated headers, both are needed
-clang -O2 -o dsipadd dsipadd.c -framework CoreFoundation
-```
+On a Mac, cross-compiled for the device — nothing compiles on the iPad. The command is in
+`docs/build.md`.
 
 `devices.h` holds the identifier → market name table (`iPad4,4` → `iPad mini 2`) generated from
 `devices.json` by `test/gen_devices.py`. The App's title line reads the same table, so the two
@@ -54,11 +52,10 @@ launchctl list | grep dsipadd      # expect <pid> 0 com.jamlee.dsipadd
 - Log says `bind 9000 failed errno=48`: an old DsiPad instance still holds the port. Run
   `killall -9 DsiPad`.
 - Runtime log: `/chimera/demo/dsipadd.log`, one line every 200 packets.
-- `error: use of undeclared identifier 'TOK_OPEN'`: the copy of `proto.h` beside `dsipadd.c` is
-  older than the repo. Re-run the `cp` in Build; a stale staging directory silently compiles the
-  old protocol.
+- `error: use of undeclared identifier 'TOK_OPEN'`: a stale staging copy of `proto.h` was compiled
+  instead of the repo's. Copy `ios/proto.h` next to `dsipadd.c` and build again.
 - The `OPEN retroarch` toggle never fires and `dsipadd.log` shows a fresh `启动` line right after
   each press: the daemon died on that packet. Do not call
   `SBFrontmostApplicationDisplayIdentifier` from this root daemon — it faults with
   `EXC_BAD_ACCESS` (0x10000003) on iOS 12 and takes the process down, so the packet is lost.
-  The toggle keeps its own `ra_front` flag instead, updated only after an open succeeds.
+  The toggle keeps its own `gFront` bundle id instead, updated only after an open succeeds.

@@ -23,5 +23,5 @@ launchctl load -w "$PL" 2>/dev/null || true
 
 uicache --path "$APP" 2>/dev/null || uicache 2>/dev/null || true
 
-echo "DSiPad 已安装：守护进程 $(launchctl list | grep -c com.jamlee.dsipadd) 个，图标已刷新"
+echo "DSiPad installed: $(launchctl list | grep -c com.jamlee.dsipadd) daemon under launchd, icons refreshed"
 exit 0

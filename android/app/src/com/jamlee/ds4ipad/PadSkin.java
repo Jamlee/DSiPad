@@ -30,9 +30,13 @@ public class PadSkin {
         return new String[]{f[2], f[1], f[0], f[3]};
     }
 
-    /** 12 位，跟 MacroStore.KEYS / 协议位图同序 */
+    /** 12 位，跟 MacroStore.KEYS / 协议位图同序。Xbox 换双套叫法：LB/RB/LT/RT/LSB/RSB/MENU/VIEW。 */
     public static String[] all(String devName) {
         String[] f = face(devName);
+        if (isXbox(devName)) {
+            return new String[]{f[0], f[1], f[2], f[3], "LB", "RB", "LT", "RT",
+                    "LSB", "RSB", "MENU", "VIEW"};
+        }
         return new String[]{f[0], f[1], f[2], f[3], "L1", "R1", "L2", "R2",
                 "L3", "R3", "START", "SELECT"};
     }

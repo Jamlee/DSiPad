@@ -79,6 +79,29 @@ static BOOL gRelay;
 static int gRelayPort = 0;
 static int gRAPid = -1;
 static NSDate *gRALast = nil;
+/* The MODE-key target mirrored from the phone: which app the guide key opens. Defaults to
+   RetroArch until a TARGET packet lands; the card hint and the guide label both follow it. */
+static NSString *gOpenTarget = @"retroarch";
+
+static NSString *targetDisplayName(void) {
+    return [gOpenTarget isEqualToString:@"ppsspp"] ? @"PPSSPP" : @"RetroArch";
+}
+
+/* The chosen guide-key target survives a restart the same way the language does: a plain text
+   file in Documents, because NSUserDefaults does not persist on this machine. An inbound TARGET
+   packet from the phone overrides this local pick. */
+static NSString *targetPath(void) {
+    NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    return [docs stringByAppendingPathComponent:@"dsipad.target"];
+}
+static NSString *targetLoad(void) {
+    NSString *s = [NSString stringWithContentsOfFile:targetPath() encoding:NSUTF8StringEncoding error:NULL];
+    s = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return ([s isEqualToString:@"ppsspp"] || [s isEqualToString:@"retroarch"]) ? s : @"retroarch";
+}
+static void targetSave(NSString *t) {
+    [t writeToFile:targetPath() atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+}
 
 /* UI language: auto follows the system, zh / en forced by the settings page. T(zh, en) returns
    both versions inline. */
@@ -118,11 +141,11 @@ typedef struct {
     int  used;
     int  padNo, btn, fA, fB, sport, port, plen;
     char src;
-    double ax, ay;
+    double ax, ay, rx, ry, l2, r2;
     long n;              /* running count of changes, heartbeats excluded */
     long bucket;         /* 3-second bucket index */
     long bucketBytes;    /* bytes counted in this bucket */
-    int  lb, lfa, lfb, lax, lay;   /* previous state, used to detect a change */
+    int  lb, lfa, lfb, lax, lay, lrx, lry, ll2, lr2;   /* previous state, used to detect a change */
     int  firstDone;      /* the first packet is only a baseline and draws no bar */
     long long lastMs;    /* arrival time of this packet in ms; the UI derives "how long ago" */
     char ip[48];
@@ -145,11 +168,13 @@ static int snap_idx(int padNo, char src)
 static int q1000(double v) { return (int)(v * 1000.0 + (v >= 0 ? 0.5 : -0.5)); }
 
 static void snap_push(int padNo, char src, int btn, int fA, int fB,
-                      double ax, double ay, const char *ip, int sport, int port,
+                      double ax, double ay, double rx, double ry, double l2, double r2,
+                      const char *ip, int sport, int port,
                       int plen, const char *hexc)
 {
     DsSnap *s = &gSnap[snap_idx(padNo, src)];
-    int aq = q1000(ax), bq = q1000(ay);
+    int aq = q1000(ax), bq = q1000(ay), rq = q1000(rx), sq = q1000(ry);
+    int tq = q1000(l2), uq = q1000(r2);
     long bk = (long)(time(NULL) / 3);
 
     s->seq++;
@@ -160,15 +185,18 @@ static void snap_push(int padNo, char src, int btn, int fA, int fB,
         s->bucketBytes = 0;
         s->lb = -999; s->lfa = -999; s->lfb = -999;
         s->lax = -999999; s->lay = -999999;
+        s->lrx = -999999; s->lry = -999999; s->ll2 = -999999; s->lr2 = -999999;
         s->firstDone = 0;
     }
     if (bk != s->bucket) { s->bucket = bk; s->bucketBytes = 0; }
 
     int changed = (btn != s->lb || fA != s->lfa || fB != s->lfb ||
-                   aq != s->lax || bq != s->lay);
+                   aq != s->lax || bq != s->lay ||
+                   rq != s->lrx || sq != s->lry || tq != s->ll2 || uq != s->lr2);
     if (changed) {
         s->n++;
         s->lb = btn; s->lfa = fA; s->lfb = fB; s->lax = aq; s->lay = bq;
+        s->lrx = rq; s->lry = sq; s->ll2 = tq; s->lr2 = uq;
         /* Only a real state change counts bytes: a 30 Hz heartbeat must not fill the bar.
            The first packet is a baseline only, otherwise the bar is full from the moment it
            starts */
@@ -178,7 +206,7 @@ static void snap_push(int padNo, char src, int btn, int fA, int fB,
 
     s->padNo = padNo; s->src = src;
     s->btn = btn; s->fA = fA; s->fB = fB;
-    s->ax = ax; s->ay = ay;
+    s->ax = ax; s->ay = ay; s->rx = rx; s->ry = ry; s->l2 = l2; s->r2 = r2;
     s->sport = sport; s->port = port; s->plen = plen;
     {   struct timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
@@ -562,10 +590,25 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         dispatch_async(dispatch_get_main_queue(), ^{ applyRemoteTheme(tk); });
         return;
     }
+    /* The phone mirrors the chosen MODE-key target here: the card hint and the guide label follow
+       it. Unknown values fall back to RetroArch instead of being rendered as-is. */
+    if (strncmp(buf, "TARGET ", 7) == 0) {
+        char tb[24];
+        snprintf(tb, sizeof(tb), "%s", buf + 7);
+        size_t l = strlen(tb);
+        while (l > 0 && (tb[l - 1] == '\r' || tb[l - 1] == '\n' || tb[l - 1] == ' ')) tb[--l] = 0;
+        NSString *t = tb[0] ? [NSString stringWithUTF8String:tb] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            gOpenTarget = ([t isEqualToString:@"ppsspp"] || [t isEqualToString:@"retroarch"])
+                    ? t : @"retroarch";
+            [[NSNotificationCenter defaultCenter] postNotificationName:@"DsiPadUpdate" object:nil];
+        });
+        return;
+    }
     if (strncmp(buf, "DS4P ", 5) != 0) return;   /* other packets build no card (the daemon mirrors all traffic) */
 
     int padNo = 0, btn = 0, fA = 0, fB = 0;
-    double ax = 0, ay = 0;
+    double ax = 0, ay = 0, rx = 0, ry = 0, l2 = 0, r2 = 0;
     char src = 0;
     size_t blen = strlen(buf);
     /* The packet may end in \r\n (different send paths on Android): trim the whitespace first and
@@ -574,8 +617,10 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
     while (blen > 0 && (buf[blen - 1] == '\n' || buf[blen - 1] == '\r' ||
                         buf[blen - 1] == ' ' || buf[blen - 1] == '\t')) blen--;
     if (blen > 0 && (buf[blen - 1] == 'K' || buf[blen - 1] == 'V')) src = buf[blen - 1];
-    sscanf(buf, "DS4P %d %*ld %x %lf %lf %*lf %*lf %*lf %*lf %d %d",
-           &padNo, &btn, &ax, &ay, &fA, &fB);
+    /* Frame: DS4P port seq bits lx ly rx ry l2 r2 hatX hatY [K|V]. The right stick and trigger
+       travel with the frame so the card can mirror them; the daemon injection keeps its own copy. */
+    sscanf(buf, "DS4P %d %*ld %x %lf %lf %lf %lf %lf %lf %d %d",
+           &padNo, &btn, &ax, &ay, &rx, &ry, &l2, &r2, &fA, &fB);
 
     char hexc[80];
     int hn = 0;
@@ -593,7 +638,7 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         vIn++;
     }
 
-    snap_push(padNo, src, btn, fA, fB, ax, ay, ip, sport, port, (int)n, hexc);
+    snap_push(padNo, src, btn, fA, fB, ax, ay, rx, ry, l2, r2, ip, sport, port, (int)n, hexc);
 }
 
 
@@ -1326,6 +1371,194 @@ static UIColor *RDt(NSString *k, CGFloat a) {
 }
 @end
 
+/* The guide-key target chooser: which app the PS / XBOX key opens. Picking remembers the choice
+   locally; the daemon still does the actual OPEN when the key is pressed on the pad. */
+@interface AppTargetVC : UIViewController
+@property (nonatomic, copy) void (^onPick)(NSString *target);
+@end
+
+@implementation AppTargetVC
+{
+    NSArray *_targets;
+    NSMutableArray *_rows;
+    NSUInteger _cursor;
+    NSTimer *_poll;
+    int _prevBits, _prevHy;
+    BOOL _closed;
+}
+
+- (BOOL)prefersStatusBarHidden { return YES; }
+
+/* The two launch targets. The cancel row is appended after them; the pad moves a cursor over
+   the whole list, so the count below includes that last row. */
+- (NSArray *)targets {
+    return @[
+        @{@"key": @"retroarch", @"name": @"RetroArch", @"why": T(@"默认", @"Default")},
+        @{@"key": @"ppsspp", @"name": @"PPSSPP", @"why": T(@"只转发按键 · 菜单要触屏点", @"buttons only · menus are touch")},
+    ];
+}
+
+- (NSUInteger)rowCount { return _targets.count + 1; }
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    _targets = [self targets];
+    _rows = [NSMutableArray array];
+    CGFloat pw = self.view.bounds.size.width, ph = self.view.bounds.size.height;
+    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
+
+    CGFloat cardW = MIN(360.0, pw - 48);
+    CGFloat rowH = 56, gap = 10;
+    CGFloat titleH = 30, subH = 22;
+    CGFloat cardH = 20 + titleH + subH + gap + rowH * 2 + gap + rowH;
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake((pw - cardW) / 2, (ph - cardH) / 2, cardW, cardH)];
+    card.backgroundColor = RD_CARD;
+    card.layer.cornerRadius = 14;
+    card.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
+    card.layer.borderColor = RD_LINE.CGColor;
+    [self.view addSubview:card];
+
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(20, 16, cardW - 40, titleH)];
+    title.text = T(@"PS / XBOX 键打开哪个应用", @"Which app the PS / XBOX key opens");
+    title.font = [UIFont fontWithName:@"AvenirNext-Bold" size:16] ?: [UIFont boldSystemFontOfSize:16];
+    title.textColor = RD_TEXT;
+    [card addSubview:title];
+
+    UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(20, titleH + 12, cardW - 40, subH)];
+    sub.text = T(@"选一次记住；再按一次该键回到卡墙", @"Remember once; press the key again to return to the board");
+    sub.font = [UIFont fontWithName:@"Menlo" size:10] ?: [UIFont systemFontOfSize:10];
+    sub.textColor = RD_SUB;
+    [card addSubview:sub];
+
+    CGFloat y = titleH + subH + gap + 12;
+    for (NSUInteger i = 0; i < _targets.count; i++) {
+        NSDictionary *t = _targets[i];
+        NSString *key = t[@"key"];
+        UIButton *row = [UIButton buttonWithType:UIButtonTypeCustom];
+        row.frame = CGRectMake(16, y, cardW - 32, rowH);
+        row.tag = (NSInteger)i;
+        row.backgroundColor = RD_CARD2;
+        row.layer.cornerRadius = 12;
+        row.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
+        row.layer.borderColor = RD_LINE.CGColor;
+        row.accessibilityIdentifier = [@"appTarget:" stringByAppendingString:key];
+        [row addTarget:self action:@selector(pick:) forControlEvents:UIControlEventTouchUpInside];
+
+        UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, 104, rowH)];
+        name.text = t[@"name"];
+        name.font = [UIFont fontWithName:@"AvenirNext-DemiBold" size:14] ?: [UIFont boldSystemFontOfSize:14];
+        name.textColor = RD_TEXT;
+        name.userInteractionEnabled = NO;
+        [row addSubview:name];
+
+        UILabel *why = [[UILabel alloc] initWithFrame:CGRectMake(120, 0, cardW - 32 - 120 - 26, rowH)];
+        why.text = t[@"why"];
+        why.font = [UIFont fontWithName:@"Menlo" size:10] ?: [UIFont systemFontOfSize:10];
+        why.textColor = RD_SUB;
+        why.textAlignment = NSTextAlignmentLeft;
+        why.userInteractionEnabled = NO;
+        [row addSubview:why];
+
+        UILabel *mark = [[UILabel alloc] initWithFrame:CGRectMake(cardW - 32 - 26, 0, 26, rowH)];
+        mark.font = [UIFont boldSystemFontOfSize:16];
+        mark.textAlignment = NSTextAlignmentCenter;
+        mark.userInteractionEnabled = NO;
+        [row addSubview:mark];
+
+        [card addSubview:row];
+        [_rows addObject:row];
+        y += rowH + gap;
+    }
+
+    UIButton *cancel = [UIButton buttonWithType:UIButtonTypeCustom];
+    cancel.frame = CGRectMake(16, y, cardW - 32, rowH);
+    cancel.tag = (NSInteger)_targets.count;
+    cancel.accessibilityIdentifier = @"appTarget:cancel";
+    [cancel setTitle:T(@"取消", @"Cancel") forState:UIControlStateNormal];
+    [cancel setTitleColor:RD_TEXT forState:UIControlStateNormal];
+    cancel.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+    cancel.backgroundColor = [UIColor clearColor];
+    [cancel addTarget:self action:@selector(pick:) forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:cancel];
+    [_rows addObject:cancel];
+
+    /* Land the cursor on the current selection; otherwise start on the first row. */
+    _cursor = 0;
+    for (NSUInteger i = 0; i < _targets.count; i++)
+        if ([gOpenTarget isEqualToString:_targets[i][@"key"]]) { _cursor = i; break; }
+
+    [self paint];
+
+    /* The pad frames are mirrored to this app on 9009; poll the P1 snapshot instead of reading a
+       GCController, which this config app does not register for. */
+    _poll = [NSTimer scheduledTimerWithTimeInterval:0.12 target:self
+            selector:@selector(pollPad) userInfo:nil repeats:YES];
+}
+
+- (void)paint {
+    for (NSUInteger i = 0; i < _rows.count; i++) {
+        UIButton *row = _rows[i];
+        BOOL isCancel = (i == _targets.count);
+        BOOL on = !isCancel && [gOpenTarget isEqualToString:_targets[i][@"key"]];
+        BOOL cur = (i == _cursor);
+        row.backgroundColor = cur ? RDt(@"accentSoft", 1) : (isCancel ? [UIColor clearColor] : RD_CARD2);
+        row.layer.borderColor = cur ? RDt(@"accent", 1).CGColor : RD_LINE.CGColor;
+        row.layer.borderWidth = cur ? 1.5 / [UIScreen mainScreen].scale : 1.0 / [UIScreen mainScreen].scale;
+        if (!isCancel) {
+            UILabel *mark = (UILabel *)row.subviews.lastObject;
+            mark.text = on ? @"✓" : (cur ? @"▸" : @"›");
+            mark.textColor = on ? RD_GOOD : (cur ? RDt(@"accent", 1) : RD_SUB);
+        }
+    }
+}
+
+/* Face bits: bit0 ✕(A) confirm, bit1 ○(B) back. D-pad hatY: up negative, down positive.
+   Edges only — a held button must not machine-gun the cursor at 60 Hz. */
+- (void)pollPad {
+    if (_closed) return;
+    DsSnap *s = &gSnap[0];
+    int bits = s->btn;
+    int hy = s->fB;
+    BOOL up = (hy < 0) && !(_prevHy < 0);
+    BOOL down = (hy > 0) && !(_prevHy > 0);
+    BOOL confirm = (bits & 1) && !(_prevBits & 1);
+    BOOL back = (bits & 2) && !(_prevBits & 2);
+    _prevBits = bits;
+    _prevHy = hy;
+
+    if (up) { _cursor = (_cursor + self.rowCount - 1) % self.rowCount; [self paint]; }
+    else if (down) { _cursor = (_cursor + 1) % self.rowCount; [self paint]; }
+    if (back) { [self close]; return; }
+    if (confirm) { [self activate]; return; }
+}
+
+- (void)activate {
+    if (_cursor < _targets.count) [self pick:_rows[_cursor]];
+    else [self close];
+}
+
+- (void)pick:(UIButton *)b {
+    if (_closed) return;
+    if (b.tag < (NSInteger)_targets.count) {
+        NSString *key = _targets[b.tag][@"key"];
+        if (self.onPick) self.onPick(key);
+    }
+    [self close];
+}
+
+- (void)close {
+    if (_closed) return;
+    _closed = YES;
+    [_poll invalidate];
+    _poll = nil;
+    [self dismissViewControllerAnimated:NO completion:nil];
+}
+
+- (void)dealloc {
+    [_poll invalidate];
+}
+@end
+
 /* ---------- pill ---------- */
 @interface Pill : UIView
 @property (nonatomic, strong) UIView *dot;
@@ -1496,14 +1729,19 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
 @property (nonatomic, strong) UIView *pulse;
 @property (nonatomic, strong) UIButton *forget;
 @property (nonatomic, copy) void (^onForget)(void);
+@property (nonatomic, copy) void (^onGuide)(void);
 @property (nonatomic, strong) NSMutableArray *chips;
 @property (nonatomic, strong) UILabel *extra;
 @property (nonatomic, strong) UIView *stickBase;
 @property (nonatomic, strong) UIView *knob;
+@property (nonatomic, strong) UIView *stickBaseR;
+@property (nonatomic, strong) UIView *knobR;
 @property (nonatomic, strong) NSMutableArray *pills;
-@property (nonatomic, strong) UIView *guideBox;
+@property (nonatomic, strong) UIButton *guideBox;
 @property (nonatomic, strong) UILabel *guide, *guideTip;
 @property (nonatomic, strong) TrafficBars *chart;
+@property (nonatomic, strong) NSMutableArray *shoulders;
+@property (nonatomic, strong) NSMutableArray *trigFill;
 @property (nonatomic) CFTimeInterval lastPulse;
 @property (nonatomic, strong) NSString *ipKey;
 - (void)setHexText:(NSString *)hex pulse:(BOOL)pulse;
@@ -1511,6 +1749,8 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
 - (void)setButtons:(int)btn;
 - (void)setDpadX:(int)ax y:(int)ay;
 - (void)setStickX:(double)ax y:(double)ay;
+- (void)setRightStickX:(double)ax y:(double)ay;
+- (void)setShoulders:(int)btn l2:(double)l2 r2:(double)r2;
 - (void)setTraffic:(NSArray *)bars;
 - (void)setLatency:(double)ms online:(BOOL)online;
 @end
@@ -1602,6 +1842,30 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
         [self.pills addObject:v];
     }
 
+    /* Shoulder cluster: L1/L2/L3 on the left, R1/R2/R3 on the right. Bitmap bit4..9. L2 and R2
+       are triggers: a soft fill behind the label follows the analog travel; the other four are
+       plain chips that light when their bit is set. The labels change with the pad type (DS / Xbox) */
+    self.shoulders = [NSMutableArray array];
+    self.trigFill = [NSMutableArray array];
+    for (int i = 0; i < 6; i++) {
+        UILabel *v = [[UILabel alloc] initWithFrame:CGRectZero];
+        v.textAlignment = NSTextAlignmentCenter;
+        v.font = [UIFont boldSystemFontOfSize:10];
+        v.textColor = RD_SUB;
+        v.backgroundColor = RDt(@"card2", 1);
+        v.layer.cornerRadius = 6;
+        v.layer.borderWidth = 0.5;
+        v.layer.borderColor = RD_LINE.CGColor;
+        v.layer.masksToBounds = YES;
+        [self addSubview:v];
+        [self.shoulders addObject:v];
+        UIView *fill = [[UIView alloc] initWithFrame:CGRectZero];
+        fill.backgroundColor = RDt(@"accentSoft", 1);
+        fill.hidden = YES;
+        [v addSubview:fill];
+        [self.trigFill addObject:fill];
+    }
+
     /* The stick indicator is a disc: a real stick has a round gate, and inside a square a diagonal
        never reaches the corner, so it always looks short of full. The card draws the stick only,
        no cross — the 8-way decision is visible on the mapping page, and a cross here would read as
@@ -1618,14 +1882,29 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
     self.knob.layer.cornerRadius = 14;
     [self.stickBase addSubview:self.knob];
 
+    /* The right stick mirrors the left: a second disc, with its own knob. Same gate, no cross */
+    self.stickBaseR = [[UIView alloc] initWithFrame:CGRectZero];
+    self.stickBaseR.backgroundColor = RDt(@"card2", 1);
+    self.stickBaseR.layer.cornerRadius = 37;
+    self.stickBaseR.layer.borderWidth = 0.5;
+    self.stickBaseR.layer.borderColor = RD_LINE.CGColor;
+    [self addSubview:self.stickBaseR];
+
+    self.knobR = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 24, 24)];
+    self.knobR.backgroundColor = RD_ACCENT;
+    self.knobR.layer.cornerRadius = 12;
+    [self.stickBaseR addSubview:self.knobR];
+
     /* The middle column: the gap between stick and face buttons cannot stay empty. It holds the
        guide-key note (PS / XBOX brings RetroArch up), on a soft block so the three parts weigh
        about the same */
-    self.guideBox = [[UIView alloc] initWithFrame:CGRectZero];
+    self.guideBox = [UIButton buttonWithType:UIButtonTypeCustom];
     self.guideBox.backgroundColor = [UIColor colorWithWhite:1 alpha:0.04];
     self.guideBox.layer.cornerRadius = 10;
     self.guideBox.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
     self.guideBox.layer.borderColor = RD_LINE.CGColor;
+    self.guideBox.accessibilityIdentifier = @"guideKey";
+    [self.guideBox addTarget:self action:@selector(tapGuide) forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:self.guideBox];
 
     self.guide = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -1641,7 +1920,7 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
     [self.guideBox addSubview:self.guide];
 
     self.guideTip = [[UILabel alloc] initWithFrame:CGRectZero];
-    self.guideTip.text = @"RetroArch";
+    self.guideTip.text = targetDisplayName();
     self.guideTip.font = [UIFont fontWithName:@"Menlo" size:9] ?: [UIFont systemFontOfSize:9];
     self.guideTip.textColor = RD_SUB;
     self.guideTip.alpha = 0.85;
@@ -1659,18 +1938,15 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
     CGFloat cw = self.bounds.size.width, ch = self.bounds.size.height;
     self.forget.frame = CGRectMake(cw - 40, 13, 28, 28);
 
-    /* The card is three bands: the top bar (pad name), the middle echo area, the traffic bars at
-       the bottom. In the middle band the stick sits left, the button diamond right and SEL/STA
-       centred along the bottom, so the three weigh alike and no empty patch is left */
-    CGFloat chartH = 56;
-    CGFloat bodyTop = 46, bodyBot = ch - 14 - chartH - 10;
+    /* The card bands: header (pad name), shoulder row, the echo band (left stick, mid guide, right
+       stick, face diamond), SEL/STA pills, traffic bars at the bottom */
+    CGFloat chartH = 50;
+    CGFloat bodyTop = 46, bodyBot = ch - 12 - chartH - 8;
     CGFloat midY = (bodyTop + bodyBot) / 2;
 
-    CGFloat stick = 74;
-    self.stickBase.frame = CGRectMake(20, midY - stick / 2, stick, stick);
-
-    CGFloat ks = 21, kg = 4, block = ks * 3 + kg * 2;
-    CGFloat kx = cw - 20 - block, ky = midY - block / 2;
+    /* Face diamond sits at the far right; the right stick keeps between the guide box and the face */
+    CGFloat ks = 20, kg = 3, block = ks * 3 + kg * 2;
+    CGFloat kx = cw - 16 - block, ky = midY - block / 2;
     /* Index follows bit0..3: 0 down, 1 right, 2 up, 3 left */
     CGPoint pos[4] = {
         CGPointMake(1, 2),      /* down */
@@ -1684,11 +1960,31 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
                              ky + pos[i].y * (ks + kg), ks, ks);
     }
 
-    /* The middle block: sized to the stick diameter so it fills the gap exactly */
-    CGFloat bw = 86, bh = stick;
-    self.guideBox.frame = CGRectMake((cw - bw) / 2, midY - bh / 2, bw, bh);
-    self.guide.frame = CGRectMake((bw - 46) / 2, 12, 46, 26);
-    self.guideTip.frame = CGRectMake(0, 12 + 26 + 4, bw, 12);
+    CGFloat s = 56;
+    CGFloat lx = 16;
+    CGFloat rx = kx - 10 - s;
+    self.stickBase.frame = CGRectMake(lx, midY - s / 2, s, s);
+    self.stickBaseR.frame = CGRectMake(rx, midY - s / 2, s, s);
+
+    /* The middle block fills the gap between the two sticks */
+    CGFloat bw = 80, bh = s;
+    CGFloat mx = (lx + s + rx) / 2;
+    self.guideBox.frame = CGRectMake(mx - bw / 2, midY - bh / 2, bw, bh);
+    self.guide.frame = CGRectMake((bw - 46) / 2, 10, 46, 26);
+    self.guideTip.frame = CGRectMake(0, 10 + 26 + 4, bw, 12);
+
+    /* Shoulder row: L1/L2 above the left stick, R1/R2 above the right one; L3/R3 ride under the
+       sticks. Index order: 0 L1, 1 L2, 2 L3, 3 R1, 4 R2, 5 R3 */
+    CGFloat sw = 26, sh = 20, sg = 6;
+    CGFloat sy = bodyTop;
+    UILabel *shL1 = self.shoulders[0], *shL2 = self.shoulders[1], *shL3 = self.shoulders[2];
+    UILabel *shR1 = self.shoulders[3], *shR2 = self.shoulders[4], *shR3 = self.shoulders[5];
+    shL1.frame = CGRectMake(lx, sy, sw, sh);
+    shL2.frame = CGRectMake(lx + sw + sg, sy, sw, sh);
+    shR1.frame = CGRectMake(cw - 16 - sw - sg - sw, sy, sw, sh);
+    shR2.frame = CGRectMake(cw - 16 - sw, sy, sw, sh);
+    shL3.frame = CGRectMake(lx + s / 2 - sw / 2, midY + s / 2 + 3, sw, sh);
+    shR3.frame = CGRectMake(rx + s / 2 - sw / 2, midY + s / 2 + 3, sw, sh);
 
     CGFloat pw = 34, ph = 22, pg = 8;
     CGFloat px = (cw - (pw * 2 + pg)) / 2;
@@ -1697,10 +1993,11 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
         v.frame = CGRectMake(px + i * (pw + pg), bodyBot - ph, pw, ph);
     }
 
-    self.chart.frame = CGRectMake(14, ch - 14 - chartH, cw - 28, chartH);
+    self.chart.frame = CGRectMake(14, ch - 12 - chartH, cw - 28, chartH);
 }
 
 - (void)tapForget { if (self.onForget) self.onForget(); }
+- (void)tapGuide { if (self.onGuide) self.onGuide(); }
 
 /** An Xbox pad reports ABXY, so the card must not draw ✕○△□ for it */
 static BOOL isXboxName(NSString *nm)
@@ -1769,6 +2066,47 @@ static BOOL isXboxName(NSString *nm)
        and let the display follow the data. */
     self.knob.center = p;
 }
+
+- (void)setRightStickX:(double)ax y:(double)ay {
+    CGFloat bx = self.stickBaseR.bounds.size.width;
+    CGFloat by = self.stickBaseR.bounds.size.height;
+    CGFloat R = MIN(bx, by) / 2 - 12 - 2;       /* radius minus the knob radius, 2 px margin */
+    CGFloat vx = ax, vy = ay;
+    /* Same round gate as the left stick: a length above 1 is pressed back onto the circle */
+    CGFloat len = sqrt(vx * vx + vy * vy);
+    if (len > 1.0 && len > 0.0001) { vx /= len; vy /= len; }
+    CGPoint p = CGPointMake(bx / 2 + vx * R, by / 2 + vy * R);
+    if (CGPointEqualToPoint(self.knobR.center, p)) return;
+    self.knobR.center = p;
+}
+
+- (void)setShoulders:(int)btn l2:(double)l2 r2:(double)r2 {
+    BOOL xbox = isXboxName(self.ip.text);
+    /* Order: 0 L1, 1 L2, 2 L3, 3 R1, 4 R2, 5 R3; bitmap bit4..9 */
+    NSArray *labels = xbox
+        ? @[@"LB", @"LT", @"LSB", @"RB", @"RT", @"RSB"]
+        : @[@"L1", @"L2", @"L3", @"R1", @"R2", @"R3"];
+    int bits[6] = { 4, 6, 8, 5, 7, 9 };
+    double trig[6] = { -1, l2, -1, -1, r2, -1 };
+    for (int i = 0; i < 6; i++) {
+        UILabel *v = self.shoulders[i];
+        BOOL on = (btn & (1 << bits[i])) != 0;
+        v.text = labels[i];
+        UIView *fill = self.trigFill[i];
+        if (trig[i] >= 0) {
+            double t = trig[i];
+            if (t > 1.0) t /= 255.0;              /* 0..255 raw travel, normalised to 0..1 */
+            t = MAX(0.0, MIN(1.0, t));
+            fill.hidden = (t <= 0.02);
+            fill.frame = CGRectMake(0, 0, v.bounds.size.width * t, v.bounds.size.height);
+        } else {
+            fill.hidden = YES;
+        }
+        v.backgroundColor = on ? RDt(@"accent", 1) : RDt(@"card2", 1);
+        v.textColor = on ? RDt(@"onText", 1) : RD_SUB;
+    }
+}
+
 - (void)setDpadX:(int)ax y:(int)ay {
     /* The card no longer draws a cross: the direction decision is visible on the mapping page.
        The method stays because the main loop still calls it and removing it would break the loop —
@@ -1786,6 +2124,7 @@ static BOOL isXboxName(NSString *nm)
     self.badge.textColor = online ? RDt(@"accentDeep", 1)
                                   : RDt(@"ink2", 1);
     self.knob.backgroundColor = online ? RD_ACCENT : RDt(@"dim2", 1);
+    self.knobR.backgroundColor = online ? RD_ACCENT : RDt(@"dim2", 1);
     self.ip.textColor = online ? RD_TEXT : RDt(@"sub", 1);
     self.meta.textColor = online ? RDt(@"ink", 1) : RDt(@"dim", 1);
     self.guide.textColor = online ? RD_SUB : RDt(@"dim", 1);
@@ -2379,8 +2718,9 @@ static UIImage *DSIGearIcon(CGFloat size) {
        a big button only made it look mandatory. One line of text is left, and nothing has to be
        tapped first when RA is not running */
     self.raHint = [[UILabel alloc] initWithFrame:CGRectMake(24, self.view.bounds.size.height - 76, w - 48, 56)];
-    self.raHint.text = T(@"PS / XBOX 键打开 RetroArch；再按一次回到这里",
-                         @"PS / XBOX button opens RetroArch; press again to come back");
+    NSString *targetName = targetDisplayName();
+    self.raHint.text = T([NSString stringWithFormat:@"PS / XBOX 键打开 %@；再按一次回到这里", targetName],
+                         [NSString stringWithFormat:@"PS / XBOX button opens %@; press again to come back", targetName]);
     self.raHint.textAlignment = NSTextAlignmentCenter;
     self.raHint.numberOfLines = 2;
     self.raHint.font = [UIFont fontWithName:@"Menlo" size:12] ?: [UIFont systemFontOfSize:12];
@@ -2421,6 +2761,8 @@ static UIImage *DSIGearIcon(CGFloat size) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self openSettings]; });
         if ([[NSFileManager defaultManager] fileExistsAtPath:[docs stringByAppendingPathComponent:@"shot.theme"]])
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self tapTheme]; });
+        if ([[NSFileManager defaultManager] fileExistsAtPath:[docs stringByAppendingPathComponent:@"shot.target"]])
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self openAppChooser]; });
     }
 }
 
@@ -2857,6 +3199,10 @@ static UIImage *DSIGearIcon(CGFloat size) {
         info[@"fB"] = @(c.fB);
         info[@"lx"] = @(c.ax);
         info[@"ly"] = @(c.ay);
+        info[@"rx"] = @(c.rx);
+        info[@"ry"] = @(c.ry);
+        info[@"l2"] = @(c.l2);
+        info[@"r2"] = @(c.r2);
         if (c.src == 'K') { info[@"slot"] = @1; info[@"srcTag"] = T(@"实体", @"Wired"); }
         if (c.hasId && c.did[0]) info[@"did"] = [NSString stringWithUTF8String:c.did];
         else if (c.src == 'V') { info[@"slot"] = @2; info[@"srcTag"] = T(@"屏幕", @"Screen"); }
@@ -2931,6 +3277,20 @@ static UIImage *DSIGearIcon(CGFloat size) {
     [self presentViewController:s animated:YES completion:nil];
 }
 
+/* Guide-key target sheet: the pick updates the shared target, persists it, and refreshes every
+   card's guide label. The actual app launch still goes through the daemon OPEN when the pad key
+   is pressed. */
+- (void)openAppChooser {
+    AppTargetVC *v = [[AppTargetVC alloc] init];
+    v.modalPresentationStyle = UIModalPresentationOverCurrentContext;
+    v.onPick = ^(NSString *key) {
+        gOpenTarget = key;
+        targetSave(key);
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"DsiPadUpdate" object:nil];
+    };
+    [self presentViewController:v animated:NO completion:nil];
+}
+
 - (void)refreshPills {
     [self render];
     /* One line when the card set changes: this iPad cannot be screenshotted, so when a card "did
@@ -2989,13 +3349,16 @@ static UIImage *DSIGearIcon(CGFloat size) {
     if (now - self.lastRender < 0.05) return;
     self.lastRender = now;
     /* The bottom hint is a permanent control that is not rebuilt with the cards, so it has to take
-       its colours again on a theme change */
+       its colours again on a theme change and its text again when the mirrored target changes */
     NSString *themeLabel = [RDTheme cur].label ?: @"";
     if (![self.themeBtn.titleLabel.text isEqualToString:themeLabel]) {
         [self.themeBtn setTitle:themeLabel forState:UIControlStateNormal];
         [self layoutTopBar];   /* the name got longer or shorter, so the pill resizes and the link pill
                                   gives way */
     }
+    NSString *targetName = targetDisplayName();
+    self.raHint.text = T([NSString stringWithFormat:@"PS / XBOX 键打开 %@；再按一次回到这里", targetName],
+                         [NSString stringWithFormat:@"PS / XBOX button opens %@; press again to come back", targetName]);
     self.raHint.textColor = RD_SUB;
     self.raHint.layer.borderColor = RD_LINE.CGColor;
     self.raHint.layer.backgroundColor = RD_CARD2.CGColor;
@@ -3130,6 +3493,8 @@ static UIImage *DSIGearIcon(CGFloat size) {
         /* The badge keeps just "P3": the name needs the row to its right, and "P3 实体" would eat
            the space */
         c.badge.text = [NSString stringWithFormat:@"P%d", badgeNo];
+        /* The guide label shows the shared target the phone chose, not per-card state */
+        c.guideTip.text = targetDisplayName();
         /* This line is the pad's real name passed through by Android; a familiar face that just
            came back takes its last name from gGone first */
         NSString *nm = info[@"name"];
@@ -3162,11 +3527,14 @@ static UIImage *DSIGearIcon(CGFloat size) {
             [c setButtons:[info[@"btn"] intValue]];
             [c setDpadX:[info[@"fA"] intValue] y:[info[@"fB"] intValue]];
             [c setStickX:[info[@"lx"] doubleValue] y:[info[@"ly"] doubleValue]];
+            [c setRightStickX:[info[@"rx"] doubleValue] y:[info[@"ry"] doubleValue]];
+            [c setShoulders:[info[@"btn"] intValue] l2:[info[@"l2"] doubleValue] r2:[info[@"r2"] doubleValue]];
             [c setTraffic:(info[@"bars"] ?: @[])];
         }
         [c setLatency:rtt online:online];
         NSString *kkey = ip;
         c.onForget = ^{ [self forgetDevice:kkey]; };
+        c.onGuide = ^{ [self openAppChooser]; };
         /* The ✕ on a card gets a per-device name: every card differs, and the self-tap hook has to
            reach one specific card */
         c.forget.accessibilityIdentifier = [@"forget:" stringByAppendingString:kkey];
@@ -3304,6 +3672,7 @@ int main(int argc, char *argv[]) {
     @autoreleasepool {
         gLangMode = langLoad();
         gZh = langIsZh(gLangMode);
+        gOpenTarget = targetLoad();
         return UIApplicationMain(argc, argv, nil, NSStringFromClass([AppDelegate class]));
     }
 }

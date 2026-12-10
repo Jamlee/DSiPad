@@ -171,10 +171,24 @@ def pytest_runtest_setup(item):
         item.add_marker(pytest.mark.layer(layer_for(bucket)))
 
 
+def pytest_addoption(parser):
+    """`--fail-on-skip` makes a skipped case exit non-zero.
+
+    The gate catches skips by reading the rows it writes, which works because it always reads them.
+    A plain `pytest` run (a CI step, a person at a prompt) exits 0 with "13 skipped" instead, and that
+    reads as green. Any runner that is not the gate passes this flag.
+    """
+    parser.addoption("--fail-on-skip", action="store_true", default=False,
+                     help="a skipped case becomes a failure: it verified nothing")
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     outcome = yield
     report = outcome.get_result()
+    if report.skipped and item.config.getoption("fail_on_skip"):
+        report.outcome = "failed"
+        report.longrepr = "skipped, so nothing was verified: %s" % _skip_reason(report)
     if report.when == "call":
         _write(item, report)
     elif report.when == "setup" and (report.skipped or report.failed):

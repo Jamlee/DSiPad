@@ -33,7 +33,7 @@ public class Sym extends View {
         this.color = color;
     }
 
-    /** ✕ 0 ○ 1 △ 2 □ 3；不是这四个面键返回 -1 */
+    /** ✕ 0 ○ 1 △ 2 □ 3；不是这四个面键返回 -1。 */
     public static int bitOf(String s) { return SymBits.bitOf(s); }
 
     public static boolean isFace(String s) { return SymBits.isFace(s); }

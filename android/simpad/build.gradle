@@ -9,6 +9,9 @@ plugins {
 android {
     namespace "com.jamlee.simpad"
     compileSdk 36
+    // Pinned so this machine and the CI runner install the same toolchain; a default version that
+    // drifts with AGP is a download nobody planned for and a build that fails the first time.
+    ndkVersion "28.2.13676358"
 
     defaultConfig {
         applicationId "com.jamlee.simpad"

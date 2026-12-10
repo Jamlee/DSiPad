@@ -11,7 +11,9 @@ android {
     defaultConfig {
         applicationId "com.jamlee.ds4ipad"
         minSdk 26
-        targetSdk 26
+        // Android 10. Enough to be a first-class app on the phone in the drawer, old enough that
+        // scoped storage and the background-launch limits are the only behaviour changes to carry.
+        targetSdk 29
         // Keep in sync with app/AndroidManifest.xml and test/contract.json; bump all three together.
         versionCode 12
         versionName "0.2.0-beta.1"
@@ -103,6 +105,10 @@ android {
 
     lint {
         abortOnError false
+        // The app is installed from the APK in the release page, never from Play, so Play's minimum
+        // target no longer applies. Without this the release build stops at `ExpiredTargetSdkVersion`
+        // and no signed artefact exists at all.
+        disable "ExpiredTargetSdkVersion"
     }
 }
 

@@ -12,7 +12,7 @@ Usage:
   python scripts/ipad.py ra restart [--app com.libretro.dist.RetroArch]
   python scripts/ipad.py ra stop [--app ...]
   python scripts/ipad.py log [-n 40]
-  python scripts/ipad.py tweak install [--src ios]
+  python scripts/ipad.py tweak install [--src dist/ipad/rdmfi.dylib]
 
 Exit codes: 0 done, 2 cannot reach the iPad, 3 the app did not stop in time.
 """
@@ -163,27 +163,25 @@ def cmd_log(args):
     return 0
 
 
-TWEAK_SRC = ("clang -fobjc-arc -dynamiclib -isysroot /usr/share/SDKs/iPhoneOS.sdk "
-             "-target arm64-apple-ios12.0 -framework UIKit -framework Foundation "
-             "-framework QuartzCore -framework CoreGraphics -I. -O2 -o")
-
-
 def cmd_tweak_install(args):
-    """Build rdmfi on the device and replace the signed copy, keeping a backup in /tmp/doubao."""
+    """Ship a dylib that was cross-compiled on a Mac and replace the signed copy.
+
+    Nothing compiles on the iPad: the device only receives the file, signs it at the final path and
+    keeps the previous one as /tmp/doubao/rdmfi.bak. See `docs/build.md` for the Mac command.
+    """
     src = ROOT / args.src
-    files = ["rdmfi.m", "proto.h", "rdlogic.h"]
-    must("mkdir -p /tmp/doubao/src")
-    for name in files:
-        r = subprocess.run([str(PSCP), "-batch", "-l", IPAD.get("user", "root"),
-                            "-hostkey", IPAD.get("hostkey", ""),
-                            "-pw", IPAD.get("password", ""), str(src / name),
-                            "%s:/tmp/doubao/src/" % IPAD["ip"]],
-                           capture_output=True, text=True, timeout=60)
-        if r.returncode != 0:
-            raise Unreachable("pscp %s failed: %s" % (name, (r.stdout or "") + (r.stderr or "")))
-    build = ("cd /tmp/doubao/src && %s /tmp/doubao/rdmfi.new %s"
-             % (TWEAK_SRC, " ".join(files[:1])))
-    must(build, timeout=180)
+    if not src.is_file():
+        print("no %s — cross-compile it on a Mac first (docs/build.md, iOS)" % src,
+              file=sys.stderr)
+        return 2
+    must("mkdir -p /tmp/doubao")
+    r = subprocess.run([str(PSCP), "-sftp", "-batch", "-l", IPAD.get("user", "root"),
+                        "-hostkey", IPAD.get("hostkey", ""),
+                        "-pw", IPAD.get("password", ""), str(src),
+                        "%s:/tmp/doubao/rdmfi.new" % IPAD["ip"]],
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        raise Unreachable("pscp %s failed: %s" % (src.name, (r.stdout or "") + (r.stderr or "")))
     steps = ("ldid -S /tmp/doubao/rdmfi.new && "
              "[ -f %s ] && cp %s /tmp/doubao/rdmfi.bak; "
              "cp /tmp/doubao/rdmfi.new %s && ls -l %s" % (TWEAK, TWEAK, TWEAK, TWEAK))
@@ -211,7 +209,7 @@ def main(argv):
     tw = sub.add_parser("tweak")
     tws = tw.add_subparsers(dest="tweak_cmd", required=True)
     inst = tws.add_parser("install")
-    inst.add_argument("--src", default="ios")
+    inst.add_argument("--src", default="dist/ipad/rdmfi.dylib")
     inst.set_defaults(fn=cmd_tweak_install)
 
     args = p.parse_args(argv)

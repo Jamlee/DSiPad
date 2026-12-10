@@ -32,26 +32,38 @@ def cmdline(path, *args):
         return ["cmd", "/c", p, *args]
     return [p, *args]
 
+def newest_build_tools(sdk):
+    """The newest build-tools the SDK has, so a runner and this machine can differ."""
+    root = Path(sdk) / "build-tools"
+    versions = [p for p in root.iterdir() if p.is_dir()] if root.is_dir() else []
+    if not versions:
+        return root / "30.0.3"
+
+    def num(p):
+        return [int(n) if n.isdigit() else 0 for n in p.name.split(".")]
+
+    return max(versions, key=num)
+
 ROOT = Path(__file__).resolve().parent.parent
 APK = ROOT / "out" / "DSiPad.apk"
 CFG = json.loads((ROOT / "test" / "contract.json").read_text(encoding="utf-8"))
 LOCAL = localenv.load()
 SDK = Path(LOCAL.get("sdk") or os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or "")
-BT = SDK / "build-tools" / "30.0.3"
+BT = newest_build_tools(SDK)
 
 
 @pytest.fixture(scope="module")
 def apk():
-    if not APK.exists():
-        pytest.skip("还没有 %s，先构建" % APK)
+    # A missing artefact is a red, not a skip: the only reason to run this file is to judge a package
+    # somebody is about to hand out, and "there was nothing to judge" must not read as "it passed".
+    assert APK.exists(), "还没有 %s，先构建" % APK
     return APK
 
 
 @pytest.fixture(scope="module")
 def badging(apk):
     aapt = tool(BT, "aapt")
-    if not aapt.exists():
-        pytest.skip("找不到 aapt：%s" % aapt)
+    assert aapt.exists(), "找不到 aapt：%s（sdkmanager 装一份 build-tools）" % aapt
     r = subprocess.run([aapt, "dump", "badging", apk],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     m = re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", r.stdout or "")

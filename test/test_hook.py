@@ -68,6 +68,9 @@ def test_按到了就放行():
     "把 paddev.tap 换成一份「找不到」的报告，调 Pad.tap 不带额外参数。期望：直接抛错并点名 identifier。"
     "失败会怎样：判断函数存在但没人调，等于没写——这正是这个洞原来的形状。")
 def test_pad_tap_默认把关(monkeypatch):
+    # This case is offline on purpose: the documents directory is a device fact, so it is faked
+    # here instead of letting Pad.tap resolve it over ssh (which a runner without the iPad cannot).
+    monkeypatch.setattr(paddev, "ipad_docs", lambda: "/tmp/dsi")
     monkeypatch.setattr(paddev, "tap",
                         lambda docs, ident, segment=None: {"found": 0, "landed": False})
     with pytest.raises(AssertionError) as err:

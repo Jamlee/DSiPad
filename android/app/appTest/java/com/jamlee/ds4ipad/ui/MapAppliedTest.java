@@ -38,7 +38,7 @@ public class MapAppliedTest {
     }
 
     private static boolean press(HardwarePad.Slot s, KeyEvent e, String map) {
-        return HardwarePad.onKey(s, e, 1, null, map);
+        return HardwarePad.onKey(s, e, 1, true, null, map);
     }
 
     @Test

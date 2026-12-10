@@ -81,6 +81,7 @@ public class PadMacroPressTest {
 
     @Before
     public void pointTheWireAtThisProcess() throws IOException {
+        Screen.pinChinese();
         cfg = new Cfg(ctx);
         ipWas = cfg.ip();
         portWas = cfg.port();
@@ -156,6 +157,7 @@ public class PadMacroPressTest {
     }
 
     @Test
+    @RealScreen
     @Doc("先证明注入这条通道本身是通的：点这一页自己的「退出」，页面应当关掉。"
             + "失败说明连招用例的失败与画布、与手指根数都无关，是投递压根没进这一页。")
     public void 注入到这一页自己的按钮上要能生效() throws Exception {
@@ -208,6 +210,7 @@ public class PadMacroPressTest {
     }
 
     @Test
+    @RealScreen
     @Doc("六条内置连招逐条绑到这一格的 L1+A，按住 L1 再点面键，必须在回环口收到这个包的 MTRIG 报文；"
             + "报文里的位号就是这张卡自己的位号，帧数和这条招解析出来的步数一致。"
             + "失败会怎样：界面上绑好了、肩键上也亮着计数，游戏里那一招永远不放——用户只会怀疑手柄。")

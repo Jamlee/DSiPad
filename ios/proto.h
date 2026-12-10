@@ -5,8 +5,10 @@
 
 /* Android -> iPad data port: dsipadd receives frames here, and the app's PadBus also binds it to answer probes and take FORGET */
 #define PORT_DATA 9000
-/* rdmfi frame input, and where dsipadd pushes RTT (local loopback) */
+/* rdmfi frame input for RetroArch, and where dsipadd pushes RTT (local loopback) */
 #define PORT_RDMFI 9003
+/* rdmfi frame input for PPSSPP, its own loopback port so a stuck background app cannot hold the only input port */
+#define PORT_RDMFI_PSP 9004
 /* dsipadd's mirror into the DsiPad app; theme changes from Android come in here too */
 #define PORT_APP 9009
 
@@ -30,6 +32,8 @@
 #define TOK_MTRIG "MTRIG "
 /* Android asks the iPad to bring an app to the front; the daemon handles it and does not forward it */
 #define TOK_OPEN "OPEN "
+/* Android mirrors the chosen MODE-key target (retroarch / ppsspp) to the iPad app; the card hint and guide label follow it */
+#define TOK_TARGET "TARGET "
 /* Android releases a slot: the iPad disconnects and deletes that fake pad. After moving to another P the old slot leaves through this, otherwise a ghost pad stays behind */
 #define TOK_GONE "GONE "
 /* Android asks for the current skin when it returns to the foreground; the iPad answers THEME <key>. Catches both ends up when the skin changed while the phone was in the background */

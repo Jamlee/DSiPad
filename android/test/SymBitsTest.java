@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 面键名字 → 位号。单元测试，规模 small。
  *
  * 守的是「按 ○ 出 ✕」这一类错：映射错一位不会报错，只有拿手柄的人知道自己按错了。
- * 两套写法都要认：界面自己的形状字符，和手柄报上来的拉丁字母。
+ * 只认 DS 形状字符；Xbox 那套拉丁字母（A/B/Y/X）是文字标签，不画成手绘符号。
  */
 @DisplayName("面键位号")
 @Epic("单元 · 纯计算（small）")
@@ -33,13 +33,14 @@ class SymBitsTest {
     }
 
     @Test
-    @DisplayName("拉丁字母：X O T S 与形状字符同号")
-    @Description("手柄驱动报的是 X/O/T/S，映射表里两套名字指同一颗键，不然 Xbox 手柄整列错位。")
-    void latinLetters() {
-        assertEquals(SymBits.bitOf("✕"), SymBits.bitOf("X"));
-        assertEquals(SymBits.bitOf("○"), SymBits.bitOf("O"));
-        assertEquals(SymBits.bitOf("△"), SymBits.bitOf("T"));
-        assertEquals(SymBits.bitOf("□"), SymBits.bitOf("S"));
+    @DisplayName("拉丁字母不是面键：Xbox 的 A/B/Y/X 按文字显示")
+    @Description("Xbox 面键标签是拉丁字母，不能被当成 DS 符号重画成十字；否则 X 位会显示成一个 ✕ 圈。")
+    void latinLettersAreNotFace() {
+        assertEquals(SymBits.NONE, SymBits.bitOf("X"));
+        assertEquals(SymBits.NONE, SymBits.bitOf("A"));
+        assertEquals(SymBits.NONE, SymBits.bitOf("B"));
+        assertEquals(SymBits.NONE, SymBits.bitOf("Y"));
+        assertFalse(SymBits.isFace("X"));
     }
 
     @Test
@@ -57,7 +58,7 @@ class SymBitsTest {
     @Description("设置页靠它决定画手绘符号还是写文字，判错会让肩键位置画出一个空框。")
     void isFace() {
         assertTrue(SymBits.isFace("✕"));
-        assertTrue(SymBits.isFace("S"));
+        assertFalse(SymBits.isFace("S"));
         assertFalse(SymBits.isFace("R2"));
         assertFalse(SymBits.isFace(null));
     }

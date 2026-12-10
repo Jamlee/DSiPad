@@ -72,9 +72,9 @@ public class MacroTriggerTest {
             final boolean[] flipped = {false};
             HardwarePad.Slot s = HardwarePad.create();
             /* 先按住 L1（位图第 4 位），再按这一格对应的面键：这是「肩键 + 面键」的触发顺序 */
-            HardwarePad.onKey(s, down(KeyBits.L1), port, null, com.jamlee.ds4ipad.core.KeyMap.IDENTITY);
+            HardwarePad.onKey(s, down(KeyBits.L1), port, true, null, com.jamlee.ds4ipad.core.KeyMap.IDENTITY);
             int face = bit == 0 ? KeyBits.A : (bit == 1 ? KeyBits.B : (bit == 2 ? KeyBits.Y : KeyBits.X));
-            HardwarePad.onKey(s, down(face), port, new HardwarePad.OnMacro() {
+            HardwarePad.onKey(s, down(face), port, true, new HardwarePad.OnMacro() {
                 @Override
                 public void macro(int p, int got, boolean flip) {
                     fired[0] = p;
@@ -97,14 +97,31 @@ public class MacroTriggerTest {
         MacroStore.set(ctx, port, 0, "普攻 3 段", "A@2|·|·|A@2");
         final boolean[] flipped = {false};
         HardwarePad.Slot s = HardwarePad.create();
-        HardwarePad.onKey(s, down(KeyBits.L1), port, null, com.jamlee.ds4ipad.core.KeyMap.IDENTITY);
-        HardwarePad.onKey(s, down(KeyBits.R1), port, null, com.jamlee.ds4ipad.core.KeyMap.IDENTITY);
-        HardwarePad.onKey(s, down(KeyBits.A), port, new HardwarePad.OnMacro() {
+        HardwarePad.onKey(s, down(KeyBits.L1), port, true, null, com.jamlee.ds4ipad.core.KeyMap.IDENTITY);
+        HardwarePad.onKey(s, down(KeyBits.R1), port, true, null, com.jamlee.ds4ipad.core.KeyMap.IDENTITY);
+        HardwarePad.onKey(s, down(KeyBits.A), port, true, new HardwarePad.OnMacro() {
             @Override
             public void macro(int p, int got, boolean flip) {
                 flipped[0] = flip;
             }
         }, com.jamlee.ds4ipad.core.KeyMap.IDENTITY);
         assertTrue("按住 L1+R1 出招，回调里 flip 还是 false：镜像没生效", flipped[0]);
+    }
+
+    @Test
+    @Doc("连招开关关掉时，按住 L1 再按面键：连招不吞面键，L1/L2 与面键都亮在位图里，也不回调连招。"
+            + "失败会怎样：关了开关 L1/L2 还是被连招逻辑截走，iPad 上收不到肩键。")
+    public void 连招关闭时肩键面键都转发() {
+        HardwarePad.Slot s = HardwarePad.create();
+        HardwarePad.onKey(s, down(KeyBits.L1), port, false, null,
+                com.jamlee.ds4ipad.core.KeyMap.IDENTITY);
+        HardwarePad.onKey(s, down(KeyBits.L2), port, false, null,
+                com.jamlee.ds4ipad.core.KeyMap.IDENTITY);
+        HardwarePad.onKey(s, down(KeyBits.A), port, false, null,
+                com.jamlee.ds4ipad.core.KeyMap.IDENTITY);
+
+        assertTrue("L1 位没进位图", (s.bits & (1 << 4)) != 0);
+        assertTrue("L2 位没进位图", (s.bits & (1 << 6)) != 0);
+        assertTrue("面键 ✕ 被吞了，没进位图", (s.bits & (1 << 0)) != 0);
     }
 }

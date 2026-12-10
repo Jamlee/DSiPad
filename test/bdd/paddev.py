@@ -62,7 +62,10 @@ def ssh(cmd, timeout=60):
     turned ordinary scenarios red at random. Still bounded: an iPad that drops off Wi-Fi fails
     with a named reason instead of hanging the run. Callers that need longer pass their own.
     """
-    r = subprocess.run([PLINK, "-ssh", "-hostkey", IPAD["hostkey"], "-pw", IPAD["password"],
+    if not IPAD.get("ip") or not IPAD.get("hostkey"):
+        pytest.fail("AGENTS.local.md 里没有 ipad.ip / ipad.hostkey：这台机器连不到 iPad"
+                    "（不是产品缺陷，也不是本机该跑的用例）")
+    r = subprocess.run([PLINK, "-ssh", "-hostkey", IPAD["hostkey"], "-pw", IPAD.get("password", ""),
                         "-batch", "root@" + IPAD["ip"], cmd],
                        capture_output=True, text=True, encoding="utf-8", errors="replace",
                        timeout=timeout)

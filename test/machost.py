@@ -9,6 +9,7 @@ reason a reader can act on — never a hang, never a pass.
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import localenv
@@ -23,6 +24,15 @@ SCP = shutil.which("scp") or r"C:\Windows\System32\OpenSSH\scp.exe"
 
 class Absent(RuntimeError):
     """The Mac cannot be used right now. Callers record a skip that names this reason."""
+
+
+def local():
+    """True when the suite already runs on the Mac — a macOS runner has no `mac.host`.
+
+    The credentials exist to reach a Mac from Windows. On Darwin there is nothing to reach, and the
+    same commands run in a shell here.
+    """
+    return sys.platform == "darwin" and not MAC.get("host")
 
 
 def key():
@@ -44,6 +54,8 @@ def clean(text):
 
 
 def ssh(cmd, timeout=120):
+    if local():
+        return _run(["/bin/bash", "-lc", cmd], timeout)
     if not MAC.get("host"):
         raise Absent("AGENTS.local.md has no mac.host")
     port = MAC.get("port", 22)
@@ -58,21 +70,45 @@ def ssh(cmd, timeout=120):
                  "-l", user, "-pw", MAC.get("password", ""), MAC["host"], cmd], timeout)
 
 
-def push(local, remote, timeout=180):
+def push(local_path, remote, timeout=180):
+    if local():
+        try:
+            shutil.copyfile(str(local_path), remote)
+        except OSError as e:
+            return 1, str(e)
+        return 0, ""
     port = MAC.get("port", 22)
     user = MAC.get("user", "jamlee")
     if key():
         return _run([SCP, "-i", key(), "-P", port, "-o", "BatchMode=yes",
                      "-o", "StrictHostKeyChecking=accept-new",
-                     str(local), "%s@%s:%s" % (user, MAC["host"], remote)], timeout)
+                     str(local_path), "%s@%s:%s" % (user, MAC["host"], remote)], timeout)
     return _run([PSCP, "-ssh", "-batch", "-P", port, "-hostkey", MAC.get("hostkey", ""),
                  "-l", user, "-pw", MAC.get("password", ""),
-                 str(local), "%s@%s:%s" % (user, MAC["host"], remote)], timeout)
+                 str(local_path), "%s@%s:%s" % (user, MAC["host"], remote)], timeout)
+
+
+def pull(remote, local_path, timeout=180):
+    if local():
+        try:
+            shutil.copyfile(remote, str(local_path))
+        except OSError as e:
+            return 1, str(e)
+        return 0, ""
+    port = MAC.get("port", 22)
+    user = MAC.get("user", "jamlee")
+    if key():
+        return _run([SCP, "-i", key(), "-P", port, "-o", "BatchMode=yes",
+                     "-o", "StrictHostKeyChecking=accept-new",
+                     "%s@%s:%s" % (user, MAC["host"], remote), str(local_path)], timeout)
+    return _run([PSCP, "-ssh", "-batch", "-P", port, "-hostkey", MAC.get("hostkey", ""),
+                 "-l", user, "-pw", MAC.get("password", ""),
+                 "%s@%s:%s" % (user, MAC["host"], remote), str(local_path)], timeout)
 
 
 def require():
     """Prove the Mac answers before a suite spends a minute discovering it does not."""
     rc, out = ssh("uname -s", timeout=25)
     if rc != 0 or "Darwin" not in out:
-        raise Absent("Mac %s:%s does not answer (ssh tunnel down?): %s"
-                     % (MAC.get("host", "?"), MAC.get("port", 22), clean(out).strip()[-160:]))
+        where = "this machine" if local() else "%s:%s" % (MAC.get("host", "?"), MAC.get("port", 22))
+        raise Absent("Mac %s does not answer: %s" % (where, clean(out).strip()[-160:]))

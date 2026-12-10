@@ -1,6 +1,5 @@
 # build output
 /out/
-android/native/out/
 *.apk
 *.apk.idsig
 *.class
@@ -21,7 +20,7 @@ android/local.properties
 
 # stray device dumps
 *.dylib
-*.dylib.v4.bak
+*.bak
 
 # release artifacts (generated)
 dist/

@@ -1,9 +1,13 @@
 package com.jamlee.ds4ipad.ui;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.os.SystemClock;
+
+import com.jamlee.ds4ipad.Cfg;
+import com.jamlee.ds4ipad.L;
 
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -28,8 +32,41 @@ final class Screen {
         return UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
     }
 
+    /**
+     * Pin the app's own wording to Chinese before a page opens.
+     *
+     * <p>The setting starts at {@code auto}, which follows the device locale, and a CI tablet
+     * boots in English: every case that reads the app's Chinese text then fails on a device that
+     * is perfectly healthy. This writes exactly what the settings page writes, and every activity
+     * re-reads it in {@code onCreate}, so the page that follows is Chinese wherever it runs.
+     */
+    static void pinChinese() {
+        Context c = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        new Cfg(c).setLang(L.ZH);
+    }
+
+    /**
+     * Put the device back in its natural orientation before a page opens.
+     *
+     * <p>Rotation is device state, not page state: the cases that ask for landscape leave the
+     * tablet turned, and on a headless emulator that outlives the activity - every later case then
+     * reads a portrait layout squeezed into 320x640 and reports the text as missing. Doing it here
+     * rather than in a tearDown covers a case that failed before its own cleanup ran.
+     */
+    static void faceUp() {
+        UiDevice d = device();
+        try {
+            d.setOrientationNatural();
+            d.unfreezeRotation();
+        } catch (android.os.RemoteException e) {
+            throw new AssertionError("设备转不回竖屏，后面每一条用例的布局都不可信：" + e);
+        }
+    }
+
     /** 直接用 Intent 起页面，绕开首页点进去的路径 —— 少一次"前置界面没渲染好"的抖动。 */
     static <A extends Activity> ActivityScenario<A> open(Class<A> cls, Object... extras) {
+        pinChinese();
+        faceUp();
         Intent i = new Intent(InstrumentationRegistry.getInstrumentation().getTargetContext(), cls);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         for (int k = 0; k + 1 < extras.length; k += 2) {
@@ -39,8 +76,28 @@ final class Screen {
             else i.putExtra(key, String.valueOf(val));
         }
         ActivityScenario<A> s = ActivityScenario.launch(i);
-        SystemClock.sleep(600);
+        /* 上一条用例刚把进程收掉时，新的一次 launch 偶尔落在旧的收尾里：Activity 建了又立刻销毁，
+           屏幕上只剩桌面，之后每个 mustSeeText 都在读 Launcher。判据用 RESUMED，不用固定 sleep ——
+           这条在 api33 上让「换位号后卡片上的字跟着改」红了两次（2026-12-10）。 */
+        if (!resumed(s, 5000)) {
+            s.close();
+            SystemClock.sleep(500);
+            s = ActivityScenario.launch(i);
+            resumed(s, 5000);
+        }
+        SystemClock.sleep(400);
+        closeOldTargetDialog();
+        dismissAnrDialog();
         return s;
+    }
+
+    private static boolean resumed(ActivityScenario<?> sc, long timeoutMs) {
+        long end = SystemClock.uptimeMillis() + timeoutMs;
+        while (SystemClock.uptimeMillis() < end) {
+            if (sc.getState() == androidx.lifecycle.Lifecycle.State.RESUMED) return true;
+            SystemClock.sleep(100);
+        }
+        return sc.getState() == androidx.lifecycle.Lifecycle.State.RESUMED;
     }
 
     /**
@@ -51,16 +108,68 @@ final class Screen {
      * 真机上这个开关早就开着，所以这段只在干净机器上命中。
      */
     static void dismissFirstRunTip() {
-        if (device().findObject(By.text("需要打开无障碍")) == null
-                && device().findObject(By.text("Accessibility needed")) == null) {
-            return;
-        }
+        /* 认按钮，不认标题：这个框的标题是「DSiPad」，正文是一整段说明，两样都不会是
+           「需要打开无障碍」——照标题找等于永远找不到。整个界面里只有这一处有「稍后」。 */
         UiObject2 later = device().findObject(By.text("稍后"));
         if (later == null) later = device().findObject(By.text("Later"));
         if (later != null) {
             later.click();
             SystemClock.sleep(300);
         }
+    }
+
+    /** 等这一页真的拿到窗口焦点再往里注手指。
+     *
+     * <p>转屏刚落下那几帧，窗口还没接手触摸，`sendPointerSync` 会被窗口管理器当成「不是我们的」
+     * 扔掉并抛 IllegalArgumentException——报出来是注入失败，看起来像这一页坏了。 */
+    static void awaitWindowFocus(ActivityScenario<?> sc, long timeoutMs) {
+        long end = SystemClock.uptimeMillis() + timeoutMs;
+        final boolean[] got = new boolean[1];
+        while (SystemClock.uptimeMillis() < end) {
+            sc.onActivity(a -> got[0] = a.getWindow().getDecorView().hasWindowFocus());
+            if (got[0]) return;
+            SystemClock.sleep(150);
+        }
+        throw new AssertionError("这一页 " + timeoutMs + "ms 内没拿到窗口焦点，"
+                + "这时候注入的手指会被窗口管理器丢掉，按不出东西说明不了任何事");
+    }
+
+    /**
+     * 关掉系统替 App 弹的「This app was built for an older version of Android」。
+     *
+     * <p>App 的 targetSdk 是 26，API 34 起第一次启动就会压这一层，标题是 App 名、正文是一段说明，
+     * 按标题找不到，框留在上面，之后每条用例读到的都是它。它只跟设备有关，跟被测页面无关，
+     * 所以开页面时就可以先点掉；「需要打开无障碍」那条是 App 自己的提示，有的用例要看到它，
+     * 不能顺手一起关。
+     */
+    static void closeOldTargetDialog() {
+        for (int i = 0; i < 2; i++) {
+            if (device().findObject(By.textContains("built for an older version")) == null) return;
+            UiObject2 ok = device().findObject(By.text("OK"));
+            if (ok == null) ok = device().findObject(By.text("好"));
+            if (ok == null) return;
+            ok.click();
+            SystemClock.sleep(300);
+        }
+    }
+
+    /**
+     * 「Pixel Launcher isn't responding」这类系统框。
+     *
+     * <p>软件 GPU 的模拟器上，被测 App 之外的进程会安静好几十秒，系统就把 ANR 框摆到最前面，
+     * 之后每条用例读到的都是它——而 `hide_error_dialogs` 在新一点的镜像上不一定生效（见
+     * `.github/workflows/test.yml`）。点「Wait」让它自己过去：这里判的是被测页面，不是启动器。
+     */
+    static void dismissAnrDialog() {
+        UiObject2 box = device().findObject(By.textContains("isn't responding"));
+        if (box == null) box = device().findObject(By.textContains("无响应"));
+        if (box == null) return;
+        UiObject2 wait = device().findObject(By.text("Wait"));
+        if (wait == null) wait = device().findObject(By.text("等待"));
+        if (wait == null) wait = device().findObject(By.res("android:id/aerr_wait"));
+        if (wait == null) return;
+        wait.click();
+        SystemClock.sleep(500);
     }
 
     /**
@@ -146,7 +255,32 @@ final class Screen {
     /** 同上，但等多久由调用方定：刚进一个冷启动的页面时 6 秒偶尔不够。 */
     static void mustSeeText(String prefix, long timeoutMs) {
         dismissFirstRunTip();
-        assertNotNull("界面上找不到「" + prefix + "」", findText(prefix, timeoutMs));
+        closeOldTargetDialog();
+        dismissAnrDialog();
+        UiObject2 o = findText(prefix, timeoutMs);
+        /* 「找不到」自己被查过一百次了，能救人的是当时屏幕上到底是什么：树里只有一行背景、
+           还是整棵都在只是换了语言，看这一眼就分得清。 */
+        assertNotNull("界面上找不到「" + prefix + "」；此刻的界面树：" + tree(), o);
+    }
+
+    /** 当前窗口上所有带字的节点，按出现顺序拼成一行：报错里带得动，也一眼看得出停在哪一页。 */
+    private static String tree() {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try {
+            device().dumpWindowHierarchy(out);
+        } catch (java.io.IOException e) {
+            return "(dump 失败：" + e + ")";
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("text=\"([^\"]*)\"[^>]*resource-id=\"([^\"]*)\"")
+                .matcher(out.toString());
+        StringBuilder b = new StringBuilder();
+        while (m.find()) {
+            if (m.group(1).isEmpty()) continue;
+            if (b.length() > 0) b.append(" | ");
+            b.append(m.group(1)).append(" <").append(m.group(2)).append(">");
+        }
+        return b.length() == 0 ? "(界面上没有一个带字的节点)" : b.toString();
     }
 
     /**

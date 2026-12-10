@@ -29,6 +29,7 @@ import org.junit.runner.RunWith;
  */
 @RunWith(AndroidJUnit4.class)
 @LargeTest
+@RealScreen
 public class VirtualPadTest {
 
     private ActivityScenario<?> sc;
@@ -46,6 +47,7 @@ public class VirtualPadTest {
             + "哪天被人顺手删了，这里会立刻红，而不是等到有人躺床上玩的时候才发现按键错位。")
     public void 屏幕手柄是横屏() {
         sc = Screen.open(VirtualPadActivity.class, "port", 0);
+        Screen.awaitWindowFocus(sc, 10000);
         UiDevice d = Screen.device();
         assertTrue("宽 " + d.getDisplayWidth() + " 高 " + d.getDisplayHeight() + "，不是横屏",
                 d.getDisplayWidth() > d.getDisplayHeight());
@@ -76,6 +78,7 @@ public class VirtualPadTest {
             + "而这种问题在真机上比崩还难查，因为没有任何报错。")
     public void 按住面键画面变亮() {
         sc = Screen.open(VirtualPadActivity.class, "port", 0);
+        Screen.awaitWindowFocus(sc, 10000);
         UiDevice d = Screen.device();
         int w = d.getDisplayWidth(), h = d.getDisplayHeight();
         int x = (int) (w * 0.825f + h * 0.180f);
@@ -91,6 +94,7 @@ public class VirtualPadTest {
     }
 
     @Test
+    @RealScreen
     @Doc("推左摇杆时摇杆帽要跟着手指走。做法是从摇杆原位按下，不动，再往右挪 10% 屏宽，然后截图比对。"
             + "它证明两件事：左侧那块操控区真的接管了触摸（而不是被上层某个透明层吃掉），"
             + "以及摇杆帽的绘制位置是跟着触点算的、不是画死在原位。"
@@ -98,6 +102,7 @@ public class VirtualPadTest {
             + "而不是整个 Canvas 的触摸都坏了——这正是把两条分开写的意义。")
     public void 推摇杆摇杆帽跟着走() {
         sc = Screen.open(VirtualPadActivity.class, "port", 0);
+        Screen.awaitWindowFocus(sc, 10000);
         UiDevice d = Screen.device();
         int w = d.getDisplayWidth(), h = d.getDisplayHeight();
         int x = (int) (w * 0.180f), y = (int) (h * 0.52f);

@@ -76,6 +76,9 @@ FEATURES = {
 PACKAGES = {
     "app-debug.apk": "com.jamlee.ds4ipad",
     "app-debug-androidTest.apk": "com.jamlee.ds4ipad.test",
+    # the release artefact: `dist/v<version>/DSiPad.apk`, installed by `scripts/install.py`
+    "DSiPad.apk": "com.jamlee.ds4ipad",
+    "app-release.apk": "com.jamlee.ds4ipad",
 }
 
 

@@ -118,13 +118,32 @@ def pack():
     return tmp
 
 
+def simulator():
+    """`mac.simulator` if configured, otherwise the first iPad this machine has installed.
+
+    The name is not a constant: an Xcode upgrade retires old device types, and a runner is a fresh
+    image every time. Asking `simctl` costs a second and cannot go stale.
+    """
+    named = machost.MAC.get("simulator")
+    if named:
+        return named
+    rc, out = machost.ssh("xcrun simctl list devices available", timeout=120)
+    if rc != 0:
+        raise machost.Absent("simctl will not list devices: %s" % machost.clean(out)[-200:])
+    for line in out.splitlines():
+        m = re.search(r"^\s+(iPad[^()]*)\([0-9A-F-]{36}\)", line)
+        if m:
+            return m.group(1).strip()
+    raise machost.Absent("no iPad simulator is installed on this machine")
+
+
 def install_and_run():
     """Copy the tree over, then build and test. Returns (output, seconds)."""
     archive = pack()
     rc, out = machost.push(archive, "/tmp/dsipad-ui.zip")
     if rc != 0:
         raise machost.Absent("cannot copy the ios tree to the Mac: %s" % machost.clean(out)[-200:])
-    sim = machost.MAC.get("simulator") or "iPad (8th generation)"
+    sim = simulator()
     script = ("rm -rf ~/%s && mkdir -p ~/%s/ios && cd ~/%s/ios && unzip -q /tmp/dsipad-ui.zip && "
               "xcodebuild test -project DsiPad.xcodeproj -scheme DsiPad "
               "-destination 'platform=iOS Simulator,name=%s' -derivedDataPath ~/%s/dd 2>&1"
@@ -178,9 +197,6 @@ def parse(output):
 def main():
     # 环境不在就拒绝：不写任何记录，直接 exit 2，让门禁把它当红。写一行 skipped 只会把同一件
     # 事换个名字塞进报告，读的人还得再判断一次它算不算通过。
-    if not machost.MAC.get("host"):
-        print("AGENTS.local.md has no mac.host: XCUITest needs Xcode on the Mac")
-        return 2
     try:
         machost.require()
         rc, ver = machost.ssh("xcodebuild -version | head -1", timeout=60)

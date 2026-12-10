@@ -3,6 +3,7 @@
 #
 #   --level pre-commit   ~40-60s  静态检查 + 单元（JVM）+ 契约 + 环回              （提交前跑）
 #   --level pre-push     ~7min   再加整包构建（dex/aapt/签名）+ iPad 纯 C + 手机侧行为（AVD）+ iPad 界面 XCUITest（要 Mac）  （推之前跑）
+#                              只用一台可 root 的 AVD 与 macOS，不碰插着的真机；没有 macOS 就略过 iPad 那两段并写明
 #   --level pre-release  ~25min  再加产物校验、模拟器、真机场景、归档  （打 tag 前跑）
 #
 # pre-release 不是 git 的钩子名，是本项目给「发版前」这一档起的名字。
@@ -14,6 +15,12 @@
 # 环境不在场不是测试结果，没跑过的东西也不会出现在 merged.json 里。这一档确实不要某一段时，
 # 用 --skip-build / --skip-device / --skip-ipad-ui / --skip-emulator / --skip-archive 明说，
 # 那几段根本不进清单。
+#
+# 唯一的例外是没有 macOS 的机器。pre-push 只用 lab 那台 AVD（adb 走 LAN，不是本机的 emulator），
+# 不接真机，iPad 那两段（dslogic.h 的
+# 纯 C 与 XCUITest）都要一台 Mac 才跑得动；缺 Mac 时它们被点名略过并记在这里，其余照跑 ——
+# 一台只有 AVD 的机器仍该交得出手机侧的结论，不该因为够不到 Mac 就一条都不跑。要强制这一段，
+# 把 mac.host 配上，或直接跑 --level pre-release。
 
 import json
 import os
@@ -65,6 +72,12 @@ t_start = time.time()
 # ceiling on waiting, not a budget: the slowest real run is 198 s (thirteen BDD scenarios on an AVD).
 SUITE_TIMEOUT = 180
 BDD_TIMEOUT = 600
+
+# How many `unit` cases the Mac contributes: `test_ipad_small.py` compiles `ios/DsiPad/dslogic.h`
+# with clang and runs the decisions on the Mac. Without a Mac they are not there to count, so the
+# floor for this level drops by the same number instead of going red for a machine we do not have.
+IPAD_LOGIC_CASES = 10
+mac_ready = None            # None until the level that needs a Mac asks; True/False after
 
 # A case that disappears has to be a deliberate act. The gate compares each layer's count with the
 # floor below, so deleting one turns the run red until the floor is edited in the same commit.
@@ -250,13 +263,16 @@ def probe(kind):
                     "装 LLVM（scoop install llvm），或改 test/test_fakeipad.py 的 CLANG_CANDIDATES")
         return None
     if kind == "avd":
-        dev = handset_for()
+        dev = handset_for(avd_only=True)
         if not dev:
-            return ("没有在线的 Android 设备", "启动本机 AVD，或插一台真机并 adb connect")
+            return ("adb 里没有在线的 AVD（gate 不接真机）",
+                    "起 lab 那台：python test\\emutray.py start <name> --wait"
+                    "（名字与地址见 AGENTS.local.md）")
         import device_ui
         if not device_ui.is_avd(device_ui.sdk_dir(), dev):
             return ("手机侧行为要一台可 root 的 AVD，现在只有 %s" % dev,
-                    "启动本机 AVD（python test\\uipad.py prep 给它 root 与 /dev/uinput）")
+                    "起 lab 那台（python test\\emutray.py start <name> --wait）；"
+                    "本机的 emulator 不要用，它和 lab 抢同一份 userdata")
         return None
     if kind in ("mac", "xcode"):
         import machost
@@ -288,12 +304,37 @@ def probe(kind):
     raise AssertionError("unknown dependency %r" % kind)
 
 
+def ask_mac():
+    """Is there a Mac this run can compile and drive the iPad build on?
+
+    Two ways in: this machine is the Mac (Darwin, no `mac.host`), or `mac.host` answers over ssh.
+    Absent is not a failure at pre-push — the two iPad sections are named as skipped and the rest of
+    the level runs, because a machine with only an AVD still owes an answer about the phone. A Mac
+    that answers without Xcode stays an exit 2 in require_env(): that is a broken setup, not a
+    machine that is not there.
+    """
+    global mac_ready, skip_ipad_ui
+    if mac_ready is not None:
+        return mac_ready
+    import machost
+    try:
+        machost.require()
+        mac_ready = True
+    except machost.Absent as e:
+        mac_ready = False
+        skip_ipad_ui = True
+        print("   iPad 段略过：这台机器够不到 macOS（%s）" % str(e)[:140])
+        print("     iPad 纯逻辑与 XCUITest 都要一台 Mac；要跑就把 AGENTS.local.md 的 mac.host 配上。")
+    return mac_ready
+
+
 def require_env():
     """Ask every dependency this level needs, once, before the first case runs.
 
     Missing means refuse (exit 2): the run never starts, so nothing is recorded as skipped and no
     green line can describe a layer that was never exercised. `--skip-*` removes a section from
-    the list instead of pretending it passed.
+    the list instead of pretending it passed. The one exception is a machine with no Mac: see
+    `ask_mac()`.
     """
     need = ["python"]
     if not skip_build:
@@ -303,8 +344,13 @@ def require_env():
     # the same mistake as recording a skip.
     if not skip_build and level != "pre-commit" and not skip_device:
         need += ["avd"]
-    if not skip_build and level != "pre-commit" and not skip_ipad_ui:
-        need += ["mac", "xcode"]
+    # No Mac is not a missing dependency: ask once, up front, and take the two iPad sections out of
+    # this run if the answer is no. This happens even under --skip-build, because the layers this
+    # level owes are decided here and not by a later step.
+    if level != "pre-commit" and not skip_ipad_ui:
+        ask_mac()
+    if not skip_build and level != "pre-commit" and not skip_ipad_ui and mac_ready:
+        need += ["xcode"]
     if level == "pre-release" and not skip_device:
         need += ["real"]
     if level == "pre-release" and not skip_emulator:
@@ -361,16 +407,20 @@ def suite(*target, env=None, timeout=SUITE_TIMEOUT):
                            "要么让 require_env() 拒掉这一轮，要么让它真跑" % (level, skipped))
 
 
-def handset_for(real=False):
+def handset_for(real=False, avd_only=False):
     """Serial of the machine the phone-side cases should drive, or "" when adb has none.
 
-    Order is the project's: `ANDROID_SERIAL`, a local AVD, the handset. That order is about cost —
-    an AVD resets in a minute and answers `adb root`, while the handset's install path is a person
-    tapping a ROM screen — not about which one is more real.
+    Order: `ANDROID_SERIAL`, then the handset. A local AVD is never picked up on its own: it shares
+    one userdata with the lab's Android10, and its image has a different status bar, so a green there
+    says nothing about either the lab or the phone. The AVD gate names its device through
+    `emulator.url` and pins `ANDROID_SERIAL` to it, which is the only way an AVD gets here.
 
     `real=True` drops every emulator. The scan and the cross-machine scenarios fire UDP on the
     phone's own interface; an emulator sits behind a NAT that carries unicast to the LAN but drops
     the broadcast a freshly started end depends on, so a red there blames the code for the network.
+
+    `avd_only=True` is the reverse: the local gate never touches a plugged phone, so a phone is not
+    a substitute for the AVD this level asked for.
     """
     try:
         import device_ui
@@ -381,10 +431,11 @@ def handset_for(real=False):
         want = (os.environ.get("ANDROID_SERIAL") or "").strip()
         if want in devs and not (real and device_ui.is_avd(sdk, want)):
             return want
-        if not real:
+        if avd_only:
             for d in devs:
                 if device_ui.is_avd(sdk, d):
                     return d
+            return ""
         for d in devs:
             if not device_ui.is_avd(sdk, d):
                 return d
@@ -423,8 +474,8 @@ def emulator_label():
     """AVD name plus API level for the run metadata, or "none".
 
     Read-only: never starts a device just to fill a label in. The API level is part of the label
-    because the same suite is run against 26 / 27 / 28 / 29 / 30, and a report that only says
-    "Android11" cannot be compared with the one before it.
+    because the same suite runs against several AVDs; a report that only names the device cannot
+    be compared across runs.
     """
     try:
         import emutray
@@ -555,10 +606,14 @@ def print_layers():
         # Name only what this level really did not run. The iPad UI layer moved into pre-push, so a
         # fixed sentence that still lists it would tell the reader the opposite of what happened.
         absent = ["手机界面（instrumented）", "真机 E2E"]
-        if level == "pre-commit":
+        if level == "pre-commit" or mac_ready is False:
             absent.insert(0, "iPad 界面")
         print("   本阶段未执行：%s —— 更高档位才跑，所以「0 失败」只代表上面这几层"
               % " · ".join(absent))
+        if mac_ready is False:
+            print("   缺 Mac：iPad 纯逻辑（%d 条）与 XCUITest 这一轮没有跑，也不算通过。"
+                  % IPAD_LOGIC_CASES)
+            print("       unit 下限是 JVM 那批的，不减：缺的这十条本来就不在下限里。")
 
 
 def environment():
@@ -667,7 +722,7 @@ if not skip_build:
         run("编译 · 单测 · 打包（一次调用）：JUnit 5 / APK / androidTest 进编译器", _unit_cases)
     # The iPad's pure logic is compiled and run on the Mac, so it belongs to the level that already
     # needs a Mac (pre-push). pre-commit promises "everything here runs on this machine".
-    if level != "pre-commit":
+    if level != "pre-commit" and ask_mac():
         run("iPad 纯逻辑（small）：下标 / 探针字段 / 语言 / 收件人",
             lambda: suite("test_ipad_small.py"))
 
@@ -692,8 +747,8 @@ if level != "pre-commit" and not skip_build:
     # 放在 pre-push 而不是 pre-release，因为在这条线以前，「交给别人」这一档只编到 APK，
     # 而两个真实的缺陷都落在手机侧：映射表按位号存、连招只量了 P4 —— 两个都在没有任何设备
     # 参与时全绿。
-    head("手机侧行为（AVD 优先）")
-    dev = handset_for()                     # require_env() 已经确认这台机器在场
+    head("手机侧行为（AVD）")
+    dev = handset_for(avd_only=True)        # require_env() 已经确认这台 AVD 在场，真机不算
     run("映射与连招（small）：四个槽位各一张表，六条内置招各占一格",
         lambda s=dev: suite("-m", "avd and not bench", "bdd", timeout=BDD_TIMEOUT,
                             env={"ANDROID_SERIAL": s}))
@@ -721,8 +776,12 @@ if level != "pre-commit" and not skip_build:
         if r.returncode != 0:
             raise RuntimeError("not every iPad UI case passed")
 
-    if not skip_ipad_ui:
+    if "--skip-ipad-ui" in args:
+        print("   UI · iPad 屏幕：这一轮不跑（--skip-ipad-ui）")
+    elif ask_mac():
         run("UI · iPad 屏幕（medium）：齿轮开设置页 / 主题页列出全部主题", ipad_ui)
+    else:
+        print("   UI · iPad 屏幕：这一轮不跑（没有 macOS）")
 
 # 4) 产物校验 + 真机 + 归档
 if level == "pre-release":

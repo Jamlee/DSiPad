@@ -7,7 +7,11 @@
     },
     "RDMFI": {
       "value": 9003,
-      "who": "rdmfi frame input, and where dsipadd pushes RTT (local loopback)"
+      "who": "rdmfi frame input for RetroArch, and where dsipadd pushes RTT (local loopback)"
+    },
+    "RDMFI_PSP": {
+      "value": 9004,
+      "who": "rdmfi frame input for PPSSPP, its own loopback port so a stuck background app cannot hold the only input port"
     },
     "APP": {
       "value": 9009,
@@ -54,6 +58,10 @@
     "OPEN": {
       "value": "OPEN ",
       "who": "Android asks the iPad to bring an app to the front; the daemon handles it and does not forward it"
+    },
+    "TARGET": {
+      "value": "TARGET ",
+      "who": "Android mirrors the chosen MODE-key target (retroarch / ppsspp) to the iPad app; the card hint and guide label follow it"
     },
     "GONE": {
       "value": "GONE ",

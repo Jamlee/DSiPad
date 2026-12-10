@@ -1,9 +1,16 @@
 // Gradle owns every Android build: JVM unit tests, the debug APK, and the device (androidTest) suite.
-// Mirrors come first because plain Maven Central is not reachable from every network this repo is built on.
+//
+// Mirrors first, because plain Maven Central is not reachable from every network this repo is built
+// on. A machine that reaches Google directly sets DSIPAD_NO_MIRROR=1 and skips them: the aliyun
+// mirror answers 502 often enough that two CI jobs died on it in one run, and a mirror must never be
+// the only way to get a dependency.
 pluginManagement {
+    def useMirror = System.getenv("DSIPAD_NO_MIRROR") == null
     repositories {
-        maven { url "https://maven.aliyun.com/repository/google" }
-        maven { url "https://maven.aliyun.com/repository/public" }
+        if (useMirror) {
+            maven { url "https://maven.aliyun.com/repository/google" }
+            maven { url "https://maven.aliyun.com/repository/public" }
+        }
         google()
         mavenCentral()
         gradlePluginPortal()
@@ -11,10 +18,13 @@ pluginManagement {
 }
 
 dependencyResolutionManagement {
+    def useMirror = System.getenv("DSIPAD_NO_MIRROR") == null
     repositoriesMode = RepositoriesMode.PREFER_SETTINGS
     repositories {
-        maven { url "https://maven.aliyun.com/repository/google" }
-        maven { url "https://maven.aliyun.com/repository/public" }
+        if (useMirror) {
+            maven { url "https://maven.aliyun.com/repository/google" }
+            maven { url "https://maven.aliyun.com/repository/public" }
+        }
         google()
         mavenCentral()
     }
@@ -27,4 +37,10 @@ include ":app"
 include ":adbkeep"
 // Also not part of the product, and deliberately a separate package: four kernel-level pads for
 // testing controller behaviour. Ships nothing to DSiPad and DSiPad ships nothing to it.
-include ":simpad"
+//
+// Kept off CI on purpose. Its native code needs the NDK and it drives /dev/uinput through a rooted
+// AVD, and the runner's 320x640 screen answers every layout question wrong: the same reason the
+// canvas cases carry @RealScreen. The controller cases run on this desk.
+if (System.getenv("CI") == null) {
+    include ":simpad"
+}

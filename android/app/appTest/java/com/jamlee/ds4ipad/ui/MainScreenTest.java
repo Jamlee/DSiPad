@@ -86,7 +86,7 @@ public class MainScreenTest {
             add.click();
             SystemClock.sleep(1000);
         }
-        List<UiObject2> before = portChips();
+        List<UiObject2> before = awaitPortChips(8000);
         assertFalse("首页上一个位号按钮都没有，卡片没画出来", before.isEmpty());
         String from = chipTexts(before).get(0);
         String to = "P3".equals(from) ? "P4" : "P3";
@@ -141,6 +141,22 @@ public class MainScreenTest {
     private static List<UiObject2> portChips() {
         List<UiObject2> l = Screen.device().findObjects(By.text(Pattern.compile("^P[1-4]$")));
         return l == null ? new ArrayList<UiObject2>() : l;
+    }
+
+    /**
+     * 等位号按钮出现，最多 timeoutMs。
+     *
+     * <p>备一张卡片是「点一下 + 界面重排」，固定 sleep 在慢机上就是抢跑：卡片还在排，这里已经数到
+     * 零个按钮，报出来是「卡片没画出来」，而它其实只是还没画完。
+     */
+    private static List<UiObject2> awaitPortChips(long timeoutMs) {
+        long end = SystemClock.uptimeMillis() + timeoutMs;
+        List<UiObject2> l = portChips();
+        while (l.isEmpty() && SystemClock.uptimeMillis() < end) {
+            SystemClock.sleep(200);
+            l = portChips();
+        }
+        return l;
     }
 
     @Test
@@ -253,6 +269,7 @@ public class MainScreenTest {
     private void awaitListReady() {
         /* 刚装完包的机器上首页一起来就压一层「需要打开无障碍」的对话框（卸载重装会把无障碍授权一起清掉），
            整棵可见树只剩它自己，列表自然读不到；不点掉这条会报成「列表没画出来」。 */
+        Screen.closeOldTargetDialog();
         Screen.dismissFirstRunTip();
         /* 判据看视图本身，不看文字：列表里有一张卡时「还没有手柄」不出现，接的是屏幕手柄时
            「实体手柄」也不出现——按文字判会在「只剩一张虚拟手柄卡」的机器上误报没画出来。 */

@@ -60,6 +60,10 @@ public class MapActivity extends Activity {
     private String macroPickXy = "";
     private LinearLayout pickList;
     private View wipeBtn;
+    /** 连招总开关：关掉后 L1/R1/L2/R2/L3/R3 作为普通按键转给 iPad，不触发连招 */
+    private TextView comboToggle;
+    /** 开关底下的提示语：开 / 关两套说法 */
+    private TextView comboHint;
     private final Handler ticker = new Handler(Looper.getMainLooper());
     private final TextView[] mName = new TextView[MacroStore.N];
     private final TextView[] mSeq = new TextView[MacroStore.N];
@@ -711,14 +715,22 @@ public class MapActivity extends Activity {
 
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.TOP);
+        head.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView hint = Ui.label(this,
-                L.s("按住 L1 再点面键，就写进那一格；按住 R1 改成朝右打。",
-                        "Hold L1 and tap a face button to fill that slot; hold R1 to fire right."),
-                12, Ui.SUB, false);
-        hint.setLineSpacing(Ui.dp(this, 3), 1f);
-        head.addView(hint, new LinearLayout.LayoutParams(0,
+        comboToggle = Ui.label(this, "", 13, Ui.ACCENT_INK, true);
+        comboHint = Ui.label(this, "", 12, Ui.SUB, false);
+        comboHint.setLineSpacing(Ui.dp(this, 3), 1f);
+        /* both views must exist before refreshComboToggle sets their text */
+        refreshComboToggle();
+        comboToggle.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                cfg.setCombo(!cfg.combo());
+                refreshComboToggle();
+                refreshMacroRows();
+                reportSoon(false);
+            }
+        });
+        head.addView(comboToggle, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         /* 整页归零：换角色、换游戏时不想一条条点“改” */
@@ -733,6 +745,7 @@ public class MapActivity extends Activity {
         head.addView(wipe);
         wipeBtn = wipe;
         box.addView(head);
+        box.addView(comboHint);
 
         ScrollView sc = new ScrollView(this);
         sc.setVerticalScrollBarEnabled(false);
@@ -807,12 +820,29 @@ public class MapActivity extends Activity {
         return card;
     }
 
+    private void refreshComboToggle() {
+        boolean on = cfg.combo();
+        comboToggle.setText(L.s(on ? "连招：开" : "连招：关",
+                on ? "Combos: On" : "Combos: Off"));
+        comboHint.setText(on
+                ? L.s("按住 L1 再点面键，就写进那一格；按住 R1 改成朝右打。",
+                        "Hold L1 and tap a face button to fill that slot; hold R1 to fire right.")
+                : L.s("已关连招：L1/R1/L2/R2/L3/R3 作为普通按键转给 iPad。",
+                        "Combos off: L1/R1/L2/R2/L3/R3 forward to the iPad as plain buttons."));
+    }
+
     private void refreshMacroRows() {
+        boolean comboOn = cfg.combo();
         for (int i = 0; i < MacroStore.N; i++) {
             if (mName[i] == null) continue;
             String n = MacroStore.name(this, pad, i);
             String s = MacroStore.seq(this, pad, i);
             boolean has = s != null && s.trim().length() > 0;
+            if (!comboOn) {
+                mName[i].setText(L.s("连招已关", "Combos off"));
+                mSeq[i].setText(L.s("肩键作为普通按键转给 iPad", "Shoulders forward as plain buttons"));
+                continue;
+            }
             mName[i].setText(has ? n : L.s("当普通按键", "Plain button"));
             mSeq[i].setText(has ? MacroStore.pretty(s) : L.s("空着：这一格不出招", "Empty: no combo here"));
         }

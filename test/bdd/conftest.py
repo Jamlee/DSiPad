@@ -320,8 +320,7 @@ def app_ships_art(pad):
     stale = sorted(n for n in want if n in got and got[n] != want[n])
     assert not missing and not stale, (
         "iPad 的插画不是这次构建带的：缺 %s，还是旧图 %s。装包只拷了二进制没带 assets，"
-        "换肤就只换颜色不换画；用 ios/DsiPad/build.sh 重装一次，它会同步 assets/*.jpg"
-        % (missing, stale))
+        "换肤就只换颜色不换画；重装一次 deb，它带全部 assets/*.jpg" % (missing, stale))
 
 
 @then(parsers.parse('手机报告收到主题「{key}」'))
