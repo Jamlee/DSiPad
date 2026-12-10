@@ -158,6 +158,76 @@ class Stick8Test {
         assertEquals(0f, out[1], 1e-6f, "纵轴应被清成 0，不能留着上一次的 5");
     }
 
+    /* ---------------- neutral band (the flat the device declares) ---------------- */
+
+    private static void assertMap(float x, float y, float fx, float fy, float wantX, float wantY) {
+        float[] out = new float[2];
+        Stick8.map(x, y, fx, fy, out);
+        String at = "输入(" + x + "," + y + ") 静止带(" + fx + "," + fy + ")";
+        assertEquals(wantX, out[0], 1e-6f, at + " 横轴");
+        assertEquals(wantY, out[1], 1e-6f, at + " 纵轴");
+    }
+
+    @Test
+    @DisplayName("中点差一格 raw 仍算中性")
+    @Description("0..255 的摇杆中点是 128，归一化之后是 +0.0039，不是 0。带 flat=0.1176 时必须给 (0,0)："
+            + "不滤这一格，静止的摇杆就是右下推满，RetroArch 里角色自己走。")
+    void centreOffByOneRawStepIsNeutral() {
+        assertMap(0.0039f, 0.0039f, 0.1176f, 0.1176f, 0f, 0f);
+    }
+
+    @Test
+    @DisplayName("带外照旧给方向")
+    @Description("0.30 在 flat=0.1176 之外，必须给纯右 (1,0)：静止带只滤硬件抖动，不是这一层的死区，"
+            + "推杆的手感不能被它拖慢。")
+    void outsideFlatStillGivesDirection() {
+        assertMap(0.30f, 0f, 0.1176f, 0.1176f, 1f, 0f);
+    }
+
+    @Test
+    @DisplayName("两个轴的带各管各的")
+    @Description("(0.0039, 0.30)：横轴落在带里出 0，纵轴在带外出下。(0,1) 而不是 (1,1)——"
+            + "一条带管两个轴，静止的那一轴会把另一轴的方向带成斜向。")
+    void flatIsPerAxis() {
+        assertMap(0.0039f, 0.30f, 0.1176f, 0.1176f, 0f, 1f);
+    }
+
+    @Test
+    @DisplayName("不给带时一格也算推满")
+    @Description("flat=0 是字面口径：0.0039 直接给 (1,1)。这条写下来是为了记住差异——"
+            + "设备不声明 flat 时只剩这个口径，这也正是静止摇杆读成右下的现场。")
+    void zeroFlatKeepsOneStep() {
+        assertMap(0.0039f, 0.0039f, 0f, 0f, 1f, 1f);
+    }
+
+    @Test
+    @DisplayName("设备不声明 flat 也垫一格")
+    @Description("neutral(0) 必须给出 1/128：中点归一化后差一格的手柄（声明 flat=0 或者 ROM 不替我们滤），"
+            + "只取声明值就又是静止即推满。这条钉的是垫底那一格，删掉它 bug 会原样回来。")
+    void neutralPadsOneRawStep() {
+        assertEquals(Stick8.RAW_STEP, Stick8.neutral(0f), 1e-6f, "声明 0 时应垫到 1/128");
+    }
+
+    @Test
+    @DisplayName("设备声明了更大的 flat 就用设备的")
+    @Description("neutral(0.1176) 必须原样返回 0.1176：声明值比一格宽时不许被压缩，"
+            + "那是这台手柄真实的抖动带。")
+    void neutralKeepsWiderDeclaration() {
+        assertEquals(0.1176f, Stick8.neutral(0.1176f), 1e-6f, "声明值比一格宽时应原样返回");
+    }
+
+    @Test
+    @DisplayName("真实手柄的静止局面给出中性")
+    @Description("整条链按现场数据走一遍：0..255 摇杆中点 128 → +0.0039，静止带取 neutral(声明值)。"
+            + "四个分量都必须落成 0——这就是「默认摇杆向右下」的那一屏。")
+    void realPadAtRestIsNeutral() {
+        float f = Stick8.neutral(0f);
+        assertMap(0.0039f, 0.0039f, f, f, 0f, 0f);
+        /* same result on a ROM that declares 0.1176 */
+        float g = Stick8.neutral(0.1176f);
+        assertMap(0.0039f, 0.0039f, g, g, 0f, 0f);
+    }
+
     /* ---------------- 单轴量化 ---------------- */
 
     @Test

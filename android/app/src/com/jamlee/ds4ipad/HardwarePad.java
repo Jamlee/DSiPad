@@ -99,11 +99,13 @@ public class HardwarePad {
                 && (src & InputDevice.SOURCE_GAMEPAD) == 0) return false;
 
         float[] dir = new float[2];
+        int dev = e.getDeviceId();
         float rawLX = axis(e, MotionEvent.AXIS_X), rawLY = axis(e, MotionEvent.AXIS_Y);
-        stick8(rawLX, rawLY, dir);
+        stick8(dev, MotionEvent.AXIS_X, MotionEvent.AXIS_Y, rawLX, rawLY, dir);
         s.lx = dir[0];
         s.ly = dir[1];
-        stick8(axis(e, MotionEvent.AXIS_Z), axis(e, MotionEvent.AXIS_RZ), dir);
+        stick8(dev, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ,
+                axis(e, MotionEvent.AXIS_Z), axis(e, MotionEvent.AXIS_RZ), dir);
         s.rx = dir[0];
         s.ry = dir[1];
 
@@ -193,8 +195,27 @@ public class HardwarePad {
     }
 
     /** 和 PadView / 中继同一套：8 向按夹角分，斜向两轴都给满。实现见 core/Stick8 */
-    private static void stick8(float x, float y, float[] out) {
-        com.jamlee.ds4ipad.core.Stick8.map(x, y, out);
+    private static void stick8(int deviceId, int axX, int axY, float x, float y, float[] out) {
+        com.jamlee.ds4ipad.core.Stick8.map(x, y, flat(deviceId, axX), flat(deviceId, axY), out);
+    }
+
+    /**
+     * The neutral band this axis declares for itself (absolute, normalised).
+     *
+     * <p>A 0..255 stick rests at 128, which normalises to +0.0039 rather than 0; without filtering
+     * that step a pad at rest reads as "pushed down-right". {@code flat} is the jitter range the
+     * device declares, not a dead zone invented here; a device declaring 0 is padded by one raw
+     * step in {@link com.jamlee.ds4ipad.core.Stick8#neutral(float)}.
+     */
+    private static float flat(int deviceId, int axis) {
+        try {
+            android.view.InputDevice d = android.view.InputDevice.getDevice(deviceId);
+            if (d != null) {
+                android.view.InputDevice.MotionRange mr = d.getMotionRange(axis);
+                if (mr != null) return com.jamlee.ds4ipad.core.Stick8.neutral(mr.getFlat());
+            }
+        } catch (Throwable ignored) { }
+        return com.jamlee.ds4ipad.core.Stick8.neutral(0f);
     }
 }
 
