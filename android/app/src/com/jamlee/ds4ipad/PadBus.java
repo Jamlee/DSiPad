@@ -392,13 +392,26 @@ public class PadBus {
         }
         String pkt = com.jamlee.ds4ipad.core.MacroWire.packet(port, frames, flip);
         if (pkt == null) return;
-        /* 连招整表发两遍：UDP 丢一个包，iPad 上这一套连招就断在半截 */
-        udp.send(pkt, udpPort);
-        udp.send(pkt, udpPort);
-        /* 屏幕上按肩键、卡片一切正常，但这一句没出现就说明招根本没出包。
-           连招没有别的可观测点：iPad 那头重放是它自己的时钟，手机这边只剩这条日志能证明发了 */
-        android.util.Log.i("DSiPad", "padbus macro p" + port + " s" + slot
-                + " n" + steps.size() + " flip=" + flip);
+        /* Send the whole table twice: one lost UDP packet would cut the combo in half on the iPad.
+           It has to leave the main thread. This runs from onKey, which is the UI thread, and
+           touching a socket there is refused as NetworkOnMainThreadException, swallowed by
+           Transport's catch — which looks exactly like "pressed it, nothing happened, only one
+           `padbus macro` line in the log". The on-screen pad already sends on its own thread. */
+        final String packet = pkt;
+        final int fp = port;
+        final int fn = steps.size();
+        new Thread(new Runnable() {
+            public void run() {
+                boolean a = udp.send(packet, udpPort);
+                boolean b = udp.send(packet, udpPort);
+                /* Shoulder button and card look fine on screen, but this line missing means no
+                   packet left at all: replay timing is the iPad's own clock, so this log is the
+                   only observable point left on the phone. */
+                android.util.Log.i("DSiPad", "padbus macro p" + fp + " s" + slot
+                        + " n" + fn + " flip=" + flip
+                        + (a || b ? "" : " skip: socket not ready"));
+            }
+        }, "pad-macro").start();
     }
 
     /* ---------------- 发送 ---------------- */
