@@ -49,14 +49,4 @@ adb install -r DSiPad.apk
 
 卡片上的 `P1` 选择归属位。`P空` 表示这位只在本机用，不推给 iPad。
 
-## 出问题
-
-| 现象 | 原因 | 处理 |
-|---|---|---|
-| 扫描不到 iPad | 守护进程没起，或不在同一网段 | `launchctl list \| grep dsipadd` |
-| 卡片在线离线来回跳 | 手柄被别的 App 抢，或 Wi-Fi 抖动 | 关掉别的 App，检查 Wi-Fi |
-| 卡片在，游戏没反应 | 插件没加载 | `retroarch.cfg` 里 `input_joypad_driver = "mfi"` |
-| 摇杆推到底才动 | 老手柄，量程不是 ±32768 | 用 `PROBE` 看量程 |
-| 屏幕黑掉 | 厂商省电 | App 只支持伪息屏 |
-
 构建与环境问题见 [build.md](build.md)。

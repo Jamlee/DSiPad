@@ -50,14 +50,4 @@ Nothing is sent before you bind an iPad, so no phantom pads appear there. Tap *r
 
 The `P1` chip picks the slot. `P空` ("slot unused", the literal UI text) keeps that slot off the iPad while the phone still uses the pad.
 
-## Problems
-
-| Symptom | Cause | Fix |
-|---|---|---|
-| iPad not in the scan | daemon down, or another subnet | `launchctl list \| grep dsipadd` |
-| Card flaps online/offline | pad grabbed by another app, or Wi-Fi | close other apps, check Wi-Fi |
-| Card shows, game ignores it | tweak not loaded | `input_joypad_driver = "mfi"` in `retroarch.cfg` |
-| Stick only reacts at the end | old pad, not ±32768 | read the range with `PROBE` |
-| Screen goes dark | vendor power saving | the app uses pseudo screen-off only |
-
 Build and environment problems: [build.md](build.md).
