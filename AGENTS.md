@@ -61,8 +61,8 @@ python test\gate.py --level pre-release    # + phone and iPad suites, archive to
 - The gate stamps `DSIPAD_RUN`; each suite writes `pytest-<run>.jsonl`. A pytest started by hand
   writes `pytest-manual.jsonl`, which `merge()` skips and names on the console.
 - `require_env()` runs before the first case and exits 2 with no results: `pre-commit` wants python,
-  Gradle/JDK, SDK; `pre-push` adds a rootable AVD and the Mac with Xcode; `pre-release` adds the
-  phone, the iPad and `emulator.url`.
+  Gradle/JDK, SDK and clang (the loopback suite compiles `fakeipad` for Windows); `pre-push` adds a
+  rootable AVD and the Mac with Xcode; `pre-release` adds the phone, the iPad and `emulator.url`.
 
 ## Tests
 
@@ -195,8 +195,9 @@ one build; installing the binary alone leaves the previous art in the bundle.
 
 ## Product behaviour
 
-- Sticks are 8-way: one bit off centre is a direction, no easing, no analog output, no dead zone —
-  RetroArch's own dead zone decides whether it moves.
+- Sticks are 8-way: one bit off centre is a direction, no easing, no analog output — the neutral
+  band is the device's own `MotionRange.getFlat()`, not a dead zone of ours; RetroArch's own dead
+  zone decides whether it moves.
 - Combos are L1 plus the four face buttons; holding R1 changes direction (left by default); L2 unused.
 - HUD latency: under 10 ms green, up to 16 ms yellow, above red. The phone does not read `PONG`.
 - Themes sync both ways; switching one changes the font colours too.

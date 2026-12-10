@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 # 发版门禁。一个入口，三档强度：
 #
-#   --level pre-commit   ~1min  静态检查 + 单元 + 自动化测试              （提交前跑）
-#   --level pre-push     ~16min 再加整包构建（dex/aapt/签名）+ 手机侧行为（AVD）+ iPad 界面 XCUITest（要 Mac）  （推之前跑）
-#   --level pre-release  ~25min 再加产物校验、模拟器、真机场景、归档  （打 tag 前跑）
+#   --level pre-commit   ~40-60s  静态检查 + 单元（JVM）+ 契约 + 环回              （提交前跑）
+#   --level pre-push     ~7min   再加整包构建（dex/aapt/签名）+ iPad 纯 C + 手机侧行为（AVD）+ iPad 界面 XCUITest（要 Mac）  （推之前跑）
+#   --level pre-release  ~25min  再加产物校验、模拟器、真机场景、归档  （打 tag 前跑）
 #
 # pre-release 不是 git 的钩子名，是本项目给「发版前」这一档起的名字。
 #
 # 所有 runner 写同一份 `test-results/v1` JSON Lines；gate 只做三件事：跑、合并、判定。
-# 没有报告框架在链路里：`out/test-results/merged.json` 是唯一结果文件，
-# 判定就是控制台的 `== 自动化测试 ==` 一段加退出码，不落任何文件。
+# 判定就是控制台「按层」那一段加退出码；同一份结果另写成 `junit.xml` 给 CI 读。
 #
 # 依赖在不在，开跑之前一次查完：缺就 exit 2，一条用例都不跑。门禁里没有 SKIP 这个中间态 ——
 # 环境不在场不是测试结果，没跑过的东西也不会出现在 merged.json 里。这一档确实不要某一段时，
@@ -71,7 +70,7 @@ BDD_TIMEOUT = 600
 # floor below, so deleting one turns the run red until the floor is edited in the same commit.
 # Adding cases needs no edit here.
 MIN_CASES = {
-    "unit": 327,             # JVM; pre-push adds the ten iPad-logic cases compiled on the Mac
+    "unit": 334,             # JVM; pre-push adds the ten iPad-logic cases compiled on the Mac
     "contract": 30,
     "loopback": 25,
     "bdd-module": 32,
@@ -83,6 +82,29 @@ MIN_CASES = {
     "device-emulator": 6,
     "device-real": 6,
 }
+
+# Which layers each level owes. A layer with no records at all is as red as one that shrank:
+# a suite can be dropped by a mistake in the step list, and nothing else would notice.
+EXPECT_LAYERS = {
+    "pre-commit": ("unit", "contract", "loopback", "bdd-module"),
+    "pre-push": ("unit", "contract", "loopback", "bdd-module", "bdd-single", "ui-ipad"),
+    "pre-release": ("unit", "contract", "loopback", "bdd-module", "bdd-single", "bdd-cross",
+                    "build", "ui", "ui-ipad", "device-emulator", "device-real"),
+}
+
+
+def expected_layers(level):
+    """Layers this run owes, minus the ones the command line took out with `--skip-*`."""
+    want = list(EXPECT_LAYERS.get(level, ()))
+    if skip_build:
+        want = [l for l in want if l != "build"]
+    if skip_device:
+        want = [l for l in want if not l.startswith("device-")]
+    if skip_emulator:
+        want = [l for l in want if l != "device-emulator"]
+    if skip_ipad_ui:
+        want = [l for l in want if l != "ui-ipad"]
+    return want
 
 
 def take_lock():
@@ -787,6 +809,9 @@ try:
     for layer, floor in MIN_CASES.items():
         if layer in seen and seen[layer] < floor:
             short_layers.append("%s：%d 条，下限 %d" % (layer, seen[layer], floor))
+    for layer in expected_layers(level):
+        if layer not in seen:
+            short_layers.append("%s：一条记录都没有" % layer)
     # 机器可读的一份：CI、IDE、以及任何要统计「谁没跑」的脚本读 XML，而不是读我们打的那段字。
     # 记不上就只是个警告，它与 merged.json 同源，判定不看它。
     try:

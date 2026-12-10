@@ -34,7 +34,8 @@ EXE = ROOT / "out" / "fakeipad.exe"
 LOG = ROOT / "out" / "fakeipad.log"
 # `clang` from PATH. A machine that keeps it elsewhere points CLANG at the binary: a path written
 # here would name one person's install.
-CLANG_CANDIDATES = [os.environ.get("CLANG") or "", "clang"]
+CLANG_CANDIDATES = [os.environ.get("CLANG") or "", "clang",
+                    r"C:\Program Files\LLVM\bin\clang.exe"]   # the default LLVM install, usually off PATH
 
 _H = {}          # 当前假 iPad 的进程与端口，供挂起/恢复用
 

@@ -57,7 +57,7 @@ L1–L4 是本文的规模分组，不是报告里的字段；报告按工具链
 
 | 层 | 判据 | 怎么跑 | 能证明 |
 |---|---|---|---|
-| L1 单元与契约 | 不碰网络，0–1 台机器 | JVM、逐字节比对、引用扫描、Mac 上编纯 C | 判断对不对、生成物一致 |
+| L1 单元与契约 | 不碰网络，不碰设备 | JVM、逐字节比对、引用扫描；iPad 纯 C 逻辑要 Mac 上的 clang，归 `pre-push` | 判断对不对、生成物一致 |
 | L2 环回 | 本机两个进程，真 socket，包不出网卡 | `fakeipad` 编成 Windows 程序后真发 UDP，中间可夹代理 | 这串字节进来怎么处理、注入链路本身 |
 | L3 单端界面 | 1 台机器 | 手机按文字与 `page.json` 断言；iPad 用 `tap.json` 自点 | 模型变了屏幕跟没跟 |
 | L4 真机 | 2 台机器 + RetroArch | `test_device.py` 6 条 + 跨端 14 个场景，条件轮询 | 整条链路通、两端状态对得上 |
@@ -73,16 +73,16 @@ L1–L4 是本文的规模分组，不是报告里的字段；报告按工具链
 
 | 档 | 跑什么 | 耗时 |
 |---|---|---|
-| `--level pre-commit` | L1 全部 + L2 | 冷约 40–60 s，增量约 10 s |
-| `--level pre-push` | 加 APK 构建、androidTest 编译、手机侧行为（映射与连招、热插拔，在 AVD 上）、iPad 界面 XCUITest（在 Mac 的模拟器上） | 热约 7 min，冷约 16 min |
-| `--level pre-release` | 加模拟器、真机 6 条、iPad 单机与跨端场景、产物校验、归档 | 约 25 min |
+| `--level pre-commit` | L1 的 JVM 与契约部分 + L2（iPad 纯 C 要 Mac 的 clang，不在这档） | 冷约 40–60 s，增量约 10 s |
+| `--level pre-push` | 加 APK 构建、androidTest 编译、iPad 纯 C 逻辑（10 条，Mac 上编）、手机侧行为（映射与连招、热插拔，在 AVD 上）、iPad 界面 XCUITest（在 Mac 的模拟器上） | 热约 7 min，冷约 16 min |
+| `--level pre-release` | 加模拟器、真机 6 条、手机界面 35 条（instrumented）、iPad 单机与跨端场景、产物校验、归档 | 约 25 min |
 
 五条规矩：
 
-- 门禁开跑前先查依赖（`require_env()`）：`pre-commit` 要 python + Gradle/JDK + SDK，`pre-push` 再加可 root 的 AVD 与 Mac 上的 Xcode，`pre-release` 再加真手机、真 iPad 与实验室地址。缺一样就 `exit 2`，一条用例都不跑，也不写结果。要少跑某一段用 `--skip-build` / `--skip-device` / `--skip-ipad-ui` / `--skip-emulator` / `--skip-archive` 明说，那几段不进清单。
+- 门禁开跑前先查依赖（`require_env()`）：`pre-commit` 要 python + Gradle/JDK + SDK + clang（环回套件要把 `fakeipad` 编成 Windows 程序），`pre-push` 再加可 root 的 AVD 与 Mac 上的 Xcode，`pre-release` 再加真手机、真 iPad 与实验室地址。缺一样就 `exit 2`，一条用例都不跑，也不写结果。要少跑某一段用 `--skip-build` / `--skip-device` / `--skip-ipad-ui` / `--skip-emulator` / `--skip-archive` 明说，那几段不进清单。
 - 同一时间只跑一个门禁：抢 `out/gate.lock`，抢不到就报占用者 pid 并 `exit 3`，不排队也不覆盖。
 - 每个套件有等待上限（一般 180 s，BDD 600 s）。超时杀掉并记失败，写明「N 秒没有返回」，不挂住整轮。
-- 每层有用例数下限（`test/gate.py` 的 `MIN_CASES`）。本轮该层的条数低于下限就红，所以删一条用例要在同一次提交里改那张表。
+- 每层有用例数下限（`test/gate.py` 的 `MIN_CASES`），每档还有一份「该出现的层」清单（`EXPECT_LAYERS`）：条数低于下限、或整层一条记录都没有，都红。`--skip-*` 拿掉的层从这份清单里一并去掉。
 - 不纳入的三件事：界面截图比对、给 Activity 和绘制类补单测、只跑改动相关的用例。覆盖率也不接（`build.gradle` 里已去掉 JaCoCo）。
 
 ## 3 报告分析
