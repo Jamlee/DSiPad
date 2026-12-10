@@ -46,3 +46,7 @@ ios/*.xcodeproj/project.xcworkspace/xcuserdata/
 *.jks
 *.keystore
 keystore.properties
+
+# .NET build output for tools/ (dotnet build writes both)
+tools/**/bin/
+tools/**/obj/
