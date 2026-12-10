@@ -40,7 +40,8 @@ FILES = [
     (os.path.join(ROOT, "ios/DsiPad/Icon.png"), "./Applications/DsiPad.app/Icon.png", 0o644),
     (os.path.join(ROOT, "ios/DsiPad/Icon@2x.png"), "./Applications/DsiPad.app/Icon@2x.png", 0o644),
     (os.path.join(ROOT, "ios/DsiPad/Icon@3x.png"), "./Applications/DsiPad.app/Icon@3x.png", 0o644),
-    (os.path.join(ROOT, "ios/DsiPad/bg.jpg"), "./Applications/DsiPad.app/bg.jpg", 0o644),
+    (os.path.join(ROOT, "ios/DsiPad/assets/bg.jpg"),
+     "./Applications/DsiPad.app/bg.jpg", 0o644),
 ]
 
 SCRIPTS = ["control", "postinst", "prerm"]
