@@ -7,6 +7,7 @@
 产物：dist/dsipad_<版本>_iphoneos-arm.deb
 安装：dpkg -i dsipad_<版本>_iphoneos-arm.deb   （在越狱 iPad 的 root shell 里）
 """
+import glob
 import gzip
 import io
 import json
@@ -40,8 +41,11 @@ FILES = [
     (os.path.join(ROOT, "ios/DsiPad/Icon.png"), "./Applications/DsiPad.app/Icon.png", 0o644),
     (os.path.join(ROOT, "ios/DsiPad/Icon@2x.png"), "./Applications/DsiPad.app/Icon@2x.png", 0o644),
     (os.path.join(ROOT, "ios/DsiPad/Icon@3x.png"), "./Applications/DsiPad.app/Icon@3x.png", 0o644),
-    (os.path.join(ROOT, "ios/DsiPad/assets/bg.jpg"),
-     "./Applications/DsiPad.app/bg.jpg", 0o644),
+] + [
+    # Every theme's background, not just the default one: build.sh installs assets/*.jpg beside the
+    # binary, and a package that ships the binary alone leaves whatever art the last install wrote.
+    (p, "./Applications/DsiPad.app/" + os.path.basename(p), 0o644)
+    for p in sorted(glob.glob(os.path.join(ROOT, "ios/DsiPad/assets", "*.jpg")))
 ]
 
 SCRIPTS = ["control", "postinst", "prerm"]
