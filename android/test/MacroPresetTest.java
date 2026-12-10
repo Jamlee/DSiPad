@@ -84,6 +84,39 @@ class MacroPresetTest {
     }
 
     @Test
+    @DisplayName("内置连招里两次攻击之间至少隔 150 毫秒")
+    @Description("前提：内置连招表里的每一条，按帧表算出两次「面键从松到按」之间的间隔（只按方向不算，冲刺的双击本来就要快）。"
+            + "期望：间隔不少于 150 毫秒（约 9 帧）。"
+            + "失败会怎样：上一段攻击的硬直还没走完就按下一次，游戏把这一次吞掉——"
+            + "三连只出两连，玩家看到的是「连招少一下」，日志里却一切正常。")
+    void presetsLeaveRoomBetweenAttacks() {
+        for (String game : MacroStore.GAMES) {
+            for (String[] preset : MacroStore.presetsOf(game)) {
+                String name = preset[1];
+                List<Step> steps = MacroStore.parse(preset[2]);
+                int releaseMs = 0;
+                boolean heldBefore = false, seenAttack = false;
+                for (Step s : steps) {
+                    boolean attack = s.bits != 0;
+                    if (!attack) {
+                        releaseMs += s.ms + s.gap;
+                        heldBefore = false;
+                        continue;
+                    }
+                    if (heldBefore) continue;   /* a later frame of the same hold, not a new press */
+                    if (seenAttack) {
+                        assertTrue(releaseMs >= 150, "「" + game + " · " + name + "」两次攻击只隔 "
+                                + releaseMs + " 毫秒，游戏会吞掉后一次：" + preset[2]);
+                    }
+                    seenAttack = true;
+                    heldBefore = true;
+                    releaseMs = 0;
+                }
+            }
+        }
+    }
+
+    @Test
     @DisplayName("同一条连招镜像时只翻左右，上下和按键不动")
     @Description("前提：同一条招分别按原样与按住 R1（镜像）出包。期望：每一步的 x 取反，y 与按键位、时长逐字相同。"
             + "失败会怎样：镜像写成整步取反，朝右出的招会变成朝左，玩家按着 R1 走位却往反方向闪。")

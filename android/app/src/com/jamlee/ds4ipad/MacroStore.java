@@ -49,15 +49,18 @@ public class MacroStore {
     /** 选连招时按游戏分组，第一组是通用手势 */
     public static final String[] GAMES = {"三国战纪"};
 
-    /** {游戏, 招式名, 指令}；只放短段子，长连自己拼。方向默认朝左，按着 R1 触发时自动镜像 */
+    /** {game, name, sequence}; short segments only, long chains are composed by hand. Directions face left and are mirrored while R1 is held. */
     private static final String[][] PRESETS = {
-            /* 一格一帧 17ms。`@2` = 再延两帧，一按 51ms，越过 RetroArch 的采样窗口 */
-            {"三国战纪", "普攻 3 段", "A@2|·|·|A@2|·|·|A@2"},
-            {"三国战纪", "上挑", "8+A@2|·|·|A@2"},
-            {"三国战纪", "跳攻", "B@2|·|·|A@2"},
-            {"三国战纪", "下蹲攻击", "2@2|·|·|2+A@2"},
-            {"三国战纪", "冲刺 66A", "6@2|·|·|6@2|·|·|6+A@2"},
-            {"三国战纪", "反向冲刺 44A", "4@2|·|·|4@2|·|·|4+A@2"},
+            /* One cell is 17 ms. These six were tuned on the device against 三国战纪: an attack is held
+               9 frames (153 ms) and released 9 frames, which is what the game accepts — 51/34 ms looked
+               fine in the log and came out as a 2-hit combo. A dash is the exception: its two direction
+               taps are 3 frames each (51 ms, 51 ms apart) so the double-tap registers. */
+            {"三国战纪", "普攻 3 段", "A|@8|·|@8|A|@8|·|@8|A|@8|·|@8"},
+            {"三国战纪", "上挑", "6+A|@8|·|@8|A|@8|·|@8"},
+            {"三国战纪", "跳攻", "B|@8|·|@8|A|@8|·|@8"},
+            {"三国战纪", "下蹲攻击", "2+B|@8|·|@8|A|@8|·|@8"},
+            {"三国战纪", "冲刺 66A", "6|@2|·|@2|6|@2|·|@2|A|@8|·|@8"},
+            {"三国战纪", "反向冲刺 44A", "4|@2|·|@2|4|@2|·|@2|A|@8|·|@8"},
     };
 
     private static Prefs sp(Context c) {
@@ -260,6 +263,7 @@ public class MacroStore {
      * 帧写法：一格一帧，每格是这一帧的完整状态。
      * `·` 空帧（这一帧什么都没按）、`-` 也当空帧（老写法）、空白格沿用上一格、
      * `@n` 上一格再延续 n 帧（前面是空帧就等于「延时 n 帧」）、`_n` 老写法的续 n 帧。
+     * `X@n` attaches the repeat to the cell itself, so `·@11` is a 12-frame release.
      */
     private static List<Step> parseFrames(String seq) {
         List<Step> out = new ArrayList<>();
@@ -272,11 +276,6 @@ public class MacroStore {
             String t = raw.trim();
             if (t.length() == 0) {                       /* 空白格：沿用上一格 */
                 out.add(new Step(hx, hy, bits, FRAME_MS, 0));
-                continue;
-            }
-            if (t.equals("·") || t.equals(".") || t.equals("-")) {   /* 空帧：全松手 */
-                hx = 0; hy = 0; bits = 0;
-                out.add(new Step(0, 0, 0, FRAME_MS, 0));
                 continue;
             }
             if (t.charAt(0) == '@') {                     /* 延续上一格 n 帧 */
@@ -294,18 +293,23 @@ public class MacroStore {
                 for (int i = 0; i < n; i++) out.add(new Step(hx, hy, bits, FRAME_MS, 0));
                 continue;
             }
-            /* 6@2：这一格再重复 2 帧，跟单独写一格 @2 是一个意思 */
+            /* `6@2` and `·@11`: the cell itself repeats n more frames — an empty cell included — which is
+               what a standalone `@n` has always meant */
             int rep = 0;
             int atSign = t.indexOf('@');
             if (atSign > 0) {
                 rep = Math.max(0, Math.min(64, numOf(t.substring(atSign + 1), 0)));
                 t = t.substring(0, atSign);
             }
+            if (t.equals("·") || t.equals(".") || t.equals("-")) {   /* empty cell: everything released */
+                hx = 0; hy = 0; bits = 0;
+                for (int i = 0; i <= rep; i++) out.add(new Step(0, 0, 0, FRAME_MS, 0));
+                continue;
+            }
             int[] c = cellOf(t);
             if (c == null) continue;
             hx = c[0]; hy = c[1]; bits = c[2];
-            out.add(new Step(hx, hy, bits, FRAME_MS, 0));
-            for (int i = 0; i < rep; i++) out.add(new Step(hx, hy, bits, FRAME_MS, 0));
+            for (int i = 0; i <= rep; i++) out.add(new Step(hx, hy, bits, FRAME_MS, 0));
         }
         return out;
     }
