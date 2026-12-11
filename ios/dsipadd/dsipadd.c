@@ -133,7 +133,7 @@ static const char *resolve_target(const char *name)
    open(1) is unreliable on a jailbreak, so it is not used.
    An OPEN for the app already in front falls back to the UI; any other target launches.
    This toggle lives here, not on the phone, because only the iPad knows the front app. */
-static void open_app(const char *what, size_t len)
+static BOOL open_app(const char *what, size_t len)
 {
     char name[96];
     size_t k = 0;
@@ -142,9 +142,9 @@ static void open_app(const char *what, size_t len)
         k++;
     }
     name[k] = 0;
-    if (!name[0]) { L("OPEN: nothing named"); return; }
+    if (!name[0]) { L("OPEN: nothing named"); return NO; }
     const char *bundle = resolve_target(name);
-    if (!strchr(bundle, '.')) { L("OPEN %s: neither an app name nor a bundle id", name); return; }
+    if (!strchr(bundle, '.')) { L("OPEN %s: neither an app name nor a bundle id", name); return NO; }
     if (strcmp(bundle, gFront) == 0) {
         L("OPEN %s: already in front -> back to the app", bundle);
         bundle = UI_BUNDLE;
@@ -152,12 +152,12 @@ static void open_app(const char *what, size_t len)
     if (!dlopen("/System/Library/PrivateFrameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_LAZY)
         && !dlopen("/System/Library/Frameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_LAZY)) {
         L("OPEN %s: MobileCoreServices will not load", bundle);
-        return;
+        return NO;
     }
     Class cls = (Class)objc_getClass("LSApplicationWorkspace");
-    if (!cls) { L("OPEN %s: no LSApplicationWorkspace", bundle); return; }
+    if (!cls) { L("OPEN %s: no LSApplicationWorkspace", bundle); return NO; }
     id ws = ((id (*)(id, SEL))objc_msgSend)((id)cls, sel_registerName("defaultWorkspace"));
-    if (!ws) { L("OPEN %s: no workspace", bundle); return; }
+    if (!ws) { L("OPEN %s: no workspace", bundle); return NO; }
     CFStringRef cs = CFStringCreateWithCString(NULL, bundle, kCFStringEncodingUTF8);
     BOOL ok = NO;
     if (cs) {
@@ -168,6 +168,7 @@ static void open_app(const char *what, size_t len)
     /* Only a successful open updates the front state; on failure the next press still
        reads as "open target from the UI". */
     if (ok) gFront = bundle;
+    return ok;
 }
 
 /* Measure link RTT per port, then push "RTT <port> <ms>" to rdmfi on both loopback ports, which
@@ -300,6 +301,17 @@ int main(void) {
         if (m.kind == D_OPEN) {
             open_app(buf + strlen(TOK_OPEN), (size_t)n - strlen(TOK_OPEN));
             continue;   /* control packet: goes neither to rdmfi nor to the app */
+        }
+        if (m.kind == D_MODE) {
+            if (gFront[0]) {
+                /* A target app is in front: the guide key returns to the board. Only a successful
+                   open clears the front state, so the next MODE toggles the chooser again. */
+                if (open_app("dsipad", strlen("dsipad"))) gFront = "";
+            } else {
+                /* Board in front: hand the edge to the app so the chooser toggles. */
+                sendto(f, buf, n, 0, (struct sockaddr *)&ui, sizeof ui);
+            }
+            continue;   /* control packet: not forwarded to rdmfi */
         }
         if (m.kind == D_UP) {
             int p = d_parse_up_port(buf, (size_t)n);

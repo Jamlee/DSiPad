@@ -48,16 +48,6 @@ static int isJailbroken(void) {
     return hits;
 }
 
-static void openApp(NSString *bundleID) {
-    void *h = dlopen("/System/Library/Frameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_LAZY);
-    if (!h) h = dlopen("/System/Library/PrivateFrameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_LAZY);
-    if (!h) return;
-    Class cls = (Class)objc_getClass("LSApplicationWorkspace");
-    if (!cls) return;
-    id ws = ((id (*)(id, SEL))objc_msgSend)((id)cls, sel_registerName("defaultWorkspace"));
-    ((BOOL (*)(id, SEL, id))objc_msgSend)(ws, sel_registerName("openApplicationWithBundleID:"), bundleID);
-}
-
 /* ---------- shared state ---------- */
 static NSMutableDictionary *gDevices;
 /* Android phone IPs that have checked in: the device table is keyed by pad, so it is empty while no
@@ -1378,7 +1368,7 @@ static UIColor *RDt(NSString *k, CGFloat a) {
 - (NSArray *)targets {
     return @[
         @{@"key": @"retroarch", @"name": @"RetroArch", @"why": T(@"默认", @"Default")},
-        @{@"key": @"ppsspp", @"name": @"PPSSPP", @"why": T(@"只转发按键 · 菜单要触屏点", @"buttons only · menus are touch")},
+        @{@"key": @"ppsspp", @"name": @"PPSSPP", @"why": @""},
     ];
 }
 
@@ -2411,9 +2401,9 @@ static UIImage *DSIGearIcon(CGFloat size) {
    by creation order */
 @property (nonatomic, strong) NSMutableDictionary *empties;
 @property (nonatomic, strong) NSTimer *timer;
-/* The bottom line is not a button: the PS / Xbox key is the switch itself; this only says what
-   that key does */
-@property (nonatomic, strong) UILabel *raHint;
+/* The bottom entry opens the target chooser: the physical PS / Xbox key does the same, but the
+   iPad itself must reach the sheet by touch as well */
+@property (nonatomic, strong) UIButton *raHint;
 @property (nonatomic, strong) UILabel *fleet;   /* online / offline / empty summary */
 @property (nonatomic, strong) UILabel *titleLabel, *subLabel, *emptyHint;
 /* One latency number for the whole screen: there is one link, and repeating it per card is both
@@ -2663,16 +2653,21 @@ static UIImage *DSIGearIcon(CGFloat size) {
     /* Opening RetroArch no longer gets a button: the PS / Xbox key on the pad is that switch, and
        a big button only made it look mandatory. One line of text is left, and nothing has to be
        tapped first when RA is not running */
-    self.raHint = [[UILabel alloc] initWithFrame:CGRectMake(24, self.view.bounds.size.height - 76, w - 48, 56)];
+    self.raHint = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.raHint.frame = CGRectMake(24, self.view.bounds.size.height - 76, w - 48, 56);
+    self.raHint.accessibilityIdentifier = @"guideEntry";
     NSString *targetName = targetDisplayName();
-    self.raHint.text = T([NSString stringWithFormat:@"PS / XBOX 键打开 %@；再按一次回到这里", targetName],
-                         [NSString stringWithFormat:@"PS / XBOX button opens %@; press again to come back", targetName]);
-    self.raHint.textAlignment = NSTextAlignmentCenter;
-    self.raHint.numberOfLines = 2;
-    self.raHint.font = [UIFont fontWithName:@"Menlo" size:12] ?: [UIFont systemFontOfSize:12];
+    [self.raHint setTitle:T([NSString stringWithFormat:@"PS / XBOX 键打开 %@；再按一次回到这里", targetName],
+                             [NSString stringWithFormat:@"PS / XBOX button opens %@; press again to come back", targetName])
+                  forState:UIControlStateNormal];
+    self.raHint.titleLabel.textAlignment = NSTextAlignmentCenter;
+    self.raHint.titleLabel.numberOfLines = 2;
+    self.raHint.titleLabel.lineBreakMode = NSLineBreakByWordWrapping;
+    self.raHint.titleLabel.font = [UIFont fontWithName:@"Menlo" size:12] ?: [UIFont systemFontOfSize:12];
     self.raHint.layer.cornerRadius = 28;
     self.raHint.layer.borderWidth = 1;
     self.raHint.layer.masksToBounds = YES;
+    [self.raHint addTarget:self action:@selector(openAppChooser) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.raHint];
 
     /* Summary under the wall: online / offline / empty, numbers that match the four cells at a
@@ -3224,9 +3219,9 @@ static UIImage *DSIGearIcon(CGFloat size) {
     [self presentViewController:s animated:YES completion:nil];
 }
 
-/* Guide-key target sheet: the pick updates the shared target, persists it, and refreshes every
-   card's guide label. The actual app launch still goes through the daemon OPEN when the pad key
-   is pressed. */
+/* Guide-key target sheet: the pick persists the shared target, refreshes every card's guide
+   label, and asks the resident daemon to bring that target up. The daemon tracks the front app,
+   so a later guide-key edge can return to the board. */
 - (void)openAppChooser {
     /* Press the key again to close the sheet, the way the ○ back does. */
     if ([self.presentedViewController isKindOfClass:[AppTargetVC class]]) {
@@ -3238,6 +3233,7 @@ static UIImage *DSIGearIcon(CGFloat size) {
     v.onPick = ^(NSString *key) {
         gOpenTarget = key;
         targetSave(key);
+        udp_send_once(@"127.0.0.1", PORT_DATA, [NSString stringWithFormat:@"%s%@", TOK_OPEN, key]);
         [[NSNotificationCenter defaultCenter] postNotificationName:@"DsiPadUpdate" object:nil];
     };
     [self presentViewController:v animated:NO completion:nil];
@@ -3309,9 +3305,10 @@ static UIImage *DSIGearIcon(CGFloat size) {
                                   gives way */
     }
     NSString *targetName = targetDisplayName();
-    self.raHint.text = T([NSString stringWithFormat:@"PS / XBOX 键打开 %@；再按一次回到这里", targetName],
-                         [NSString stringWithFormat:@"PS / XBOX button opens %@; press again to come back", targetName]);
-    self.raHint.textColor = RD_SUB;
+    [self.raHint setTitle:T([NSString stringWithFormat:@"PS / XBOX 键打开 %@；再按一次回到这里", targetName],
+                             [NSString stringWithFormat:@"PS / XBOX button opens %@; press again to come back", targetName])
+                  forState:UIControlStateNormal];
+    [self.raHint setTitleColor:RD_SUB forState:UIControlStateNormal];
     self.raHint.layer.borderColor = RD_LINE.CGColor;
     self.raHint.layer.backgroundColor = RD_CARD2.CGColor;
     [self refreshLatencyPill];   /* before the return, so the empty state updates too */

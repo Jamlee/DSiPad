@@ -20,6 +20,7 @@ enum {
     D_GONE,         /* the phone muted a slot: the card has to leave the screen */
     D_MTRIG,
     D_OPEN,         /* control packet, stops at the daemon */
+    D_MODE,         /* PS/XBOX guide-key edge; daemon returns to board or toggles chooser */
     D_UP,           /* rdmfi heartbeat: this loopback target's listener is alive */
     D_WHOAMI        /* the phone scans the subnet and asks "who is this" */
 };
@@ -39,6 +40,7 @@ static inline const char *d_kind_name(int kind) {
         case D_GONE:   return "GONE";
         case D_MTRIG:  return "MTRIG";
         case D_OPEN:   return "OPEN";
+        case D_MODE:   return "MODE";
         case D_WHOAMI: return "WHOAMI";
         default:       return "IGNORE";
     }
@@ -55,6 +57,7 @@ static inline d_msg d_classify(const char *b, size_t n) {
     m.kind = D_IGNORE;
     m.port = -1;
     if (d_starts(b, n, "WHOAMI")) { m.kind = D_WHOAMI; return m; }
+    if (n == 4 && memcmp(b, "MODE", 4) == 0) { m.kind = D_MODE; return m; }
     if (d_starts(b, n, "OPEN "))  { m.kind = D_OPEN;   return m; }
     if (d_starts(b, n, "UP "))    { m.kind = D_UP;     return m; }
     if (d_starts(b, n, "DS4P "))       m.kind = D_DS4P;

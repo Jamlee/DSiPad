@@ -52,7 +52,7 @@ static void say(const char *fmt, ...) {
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--doctor") == 0) {
         static const int kinds[] = {D_DS4P, D_NAME, D_ID, D_MOVED, D_FORGET, D_GONE, D_MTRIG,
-                                    D_OPEN, D_WHOAMI, D_IGNORE};
+                                    D_OPEN, D_MODE, D_WHOAMI, D_IGNORE};
         for (size_t i = 0; i < sizeof kinds / sizeof kinds[0]; i++)
             printf("%s %s\n", d_kind_name(kinds[i]), d_forward(kinds[i]) ? "forward" : "drop");
         /* Pure decisions the loopback suite cannot reach through the socket: the daemon's

@@ -297,14 +297,14 @@ static BOOL rd_dir_pressed(int p, int kind, int dir)
     RDPort *s = &gPorts[p];
     s->reads++;
     if (kind == 0) {
-        /* PPSSPP reads camera/view off the dpad: mirror the right stick onto the dpad so its
-           view adjustment follows the right stick. The right thumbstick axes still carry rx/ry
-           unchanged. RetroArch keeps the hat on the dpad. */
-        if (gIsPsp) return RDStickPressed(dir, s->rx, s->ry);
         MFrm *f = rd_cur(p);
         int hx = f ? f->hx : s->hatX;
         int hy = f ? f->hy : s->hatY;
-        return RDHatPressed(dir, hx, hy);
+        if (RDHatPressed(dir, hx, hy)) return YES;
+        /* PPSSPP binds a PSP's single direction input to the dpad and the right stick has no PSP
+           equivalent, so the stick drives the same directions: the hat and the right stick both
+           move, instead of the hat being dropped. RetroArch stays hat-only. */
+        return gIsPsp ? RDStickPressed(dir, s->rx, s->ry) : NO;
     }
     float x = (kind == 1) ? s->lx : s->rx;
     float y = (kind == 1) ? s->ly : s->ry;
