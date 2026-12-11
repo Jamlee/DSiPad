@@ -66,7 +66,7 @@ python test/gate.py --level pre-release   # + device suites, archive to dist/
 
 A gate checks what its level needs before the first case and refuses to start (exit 2) when one is
 missing: `pre-commit` wants python + Gradle/JDK + SDK, `pre-push` adds a rootable AVD and Xcode on
-the Mac, `pre-release` adds the phone, the iPad and the lab. Nothing is recorded as skipped.
+the Mac, `pre-release` adds the phone and the iPad. Nothing is recorded as skipped.
 
 ## FAQ
 

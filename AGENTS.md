@@ -68,8 +68,8 @@ script cannot do it, the script is what gets fixed.
   writes `pytest-manual.jsonl`, which `merge()` skips and names on the console.
 - `require_env()` runs before the first case and exits 2 with no results: `pre-commit` wants python,
   Gradle/JDK, SDK and clang (the loopback suite compiles `fakeipad` for Windows); `pre-push` adds a
-  rootable AVD and never a physical phone; `pre-release` adds the Mac with Xcode, the phone, the iPad
-  and `emulator.url`. No Mac is the one exemption: `pre-push` names the two iPad sections as skipped and runs
+  rootable AVD and never a physical phone; `pre-release` adds the Mac with Xcode, the phone and the
+  iPad. No Mac is the one exemption: `pre-push` names the two iPad sections as skipped and runs
   the rest. The `unit` floor counts the JVM cases only, so it does not move.
 
 ## Tests
@@ -84,14 +84,15 @@ Sizes follow *Software Engineering at Google* ch. 11–14. `layer` says what a c
 | `bdd-single` | small | one device, one side: `*_local.feature` |
 | `bdd-module` | medium | JVM cases with `@Epic` a `BDD · ` layer, `Transport` fake |
 | `bdd-cross` | medium | two devices, real packets: `*_cross.feature` |
-| `device-emulator`, `device-real` | medium, large | AVD boots and install; then the hardware answers |
+| `device-emulator` | medium | `test_uipad.py`: the simpad `uinput` pad the kernel sees |
+| `device-real` | large | the attached phone and iPad answer |
 | `build` | medium | APK package and version |
 | `ui` | large | 35 instrumented cases: texts and layout |
 | `ui-ipad` | medium | `ios/DsiPadUITests` on the simulator via `test/ipad_ui.py` |
 
 - **No SKIP.** A missing dependency is exit 2 before the first case or a red step; `pytest.skip` is
-  written as a failure. `--skip-build` / `--skip-device` / `--skip-ipad-ui` / `--skip-emulator` /
-  `--skip-archive` drop a section and say so on the console.
+  written as a failure. `--skip-build` / `--skip-device` / `--skip-ipad-ui` / `--skip-archive` drop a
+  section and say so on the console.
 - **A broken environment fails fast.** `offline`, `unauthorized`, a service that is down or a binary
   that is missing is a red step or exit 2 within seconds. Do not wait it out, retry it, reload it or
   relax the case to get past it — fix the machine. A retry that turns red into green is the one change
@@ -138,6 +139,9 @@ xcodebuild test -project ios/DsiPad.xcodeproj -scheme DsiPad \
 - iPad: unlocked, *Auto-Lock → Never*. A locked iPad suspends the app and every theme case fails.
 - `lang` is `auto` or `zh` in `shared_prefs/ds4ipad.xml`; `en` fails the cases that assert the app's
   own Chinese wording.
+- **No local emulator in the gate.** The AVD `pre-push` drives is pinned through `ANDROID_SERIAL`.
+  A local emulator on this machine shares one userdata image with the bench AVD and its image has a
+  different status bar; a green there says nothing about either, so the gate never picks it up on its own.
 - **An AVD stays off the LAN**: it carries the saved iPad address, so `test\uipad.py prep` turns Wi-Fi,
   data and airplane mode off. A scenario needing the network carries `pytest.mark.real`.
 - A fresh AVD needs `persist.sys.locale` `zh-CN`. A red pixel case on an AVD is not a product defect;

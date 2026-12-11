@@ -64,7 +64,7 @@ python test/gate.py --level pre-release   # 再加真机套件、归档到 dist/
 
 门禁开跑前先查这一档要的东西，缺一样就拒绝启动（`exit 2`），不记跳过：`pre-commit` 要 python
 + Gradle/JDK + SDK，`pre-push` 再加一台可 root 的 AVD 和 Mac 上的 Xcode，`pre-release` 再加真手机、
-真 iPad 与实验室。
+真 iPad。
 
 ## 常见问题
 
