@@ -314,8 +314,14 @@ def phone_ui(serial):
 def phone_page_state(serial):
     """The mapping page cannot answer questions through uiautomator (it is drawn, so the dump
     comes back as the previous window). The app writes page.json instead: tab, the twelve values
-    it would save, and whether save ran."""
-    return _json_of(adb(serial, "shell", "run-as %s cat files/page.json 2>/dev/null" % PHONE_PKG))
+    it would save, and whether save ran.
+
+    An empty answer is an empty answer. The app publishes the file by renaming a finished one into
+    place, so a reader can see the previous frame or the new one and never a half-written body; a
+    read that comes back empty is the app not having written it, and the caller should say so.
+    """
+    cmd = "run-as %s cat files/page.json 2>/dev/null" % PHONE_PKG
+    return _json_of(adb(serial, "shell", cmd))
 
 
 def phone_cfg_ip(serial):

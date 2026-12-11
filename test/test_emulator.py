@@ -2,7 +2,7 @@
 #
 #   python -m pytest test\test_emulator.py
 #
-# The lab machine runs one JSON service that owns the AVDs (Android8 .. Android11) and hands out
+# The lab machine runs one JSON service that owns the AVDs (Android7.1 .. Android17) and hands out
 # their adb endpoints over the LAN; test/emutray.py is the client. The address lives in
 # AGENTS.local.md (`emulator.url`) and never in the repository.
 #

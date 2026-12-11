@@ -370,6 +370,7 @@ EN = {
     "已关闭": "Closed",
     "虚拟手柄": "Virtual pad",
     "保存": "Save",
+    "设置": "Settings",
     "语言": "Language",
     "界面语言": "Language",
     "跟随系统": "Follow system",
@@ -847,41 +848,16 @@ def every_tile_paints(pad):
 
 
 # ---------------------------------------------------------------------------
-# 设置页：转发开关与清空事件流。判据读探针（relay / logCount），不读「点得动」。
+# 设置页：清空事件流。判据读探针 logCount，不读「按钮点得动」。
 # ---------------------------------------------------------------------------
-
-def _probe(pad, field, want, timeout=10.0):
-    deadline = time.time() + timeout
-    got = None
-    while time.time() < deadline:
-        st = D.ipad_state(pad.docs) or {}
-        got = st.get(field)
-        if got == want:
-            return True, got
-        time.sleep(0.7)
-    return False, got
-
-
-@then(parsers.parse('iPad 报的转发状态是「{want}」'))
-def ipad_relay(pad, want):
-    ok, got = _probe(pad, "relay", want == "开")
-    assert ok, "探针里的 relay 还是 %r，不是 %s（开关没接上回调，或者状态没落进探针）" % (got, want)
-
 
 @then("记下事件流现在有多少条")
 def ipad_log_not_empty(pad):
-    """前置：条数不能靠假设。一条都没有就自己造两条（拨一下转发开关本来就会记一行，
-    拨回来再记一行）——「清空」有没有清到数据，只能靠真实条数说话，不许跳过。"""
+    """前置：条数不能靠假设。一条都没有就无从对照——「清空」有没有清到数据，只能靠真实
+    条数说话，不许跳过。"""
     st = D.ipad_state(pad.docs) or {}
     n = st.get("logCount") or 0
-    if not n:
-        pad.tap("relaySwitch")
-        time.sleep(1.5)
-        pad.tap("relaySwitch")
-        time.sleep(1.5)
-        st = D.ipad_state(pad.docs) or {}
-        n = st.get("logCount") or 0
-        assert n, "拨了两次转发开关，事件流还是空的：这一页根本没在记日志"
+    assert n, "进入设置页时事件流已是空的：清空动作无从对照，这条用例缺少前置事件"
     pad.log_before = n
 
 
@@ -982,18 +958,15 @@ def pad_forgot_gone(pad):
 
 @when("手机回到首页")
 def phone_home(phone):
-    """从哪里来都退到首页。首页的文字可能被上一页的残影遮住，所以按窗口名判。
-    退到桌面（App 都被退掉了）就先拉回前台再继续。"""
-    for _ in range(5):
-        got = phone.page()
-        if got == "MainActivity":
-            return
-        if not got:
-            phone.front()
-            continue
-        phone.back()
-    if phone.page() != "MainActivity":
-        pytest.fail("退了几次，手机还在 %r，没回到首页" % phone.page())
+    """From anywhere back to the home page. Judged by the window name, because the home page's
+    text can sit under the leftovers of the page before it.
+
+    Not a BACK loop: a `MapActivity` an earlier scenario left in the task is what BACK lands on,
+    not what it closes, so the loop once returned with the mapping page in front and the step after
+    it tapped there. `home()` clears the task down to `MainActivity` in one call.
+    """
+    if not phone.home():
+        pytest.fail("清到首页之后，手机还在 %r，没回到首页" % (phone.page(),))
 
 
 @then(parsers.parse('手机当前这一页是「{name}」'))

@@ -481,3 +481,13 @@ class TestProbeAnswer:
         parts = dict(zip(t[0::2], t[1::2]))
         assert parts["RTT_FIRST"] == "10.0", "第一次采样应当就是实测值：%s" % line
         assert parts["RTT_SMOOTH"] == "13.0", "10 与 20 的三七平滑应为 13.0：%s" % line
+
+    @pytest.mark.description('心跳包带的端口必须解析出来；畸形包解析成 -1，守护才不会认错目标。')
+    def test_up端口解析与畸形包(self, doctor):
+        line = [ln for ln in doctor.splitlines() if ln.startswith("UP_PARSED")][0]
+        assert line.split()[1:] == ["9003", "9004", "-1"], "UP 端口解析变了：%s" % line
+
+    @pytest.mark.description('目标只在心跳 TTL 内算在线；超时或从无心跳都判离线，离线目标不收到帧。')
+    def test_目标只在心跳TTL内在线(self, doctor):
+        line = [ln for ln in doctor.splitlines() if ln.startswith("ALIVE")][0]
+        assert line.split()[1:] == ["1", "0", "0"], "在线判断变了：%s" % line

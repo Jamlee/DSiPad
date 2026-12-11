@@ -425,6 +425,7 @@ def test_守护进程白名单与协议字一致():
     found.discard("WHOAMI")
     found.discard("OPEN ")
     found.discard("PONG ")   # 返回方向：手机回答 PING，只用于算延时，不转发
+    found.discard(tokens["RDMFI_UP"]["value"])  # rdmfi heartbeat to the daemon: state only, not forwarded
     missing = sorted(forwarded - found)
     stale = sorted(found - forwarded)
     assert not missing, "白名单会把这些包扔掉：%s（手机发了，iPad 那头永远收不到）" % ", ".join(missing)
@@ -472,14 +473,14 @@ def test_iPad按末尾字母认来源():
 # which reads like a product bug rather than a typo.
 IPAD_STATE_FIELDS = {
     "theme", "themeIdx", "renderedTheme", "cardGrey", "bg", "hideBg",
-    "langMode", "relay", "logCount", "zh", "devices", "phoneIps", "ts",
+    "langMode", "logCount", "zh", "devices", "phoneIps", "ts",
 }
 PHONE_STATE_FIELDS = {"theme", "themeIdx", "source", "ts"}
 # 手机自己那份「无障碍开没开」，单独一个文件：state.json 只在换肤时重写，混进去会是陈的
 PHONE_ACC_FIELDS = {"on", "ts"}
 # What a scenario actually reads. Every one of these has to appear in test/bdd by name; a field
 # written but never read is dead weight, and a field read but never written is a permanent None.
-SCENARIO_READS = {"theme", "bg", "langMode", "zh", "devices", "phoneIps", "relay", "logCount",
+SCENARIO_READS = {"theme", "bg", "langMode", "zh", "devices", "phoneIps", "logCount",
                   "renderedTheme", "cardGrey"}
 
 

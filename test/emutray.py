@@ -5,15 +5,15 @@ stops them, and waits for a boot to finish. Every device has a fixed console and
 adb endpoint answers over the LAN, so nothing here needs a phone plugged into the machine that runs
 the tests.
 
-Device ids are AVD names: Android8, Android8.1, Android9, Android10, Android11 (API 26 to 30).
-The base URL comes from `emulator.url` in AGENTS.local.md, then `EMUTRAY_URL`. With neither, the
-lab counts as absent and callers skip -- an unreachable lab is a missing environment, never a
-defect in the code under test.
+Device ids are AVD names: Android7.1, Android8, Android8.1, Android9, Android10, Android11,
+Android12 through Android17 (API 25 to 37). The base URL comes from `emulator.url` in
+AGENTS.local.md, then `EMUTRAY_URL`. With neither, the lab counts as absent and callers skip -- an
+unreachable lab is a missing environment, never a defect in the code under test.
 
   python test/emutray.py list
-  python test/emutray.py start Android11 --wait
-  python test/emutray.py stop Android11
-  python test/emutray.py ensure Android11      # start if needed, then adb connect
+  python test/emutray.py start Android10 --wait
+  python test/emutray.py stop Android10
+  python test/emutray.py ensure Android10      # start if needed, then adb connect
 """
 
 import json
@@ -46,8 +46,18 @@ def base_url():
 
 
 def default_device():
-    """The AVD a suite should use when it does not name one: `emulator.device`, else Android11."""
-    return (CFG.get("device") or "Android11").strip()
+    """The AVD a suite should use when it does not name one: `emulator.device`, else Android10."""
+    return (CFG.get("device") or "Android10").strip()
+
+
+def pinned_serial():
+    """The endpoint `emulator.serial` says the default AVD lives on, or "".
+
+    Pinned on purpose: the AVD is the test environment, and an endpoint that moves decides which
+    machine a green came from. `connect` fails when the lab reports a different port for the same
+    device, so a moved device is a loud error instead of a silent swap.
+    """
+    return (CFG.get("serial") or "").strip()
 
 
 def _call(path, timeout=HTTP_TIMEOUT, post=False):
@@ -136,8 +146,18 @@ def connect(dev):
 
     Wireless adb keeps its own table, so a device that is already booted after a reboot of the
     test machine still has to be told about. A failed connect is Absent: nothing is listening.
+
+    The endpoint is pinned by `emulator.serial` for the default device. A lab that answers with a
+    different port is a moved test environment, which is a stated failure rather than a quiet
+    switch: the same green would then describe a machine nobody chose.
     """
     target = dev.get("adbTarget")
+    pinned = pinned_serial()
+    if pinned and dev.get("id") == default_device():
+        if target and target != pinned:
+            raise Absent("%s lives on %s per AGENTS.local.md, but the lab reports %s; fix the port "
+                         "in the lab, not in the test" % (default_device(), pinned, target))
+        target = pinned
     if not target:
         raise Absent("device %s has no adbTarget" % dev.get("id"))
     r = subprocess.run([adb_exe(), "connect", target], capture_output=True, text=True, timeout=60)

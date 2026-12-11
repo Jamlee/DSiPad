@@ -196,20 +196,16 @@ def _getprop(sdk, dev, key):
 def pick_target(sdk):
     """Choose the machine among however many transports adb has.
 
-    Order: an explicit `ANDROID_SERIAL`, then a local AVD, then the phone. The AVD comes first on
-    purpose — it is a throwaway machine that can be rooted, wiped and restarted from a script,
-    while the phone's install gate is a human tapping a ROM screen. A run that has to be repeated
-    therefore costs a minute here and ten minutes there. Two real phones is an ask for a human,
-    not a guess.
+    Order: an explicit `ANDROID_SERIAL`, then the phone. An AVD on this machine is not picked up on
+    its own: it shares one userdata with the lab's Android10 and its image has a different status
+    bar, so its green says nothing about the test environment. The AVD suites name their device
+    through `emulator.url` and pass `ANDROID_SERIAL`, which is the only way an emulator reaches here.
+    Two real phones is an ask for a human, not a guess.
     """
     want = (os.environ.get("ANDROID_SERIAL") or "").strip()
     have = devices(sdk)
     if want and want in have:
         TARGET["serial"] = want
-        return ""
-    avds = [d for d in have if is_avd(sdk, d)]
-    if len(avds) == 1:
-        TARGET["serial"] = avds[0]
         return ""
     phones = [d for d in have
               if not (_getprop(sdk, d, "ro.product.model").startswith("sdk_")
@@ -218,8 +214,8 @@ def pick_target(sdk):
         TARGET["serial"] = phones[0]
         return ""
     if not phones:
-        return ("device environment absent: no phone or AVD on adb (%d transport(s))"
-                % len(have))
+        return ("device environment absent: no phone on adb (%d transport(s); an AVD is only used "
+                "when ANDROID_SERIAL names it)" % len(have))
     return ("device environment absent: %d phones on adb (%s); set ANDROID_SERIAL to choose one"
             % (len(phones), ", ".join(phones)))
 
@@ -309,7 +305,16 @@ def installed_sha(sdk, package):
     for _ in range(3):
         r = adb(sdk, "shell", "pm", "path", package, timeout=30)
         out = (r.stdout or "") + (r.stderr or "")
-        if r.returncode == 0 and "error:" not in out:
+        # `Error: package ... not found` is an answer, not a lost reply: the phone looked and the
+        # package is not there. Read as "no answer" it sent every first install down the blocked
+        # path and the file manager — the only route this ROM allows — was never tried.
+        if "not found" in out or "Unknown package" in out:
+            return ""
+        if r.returncode == 0 and "error:" not in out.lower():
+            break
+        # ColorOS exits 1 with no output for an absent package: a valid
+        # "not installed" answer, not a dropped transport.
+        if not out.strip():
             break
         time.sleep(2)
     else:

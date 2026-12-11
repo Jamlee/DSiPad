@@ -338,6 +338,7 @@ class Phone:
         self._snap_desc = []
         self._snap_why = ""
         self._snap_ts = 0.0
+        self._touch_at = 0.0
         # The last state the probe described, kept so the settle loop can hand it back without
         # asking the device twice for the same beat.
         self._probe = {}
@@ -410,15 +411,17 @@ class Phone:
         return False
 
     def home(self):
-        """退到首页。上一轮可能把手机留在映射页/设置页，前置依赖「首页上有什么」的用例
-        会因此假红——那是在怪上一个用例，不是在怪产品。退不回去就明确失败。"""
-        for _ in range(4):
-            if self.page() == "MainActivity":
-                return True
-            if not self.page():
-                self.front()
-                continue
-            self.back()
+        """The home page, or False when the app could not be put there.
+
+        BACK is not a way home: a `MapActivity` an earlier scenario left in the task comes back to
+        the front instead of going away, and the next step then reads the home page's labels off
+        the mapping page. `MainActivity` is `singleTask`, so one `am start` drops everything above
+        it in the task and puts the home page in front; when that still does not happen the app is
+        broken, and this says so instead of restarting it to hide it.
+        """
+        if self.page() == "MainActivity":
+            return True
+        self._start()
         return self.page() == "MainActivity"
 
     def label(self):
@@ -585,9 +588,16 @@ class Phone:
                              "后面的断言都会在猜" % (tries, (out or "").strip()[-200:]))
 
     def touched(self):
-        """Anything that may have moved the screen: the next hierarchy must be read twice."""
+        """Anything that may have moved the screen: the next hierarchy must be read twice.
+
+        `_touch_at` is the wall clock of that move. `_fresh` refuses a probe written before it, so
+        a step that taps and then asks what is on screen is answered by the frame the tap produced,
+        not by the frame it landed on — a sheet that opens is the common case, and reading the page
+        underneath it made a step tap the label that called the sheet instead of the one inside it.
+        """
         self._dirty = True
         self._snap_ts = 0.0
+        self._touch_at = time.time()
 
     def _probe_raw(self):
         """The probe file as it stands, deduplicated for a moment only.
@@ -610,13 +620,40 @@ class Phone:
             self._state_hint = ""
         return self._probe
 
+    def _probe_now(self):
+        """The probe file, but never one written before the last tap this Phone sent.
+
+        The app publishes a frame the moment a window lays out or takes the focus, so the frame a
+        tap produced is normally there within a few dozen milliseconds. This waits for that frame
+        and no longer: past the deadline the file is a picture of the moment before the tap, and
+        the caller is told so (`_fresh` is False) rather than being handed it as the answer.
+        """
+        self._probe_raw()
+        if self._fresh():
+            return self._probe
+        deadline = time.monotonic() + 0.5
+        while time.monotonic() < deadline:
+            time.sleep(0.05)
+            self._probe_ts = 0.0
+            self._probe_raw()
+            if self._fresh():
+                return self._probe
+        return self._probe
+
     def _fresh(self):
-        """Whether the probe describes this moment rather than the one before the last tap."""
+        """Whether the probe describes this moment rather than the one before the last tap.
+
+        Two bounds, both needed: the file must be recent (`SNAP_MAX_AGE`), and it must be newer than
+        the last tap this Phone sent. The age alone let a sheet's caller read the page behind the
+        sheet for a whole two seconds, which is how a step ended up tapping 「清空全部」 on the page
+        instead of 「清空」 in the dialog that page had just opened.
+        """
         try:
-            age = (time.time() * 1000 - float(self._probe.get("ts") or 0)) / 1000.0
+            ts = float(self._probe.get("ts") or 0) / 1000.0
         except (TypeError, ValueError):
             return False
-        return age <= self.SNAP_MAX_AGE
+        now = time.time()
+        return ts >= self._touch_at and 0 <= now - ts <= self.SNAP_MAX_AGE
 
     def _snapshot(self):
         """The app's own answer to "what is on screen", or [] when it has nothing to say.
@@ -630,7 +667,7 @@ class Phone:
         now = time.monotonic()
         if now - self._snap_ts < self.SNAP_TTL:
             return self._snap
-        snap = self._probe_raw()
+        snap = self._probe_now()
         self._snap_ts = now
         self._snap = []
         self._snap_desc = []
@@ -775,7 +812,7 @@ class Phone:
         killed process, or a build from before this file existed — and then the caller pays for
         dumpsys.
         """
-        snap = self._probe_raw()
+        snap = self._probe_now()
         if not self._fresh():
             return ""
         if not snap.get("focus"):
