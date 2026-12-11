@@ -75,10 +75,6 @@ static NSMutableArray *gLog;
 static NSString *gPaintedTheme;
 static NSMutableSet *gGreyCards;
 static NSString *gLastHex;
-static BOOL gRelay;
-static int gRelayPort = 0;
-static int gRAPid = -1;
-static NSDate *gRALast = nil;
 /* The MODE-key target mirrored from the phone: which app the guide key opens. Defaults to
    RetroArch until a TARGET packet lands; the card hint and the guide label both follow it. */
 static NSString *gOpenTarget = @"retroarch";
@@ -311,7 +307,7 @@ static int allocSlot(NSMutableDictionary *devs) {
     return 8;
 }
 
-/* Dispatch of one data packet: either a relay status report or a pad report */
+/* Dispatch of one incoming pad-report packet. */
 /* Android sends "THEME <key>" after a theme change; the implementation sits at the end of the file
    because it needs PadVC */
 static void applyRemoteTheme(NSString *key);
@@ -373,26 +369,9 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
         NSString *hexv = (isPkt && ps.count > 3) ? ps[3] : @"";
         int cnt = (!isPkt && ps.count > 3) ? [ps[3] intValue] : 0;
         NSString *key = sport > 0 ? [NSString stringWithFormat:@"%@:%d", ipv, sport] : ipv;
-        BOOL up = [cmd isEqualToString:@"DSIPAD|RELAY_UP"];
-        BOOL alive = [cmd isEqualToString:@"DSIPAD|ALIVE"];
         BOOL dev = [cmd isEqualToString:@"DSIPAD|DEV"] || isPkt;
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (up) {
-                int lp = ps.count > 2 ? [ps[2] intValue] : 0;
-                if (lp > 0) {
-                    gRelayPort = lp;
-                    gRAPid = [ps[1] intValue];
-                    gRALast = [NSDate date];
-                    logLine([NSString stringWithFormat:T(@"relay 已就绪 pid=%d 回发端口=%d",
-                                                        @"relay ready, pid=%d replies on %d"), gRAPid, lp]);
-                }
-            } else if (alive) {
-                int p = [ipv intValue];
-                if (gRAPid != p) logLine([NSString stringWithFormat:T(@"relay 心跳：RetroArch pid=%d",
-                                                                      @"relay heartbeat: RetroArch pid=%d"), p]);
-                gRAPid = p; gRALast = [NSDate date];
-                [[NSNotificationCenter defaultCenter] postNotificationName:@"DsiPadUpdate" object:nil];
-            } else if (dev) {
+            if (dev) {
                 NSMutableDictionary *info = gDevices[key];
                 if (!info) {
                     info = [NSMutableDictionary dictionary];
@@ -602,6 +581,13 @@ static void dsipadHandle(const char *buf, ssize_t n, struct sockaddr_in from, in
             gOpenTarget = ([t isEqualToString:@"ppsspp"] || [t isEqualToString:@"retroarch"])
                     ? t : @"retroarch";
             [[NSNotificationCenter defaultCenter] postNotificationName:@"DsiPadUpdate" object:nil];
+        });
+        return;
+    }
+    /* PS / XBOX key edge: toggle the target chooser. UI state only; the daemon does not forward MODE. */
+    if (strcmp(buf, TOK_MODE) == 0) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[NSNotificationCenter defaultCenter] postNotificationName:@"DsiPadOpenChooser" object:nil];
         });
         return;
     }
@@ -1112,10 +1098,8 @@ static void writeStateJSON(void) {
         @"bg": DSIBgFor([RDTheme cur].bgName, [RDTheme cur].hideBg),
         @"hideBg": @([RDTheme cur].hideBg),
         @"langMode": gLangMode ?: @"auto",
-        /* Probes for the two settings-page facts: the relay switch and the event-stream length.
-           A case reads "the switch really flipped" and "clear really cleared", not "the button
-           can be tapped" */
-        @"relay": @(gRelay),
+        /* Probe for the settings-page event-stream length: a case reads "clear really cleared",
+           not "the button can be tapped". */
         @"logCount": @((long)gLog.count),
         @"zh": @(gZh),
         @"devices": devs,
@@ -1986,11 +1970,15 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
     shL3.frame = CGRectMake(lx + s / 2 - sw / 2, midY + s / 2 + 3, sw, sh);
     shR3.frame = CGRectMake(rx + s / 2 - sw / 2, midY + s / 2 + 3, sw, sh);
 
+    /* SEL/STA sit under the middle block, the place the touch pad holds on the pad itself, and
+       centre on that block rather than on the card: the block sits between the two sticks and
+       is not the card's own centre, so centring on cw left the pair looking off to one side. */
     CGFloat pw = 34, ph = 22, pg = 8;
-    CGFloat px = (cw - (pw * 2 + pg)) / 2;
+    CGFloat px = mx - (pw * 2 + pg) / 2;
+    CGFloat py = CGRectGetMaxY(self.guideBox.frame) + 4;
     for (int i = 0; i < 2; i++) {
         UILabel *v = self.pills[i];
-        v.frame = CGRectMake(px + i * (pw + pg), bodyBot - ph, pw, ph);
+        v.frame = CGRectMake(px + i * (pw + pg), py, pw, ph);
     }
 
     self.chart.frame = CGRectMake(14, ch - 12 - chartH, cw - 28, chartH);
@@ -2060,7 +2048,7 @@ static BOOL isXboxName(NSString *nm)
     CGPoint p = CGPointMake(bx / 2 + vx * R, by / 2 + vy * R);
     if (CGPointEqualToPoint(self.knob.center, p)) return;
     /* The 0.08 s ease here existed because the data had only nine discrete positions (-1/0/1) and
-       assigning directly jumped. The relay now pushes a continuous value at 125 Hz while the stick
+       assigning directly jumped. The stream now pushes a continuous value at 125 Hz while the stick
        moves, and the easing became a drag: every new value cut the previous animation short, the
        knob could never keep up with the hand and never reached the rim. Set the position outright
        and let the display follow the data. */
@@ -2159,9 +2147,7 @@ static BOOL isXboxName(NSString *nm)
 /* ---------- settings ---------- */
 @interface SettingsVC : UIViewController <UITableViewDataSource>
 @property (nonatomic, strong) UITableView *table;
-@property (nonatomic, strong) UISwitch *relaySwitch;
 @property (nonatomic, strong) UIView *header;
-@property (nonatomic, strong) UIView *relayCard;
 @property (nonatomic, strong) UIView *langCard;
 @property (nonatomic, strong) UISegmentedControl *langPick;
 @property (nonatomic, strong) UILabel *logHead, *logCount;
@@ -2212,40 +2198,8 @@ static BOOL isXboxName(NSString *nm)
     [clr addTarget:self action:@selector(clearLog) forControlEvents:UIControlEventTouchUpInside];
     [self.header addSubview:clr];
 
-    /* The relay switch gets its own card: it switches a pipe, it is not part of the log, and
-       sitting on top of the event stream made people think the line scrolling past was the real
-       control */
-    self.relayCard = [[UIView alloc] initWithFrame:CGRectMake(16, 72, w - 32, 80)];
-    self.relayCard.backgroundColor = RD_CARD;
-    self.relayCard.layer.cornerRadius = 14;
-    self.relayCard.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
-    self.relayCard.layer.borderColor = RD_LINE.CGColor;
-    [self.view addSubview:self.relayCard];
-
-    UILabel *rl = [[UILabel alloc] initWithFrame:CGRectMake(16, 14, w - 140, 22)];
-    rl.text = T(@"转发到 RetroArch 内的 relay", @"Forward to relay inside RetroArch");
-    rl.font = [UIFont fontWithName:@"AvenirNext-DemiBold" size:15] ?: [UIFont boldSystemFontOfSize:15];
-    rl.textColor = RD_TEXT;
-    [self.relayCard addSubview:rl];
-
-    UILabel *rd = [[UILabel alloc] initWithFrame:CGRectMake(16, 38, w - 140, 18)];
-    rd.text = T(@"关闭后只显示、不注入，手柄按键不传给 RetroArch",
-                @"off: display only, buttons are not forwarded");
-    rd.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
-    rd.textColor = RDt(@"dim", 1);
-    [self.relayCard addSubview:rd];
-
-    self.relaySwitch = [[UISwitch alloc] initWithFrame:CGRectMake(w - 32 - 66, 24, 60, 30)];
-    self.relaySwitch.on = gRelay;
-    self.relaySwitch.onTintColor = RD_ACCENT;
-    /* The self-tap hook finds the switch by name: a UISwitch has no text, and coordinates follow
-       the layout */
-    self.relaySwitch.accessibilityIdentifier = @"relaySwitch";
-    [self.relaySwitch addTarget:self action:@selector(toggleRelay) forControlEvents:UIControlEventValueChanged];
-    [self.relayCard addSubview:self.relaySwitch];
-
     /* Language: the same three modes as the phone; the whole screen rewords at once, no restart */
-    self.langCard = [[UIView alloc] initWithFrame:CGRectMake(16, 160, w - 32, 96)];
+    self.langCard = [[UIView alloc] initWithFrame:CGRectMake(16, 72, w - 32, 96)];
     self.langCard.backgroundColor = RD_CARD;
     self.langCard.layer.cornerRadius = 14;
     self.langCard.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
@@ -2319,13 +2273,8 @@ static BOOL isXboxName(NSString *nm)
     [super viewDidLayoutSubviews];
     CGFloat w = self.view.bounds.size.width, h = self.view.bounds.size.height;
     self.header.frame = CGRectMake(0, 0, w, 60);
-    self.relayCard.frame = CGRectMake(16, 72, w - 32, 80);
-    self.langCard.frame = CGRectMake(16, 160, w - 32, 96);
+    self.langCard.frame = CGRectMake(16, 72, w - 32, 96);
     self.langPick.frame = CGRectMake(16, 54, w - 64, 32);
-    for (UIView *v in self.relayCard.subviews) {
-        if ([v isKindOfClass:[UISwitch class]]) v.frame = CGRectMake(w - 32 - 66, 24, 60, 30);
-        else v.frame = CGRectMake(16, v.frame.origin.y, w - 140, v.frame.size.height);
-    }
     self.logHead.frame = CGRectMake(20, 270, w - 40, 18);
     self.logCount.frame = CGRectMake(20, 270, w - 40, 18);
     self.table.frame = CGRectMake(0, 294, w, h - 294 - 34);
@@ -2336,8 +2285,6 @@ static BOOL isXboxName(NSString *nm)
         if (v.tag == 98) v.frame = CGRectMake(w - 172, 14, 66, 32);
     }
 }
-
-- (void)toggleRelay { gRelay = self.relaySwitch.isOn; logLine(gRelay ? T(@"转发已开启 → relay", @"Forwarding on → relay") : T(@"转发已关闭", @"Forwarding off")); }
 
 /* A language change has to rebuild the root controller (every string is assembled in
    viewDidLoad); once that is done the settings page is presented again */
@@ -2538,7 +2485,6 @@ static UIImage *DSIGearIcon(CGFloat size) {
         }
     }
     gLog = [NSMutableArray array];
-    gRelay = YES;
     self.cards = [NSMutableDictionary dictionary];
     /* This new screen has not painted a card yet, so the old grey-card record is voided here; the
        next setOnline beat records it again */
@@ -2741,6 +2687,7 @@ static UIImage *DSIGearIcon(CGFloat size) {
     [self layoutUI];
     startListener();
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(render) name:@"DsiPadUpdate" object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(openAppChooser) name:@"DsiPadOpenChooser" object:nil];
     /* The receive thread no longer pushes the UI per packet; a snapshot is taken here at 8 fps */
     self.snapTimer = [NSTimer scheduledTimerWithTimeInterval:0.12 target:self selector:@selector(pumpSnapshots) userInfo:nil repeats:YES];
     [self refreshPills];
@@ -3281,6 +3228,11 @@ static UIImage *DSIGearIcon(CGFloat size) {
    card's guide label. The actual app launch still goes through the daemon OPEN when the pad key
    is pressed. */
 - (void)openAppChooser {
+    /* Press the key again to close the sheet, the way the ○ back does. */
+    if ([self.presentedViewController isKindOfClass:[AppTargetVC class]]) {
+        [self.presentedViewController dismissViewControllerAnimated:NO completion:nil];
+        return;
+    }
     AppTargetVC *v = [[AppTargetVC alloc] init];
     v.modalPresentationStyle = UIModalPresentationOverCurrentContext;
     v.onPick = ^(NSString *key) {

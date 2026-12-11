@@ -259,6 +259,17 @@ int main(int argc, const char *argv[]) {
             double unk[RD_MAX_PORTS] = {0, 0, 0, 0};
             checkInt(RDHudPick(one, unk, &best), RDHudUnknown,
                      @"hud: a live pad with no measurement shows the unknown colour");
+
+            // The pill is its own window, so it does not turn with the game: an origin saved in
+            // portrait can sit outside the landscape bounds.
+            checkFloat((float)RDClampPillOrigin(300, 56, 1024), 300,
+                       @"hud: a pill already on screen keeps its place after a rotation");
+            checkFloat((float)RDClampPillOrigin(1000, 56, 1024), 968,
+                       @"hud: a pill past the right edge stops one width inside it");
+            checkFloat((float)RDClampPillOrigin(-4, 56, 768), 0,
+                       @"hud: a pill past the left edge comes back to it");
+            checkFloat((float)RDClampPillOrigin(14, 56, 40), 0,
+                       @"hud: a window narrower than the pill pins it to the origin");
         }
 
         // --- theme: the picker grid fills the screen, whichever way the iPad is held ---

@@ -146,6 +146,13 @@ static volatile int gUseFake;
 static volatile int gForceLS[N_PORTS];
 static volatile int gStartPrev[N_PORTS], gSelPrev[N_PORTS];
 
+/* One main-queue pass per burst of changes, and no passes at all while the app is not frontmost.
+   A stick move used to queue a block per element (six of them), so a main thread busy loading a
+   ROM turned them into a burst of RetroArch callbacks — which reads as the game freezing. */
+static volatile int gActive = 1;
+static volatile int gFirePending[N_PORTS];
+static void rd_schedule_fire(int p);
+
 /* ---------------- macros: whole table at once, replayed on this clock ---------------- */
 /* The phone sends one MTRIG packet carrying the whole frame table; when each frame becomes
    active is decided by this clock inside RetroArch, so Wi-Fi jitter and Bluetooth batching drop
@@ -177,10 +184,19 @@ static unsigned rd_bits(int p)
 #define BP(p, i) ((rd_bits(p) >> (i)) & 1u)
 
 /* ---------------- element objects ---------------- */
+/* A profile-level handler (GCExtendedGamepad.valueChangedHandler) is told which element moved, so
+   every element reports to the gamepad that owns it. PPSSPP sets only that one handler and never
+   polls, which is why an element that fires nothing is a dead control there. */
+@protocol RDOwner <NSObject>
+- (void)rd_touch:(id)element;
+@end
+
 @interface RDBtn : NSObject
-{ @public int _port; int _bit; id _h; BOOL _prev; float _prevVal; }
+{ @public int _port; int _bit; id _h; BOOL _prev; float _prevVal; BOOL _dirty; __weak id<RDOwner> _owner; }
 - (instancetype)initPort:(int)p bit:(int)b;
+- (void)rd_setOwner:(id<RDOwner>)o;
 - (void)rd_refresh;
+- (void)rd_emit;
 @end
 
 @implementation RDBtn
@@ -205,26 +221,36 @@ static unsigned rd_bits(int p)
 - (id)collection { return nil; }
 - (id)valueChangedHandler { return _h; }
 - (void)setValueChangedHandler:(id)h { _h = h; }
+- (void)rd_setOwner:(id<RDOwner>)o { _owner = o; }
 - (void)rd_refresh
 {
     BOOL pressed = [self isPressed];
     float val = [self value];
-    if (_h == nil) { _prev = pressed; _prevVal = val; return; }
     if (pressed == _prev && val == _prevVal) return;
     _prev = pressed; _prevVal = val;
+    _dirty = YES;
+    if (_h) rd_schedule_fire(_port);
+}
+/* Called on the main queue, once per burst. Reads the state now rather than the copy taken on the
+   receive thread, so a burst of changes delivers the latest value once instead of every step. */
+- (void)rd_emit
+{
+    if (!_dirty) return;
+    _dirty = NO;
     id h = _h;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        ((void (^)(id, float, BOOL))h)(self, val, pressed);
-    });
+    if (h) ((void (^)(id, float, BOOL))h)(self, [self value], [self isPressed]);
+    [_owner rd_touch:self];
 }
 - (NSString *)localizedName { return @"button"; }
 - (NSString *)description { return [NSString stringWithFormat:@"<RDBtn p%d bit=%d>", _port, _bit]; }
 @end
 
 @interface RDAxis : NSObject
-{ @public int _port; int _axis; id _h; float _prevVal; }
+{ @public int _port; int _axis; id _h; float _prevVal; BOOL _dirty; __weak id<RDOwner> _owner; }
 - (instancetype)initPort:(int)p axis:(int)a;
+- (void)rd_setOwner:(id<RDOwner>)o;
 - (void)rd_refresh;
+- (void)rd_emit;
 @end
 
 @implementation RDAxis
@@ -245,16 +271,22 @@ static unsigned rd_bits(int p)
 - (id)collection { return nil; }
 - (id)valueChangedHandler { return _h; }
 - (void)setValueChangedHandler:(id)h { _h = h; }
+- (void)rd_setOwner:(id<RDOwner>)o { _owner = o; }
 - (void)rd_refresh
 {
     float v = [self value];
-    if (_h == nil) { _prevVal = v; return; }
     if (v == _prevVal) return;
     _prevVal = v;
+    _dirty = YES;
+    if (_h) rd_schedule_fire(_port);
+}
+- (void)rd_emit
+{
+    if (!_dirty) return;
+    _dirty = NO;
     id h = _h;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        ((void (^)(id, float))h)(self, v);
-    });
+    if (h) ((void (^)(id, float))h)(self, [self value]);
+    [_owner rd_touch:self];
 }
 - (NSString *)localizedName { return @"axis"; }
 - (NSString *)description { return [NSString stringWithFormat:@"<RDAxis p%d a%d>", _port, _axis]; }
@@ -280,9 +312,11 @@ static BOOL rd_dir_pressed(int p, int kind, int dir)
 }
 
 @interface RDDir : NSObject
-{ @public int _port; int _kind; int _dir; id _h; BOOL _prev; float _prevVal; }
+{ @public int _port; int _kind; int _dir; id _h; BOOL _prev; float _prevVal; BOOL _dirty; __weak id<RDOwner> _owner; }
 - (instancetype)initPort:(int)p kind:(int)k dir:(int)d;
+- (void)rd_setOwner:(id<RDOwner>)o;
 - (void)rd_refresh;
+- (void)rd_emit;
 @end
 
 @implementation RDDir
@@ -297,25 +331,35 @@ static BOOL rd_dir_pressed(int p, int kind, int dir)
 - (id)collection { return nil; }
 - (id)valueChangedHandler { return _h; }
 - (void)setValueChangedHandler:(id)h { _h = h; }
+- (void)rd_setOwner:(id<RDOwner>)o { _owner = o; }
 - (void)rd_refresh
 {
     BOOL pressed = [self isPressed];
     float val = [self value];
-    if (_h == nil) { _prev = pressed; _prevVal = val; return; }
     if (pressed == _prev && val == _prevVal) return;
     _prev = pressed; _prevVal = val;
+    _dirty = YES;
+    if (_h) rd_schedule_fire(_port);
+}
+- (void)rd_emit
+{
+    if (!_dirty) return;
+    _dirty = NO;
     id h = _h;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        ((void (^)(id, float, BOOL))h)(self, val, pressed);
-    });
+    if (h) ((void (^)(id, float, BOOL))h)(self, [self value], [self isPressed]);
+    [_owner rd_touch:self];
 }
 - (NSString *)localizedName { return @"dir"; }
 - (NSString *)description { return [NSString stringWithFormat:@"<RDDir p%d>", _port]; }
 @end
 
 @interface RDStick : NSObject
-{ @public int _port; int _kind; RDAxis *_xa, *_ya; id _up, _down, _left, _right; }
+{ @public int _port; int _kind; RDAxis *_xa, *_ya; id _up, _down, _left, _right;
+  id _h; float _prevX, _prevY; BOOL _dirty; __weak id<RDOwner> _owner; }
 - (instancetype)initPort:(int)p kind:(int)k;
+- (void)rd_setOwner:(id<RDOwner>)o;
+- (void)rd_refresh;
+- (void)rd_emit;
 @end
 
 @implementation RDStick
@@ -340,26 +384,55 @@ static BOOL rd_dir_pressed(int p, int kind, int dir)
 - (id)right { return _right; }
 - (id)collection { return nil; }
 - (BOOL)isAnalog { return YES; }
-- (id)valueChangedHandler { return nil; }
-- (void)setValueChangedHandler:(id)h { (void)h; }
+- (id)valueChangedHandler { return _h; }
+- (void)setValueChangedHandler:(id)h { _h = h; }
+- (void)rd_setOwner:(id<RDOwner>)o
+{
+    _owner = o;
+    [_xa rd_setOwner:o]; [_ya rd_setOwner:o];
+    [_up rd_setOwner:o]; [_down rd_setOwner:o]; [_left rd_setOwner:o]; [_right rd_setOwner:o];
+}
 - (void)rd_refresh
 {
     [_xa rd_refresh]; [_ya rd_refresh];
     [_up rd_refresh]; [_down rd_refresh]; [_left rd_refresh]; [_right rd_refresh];
+
+    /* The direction pad's own handler carries both axes at once — that is the shape PPSSPP reads a
+       dpad in. Without it the four direction buttons tick over and nothing is delivered. */
+    float x = [_xa value];
+    float y = [_ya value];
+    if (x == _prevX && y == _prevY) return;
+    _prevX = x; _prevY = y;
+    _dirty = YES;
+    if (_h) rd_schedule_fire(_port);
+}
+- (void)rd_emit
+{
+    [_xa rd_emit]; [_ya rd_emit];
+    [_up rd_emit]; [_down rd_emit]; [_left rd_emit]; [_right rd_emit];
+    if (!_dirty) return;
+    _dirty = NO;
+    id h = _h;
+    if (h) ((void (^)(id, float, float))h)(self, [_xa value], [_ya value]);
+    [_owner rd_touch:self];
 }
 - (NSString *)localizedName { return @"stick"; }
 - (NSString *)description { return [NSString stringWithFormat:@"<RDStick p%d>", _port]; }
 @end
 
-@interface RDGamepad : NSObject
+@interface RDGamepad : NSObject <RDOwner>
 {
 @public
     int _port;
     RDStick *_dpad, *_ls, *_rs;
     RDBtn *_a, *_b, *_x, *_y, *_l1, *_r1, *_l2, *_r2, *_l3, *_r3, *_menu, *_opts, *_home;
     id _ctrl;
+    id _h;
+    id _lastTouch;
 }
 - (instancetype)initPort:(int)p;
+- (void)rd_refresh;
+- (void)rd_emit;
 @end
 
 @implementation RDGamepad
@@ -386,6 +459,12 @@ static BOOL rd_dir_pressed(int p, int kind, int dir)
         _menu = [[RDBtn alloc] initPort:p bit:10];
         _opts = [[RDBtn alloc] initPort:p bit:11];
         _home = [[RDBtn alloc] initPort:p bit:99];
+
+        /* Every element reports changes here; PPSSPP installs one handler on the profile and
+           dispatches on the element it is handed. */
+        [_dpad rd_setOwner:self]; [_ls rd_setOwner:self]; [_rs rd_setOwner:self];
+        RDBtn *all[] = { _a, _b, _x, _y, _l1, _r1, _l2, _r2, _l3, _r3, _menu, _opts, _home };
+        for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) [all[i] rd_setOwner:self];
     }
     return self;
 }
@@ -416,8 +495,26 @@ static BOOL rd_dir_pressed(int p, int kind, int dir)
     RDBtn *btns[] = { _a, _b, _x, _y, _l1, _r1, _l2, _r2, _l3, _r3, _menu, _opts, _home };
     for (size_t i = 0; i < sizeof(btns) / sizeof(btns[0]); i++) [btns[i] rd_refresh];
 }
-- (id)valueChangedHandler { return nil; }
-- (void)setValueChangedHandler:(id)h { (void)h; }
+- (id)valueChangedHandler { return _h; }
+- (void)setValueChangedHandler:(id)h { _h = h; }
+/* PPSSPP dispatches on the element it is handed; one profile pass per burst reports the last one
+   that moved, and the handler reads every other element from the profile anyway. Called from
+   rd_emit, which already runs inside the pass, so it must not schedule another one. */
+- (void)rd_touch:(id)element
+{
+    if (!_h) return;
+    _lastTouch = element;
+}
+- (void)rd_emit
+{
+    [_dpad rd_emit]; [_ls rd_emit]; [_rs rd_emit];
+    RDBtn *btns[] = { _a, _b, _x, _y, _l1, _r1, _l2, _r2, _l3, _r3, _menu, _opts, _home };
+    for (size_t i = 0; i < sizeof(btns) / sizeof(btns[0]); i++) [btns[i] rd_emit];
+    id e = _lastTouch;
+    _lastTouch = nil;
+    id h = _h;
+    if (e && h) ((void (^)(id, id))h)(self, e);
+}
 - (id)saveSnapshot { return nil; }
 - (NSString *)description { return [NSString stringWithFormat:@"<RDGamepad p%d>", _port]; }
 @end
@@ -463,6 +560,27 @@ static void (^gPaused[N_PORTS])(id);
 - (NSString *)description { return [NSString stringWithFormat:@"<RDController p%d>", _port]; }
 @end
 
+/* ---------------- main-queue coalescing ---------------- */
+/* The body of the block runs on the main queue; everything that calls rd_schedule_fire runs on the
+   receive thread. */
+static void rd_fire_pending(int p)
+{
+    /* Cleared first: a change that lands while the pass runs schedules the next pass instead of
+       being dropped. */
+    gFirePending[p] = 0;
+    if (!gActive) return;
+    id c = gCtls[p];
+    if (!c) return;
+    [((RDController *)c)->_gp rd_emit];
+}
+
+static void rd_schedule_fire(int p)
+{
+    if (!gActive) return;
+    if (__sync_lock_test_and_set(&gFirePending[p], 1)) return;
+    dispatch_async(dispatch_get_main_queue(), ^{ rd_fire_pending(p); });
+}
+
 /* ---------------- +[GCController controllers] ---------------- */
 typedef NSArray *(*CtrlIMP)(id, SEL);
 static CtrlIMP gOrigControllers;
@@ -493,10 +611,21 @@ static void rd_install_hook(void)
     RDLog("[v5] hook +[GCController controllers] ok");
 }
 
-static void rd_post_connect(int p)
+/* Announcing the same object twice is what makes RetroArch rebuild its input device list twice, and
+   a rebuild on a busy main thread is what a player sees as the game freezing. Two attempts are
+   enough: the second only fires when the app never asked for the list since the first, which is the
+   one sign that it missed us. */
+static int gAnnounceTries[N_PORTS];
+static int gQueriesAtAnnounce[N_PORTS];
+
+static void rd_announce(int p)
 {
     if (!gCtls[p]) return;
-    RDLog("[v5] p%d post GCControllerDidConnectNotification", p);
+    if (gAnnounceTries[p] >= 2) return;
+    if (gAnnounceTries[p] > 0 && gQueries != gQueriesAtAnnounce[p]) return;
+    gAnnounceTries[p]++;
+    gQueriesAtAnnounce[p] = gQueries;
+    RDLog("[v5] p%d announce #%d GCControllerDidConnectNotification", p + 1, gAnnounceTries[p]);
     [[NSNotificationCenter defaultCenter] postNotificationName:@"GCControllerDidConnectNotification"
                                                         object:gCtls[p]];
 }
@@ -508,6 +637,7 @@ static void rd_post_disconnect(int p)
     id c = gCtls[p];
     if (!c) return;
     gCtls[p] = nil;
+    gAnnounceTries[p] = 0;   /* a rebuilt pad is a new object and has to be announced again */
     RDLog("[v5] dropped the fake pad on P%d (port idle)", p + 1);
     dispatch_async(dispatch_get_main_queue(), ^{
         [[NSNotificationCenter defaultCenter] postNotificationName:@"GCControllerDidDisconnectNotification"
@@ -523,8 +653,8 @@ static void rd_fire_pause(int p)
     dispatch_async(dispatch_get_main_queue(), ^{ if (h) h(gCtls[p]); });
 }
 
-/* Re-run every element's stored handler after a state update. Called from the UDP
-   thread; each element hops to the main queue before invoking its block. */
+/* Re-run every element's stored handler after a state update. Called from the UDP thread; the
+   elements only mark themselves dirty and one main-queue pass delivers the whole burst. */
 static void rd_refresh_controller(int p)
 {
     if (!gCtls[p]) return;
@@ -539,8 +669,24 @@ static void rd_refresh_controller(int p)
        P1   9.8ms
        P2  11.2ms
    The numbers come from dsipadd's "RTT <port> <ms>", measured per port.
-   The window only takes touches inside its own rectangle; anywhere else hitTest returns nil and
-   the touch goes through to RetroArch. */
+   The window covers the host's bounds so its coordinate space turns with the game; hitTest returns
+   nil everywhere outside the pill, so those touches go through to the game. */
+@class RDHudWindow;
+
+static RDHudWindow *gHudWin;
+static UIView     *gHudBox;
+static UILabel    *gHudLabel;
+
+/* The host app's own window: ours is never key, so it is the first window that is not ours. Its
+   bounds already follow the orientation — [UIScreen mainScreen].bounds does not, which is how the
+   pill kept a portrait position while PPSSPP went landscape. */
+static CGRect rd_host_bounds(void)
+{
+    for (UIWindow *w in [UIApplication sharedApplication].windows)
+        if (w != gHudWin) return w.bounds;
+    return [UIScreen mainScreen].bounds;
+}
+
 @interface RDHudWindow : UIWindow
 - (void)handlePan:(UIPanGestureRecognizer *)g;
 @end
@@ -554,33 +700,21 @@ static void rd_refresh_controller(int p)
     return hit;
 }
 
-/* Dragging: the whole box follows the finger, clamped to the screen. A refresh only changes the
-   size and never the origin, so the position survives. */
+/* Dragging: the pill follows the finger, clamped to the window. The window itself covers the
+   host's bounds, so the clamp is right in either orientation; a refresh only changes the size and
+   never the origin, so the position survives. */
 - (void)handlePan:(UIPanGestureRecognizer *)g
 {
     CGPoint d = [g translationInView:nil];
     [g setTranslation:CGPointZero inView:nil];
+    if (!gHudBox) return;
 
-    CGRect f = self.frame;
-    f.origin.x += d.x;
-    f.origin.y += d.y;
-    CGRect scr = [UIScreen mainScreen].bounds;
-    CGFloat maxX = scr.size.width - f.size.width;
-    CGFloat maxY = scr.size.height - f.size.height;
-    /* after a rotation maxX/maxY can go negative */
-    if (maxX < 0) maxX = 0;
-    if (maxY < 0) maxY = 0;
-    if (f.origin.x < 0) f.origin.x = 0;
-    if (f.origin.y < 0) f.origin.y = 0;
-    if (f.origin.x > maxX) f.origin.x = maxX;
-    if (f.origin.y > maxY) f.origin.y = maxY;
-    self.frame = f;
+    CGRect f = gHudBox.frame;
+    f.origin.x = RDClampPillOrigin(f.origin.x + d.x, f.size.width, self.bounds.size.width);
+    f.origin.y = RDClampPillOrigin(f.origin.y + d.y, f.size.height, self.bounds.size.height);
+    gHudBox.frame = f;
 }
 @end
-
-static RDHudWindow *gHudWin;
-static UIView     *gHudBox;
-static UILabel    *gHudLabel;
 
 /* One number only: there is one link, and a per-port list both takes space and contradicts itself.
    The pill shows the smallest RTT among live pads — a measurement artefact caused by port order
@@ -615,17 +749,23 @@ static void rd_hud_refresh(void)
     gHudLabel.textColor = c;
 
     CGFloat h = 28;
-    /* Size only, origin kept: the 0.3 s refresh must not drag a moved pill back to the corner.
+    /* The window covers the host's bounds so its coordinate space follows a rotation; the pill
+       keeps its own origin, clamped back inside when the screen changes shape. Size only, origin
+       otherwise kept: the 0.3 s refresh must not drag a moved pill back to the corner.
        The content is one "8 ms", so the box narrows to the text instead of keeping the width the
        old multi-line layout needed. */
+    CGRect host = rd_host_bounds();
+    if (!CGRectEqualToRect(gHudWin.frame, host)) gHudWin.frame = host;
+
     CGFloat tw = [s sizeWithAttributes:@{NSFontAttributeName: gHudLabel.font}].width;
     CGFloat wd = ceil(tw) + 20;
     if (wd < 56) wd = 56;
     if (wd > 126) wd = 126;
-    CGRect f = gHudWin.frame;
+    CGRect f = gHudBox.frame;
     f.size = CGSizeMake(wd, h);
-    gHudWin.frame = f;
-    gHudBox.frame = CGRectMake(0, 0, wd, h);
+    f.origin.x = RDClampPillOrigin(f.origin.x, wd, host.size.width);
+    f.origin.y = RDClampPillOrigin(f.origin.y, h, host.size.height);
+    gHudBox.frame = f;
     gHudLabel.frame = CGRectMake(9, 4, wd - 18, h - 8);
 }
 
@@ -642,7 +782,11 @@ static void rd_hud_start(void)
 {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (gHudWin) return;
-        RDHudWindow *w = [[RDHudWindow alloc] initWithFrame:CGRectMake(14, 14, 126, 28)];
+        /* The window is the host's rectangle, not the pill's: a window sized to the pill keeps the
+           coordinate space it was created in, so after a rotation the pill stayed where portrait
+           put it. Covering the host makes the space follow the game; hitTest below keeps every
+           touch outside the pill going to the game. */
+        RDHudWindow *w = [[RDHudWindow alloc] initWithFrame:rd_host_bounds()];
         w.windowLevel = UIWindowLevelStatusBar + 10;
         w.backgroundColor = [UIColor clearColor];
         w.userInteractionEnabled = YES;   /* only for dragging; hitTest narrows the area */
@@ -651,7 +795,7 @@ static void rd_hud_start(void)
         UIViewController *vc = [[UIViewController alloc] init];
         vc.view.backgroundColor = [UIColor clearColor];
 
-        UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 126, 28)];
+        UIView *box = [[UIView alloc] initWithFrame:CGRectMake(14, 14, 126, 28)];
         box.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.45];
         box.layer.cornerRadius = 9;
         box.layer.masksToBounds = YES;
@@ -726,6 +870,30 @@ static void rd_udp_bind(void)
     RDLog("[v5] UDP listening %d", gUdpPort);
 }
 
+/* Heartbeat: announce this injected tweak's loopback frame port to the daemon on 9000. The
+   daemon forwards frames to a target only while it keeps hearing this; a closed listener stops
+   heartbeating and goes quiet. Sends only while the frame port stays bound (gUdpFD >= 0), so a
+   backgrounded app that released its fd drops off automatically. */
+static void rd_heartbeat_thread(void)
+{
+    struct sockaddr_in daemon;
+    memset(&daemon, 0, sizeof daemon);
+    daemon.sin_family = AF_INET;
+    daemon.sin_port = htons(PORT_DATA);
+    daemon.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    while (1) {
+        pthread_mutex_lock(&gUdpLock);
+        int fd = gUdpFD;
+        pthread_mutex_unlock(&gUdpLock);
+        if (fd >= 0) {
+            char b[32];
+            int bl = snprintf(b, sizeof b, "%s%d", TOK_RDMFI_UP, gUdpPort);
+            sendto(fd, b, bl, 0, (struct sockaddr *)&daemon, sizeof daemon);
+        }
+        sleep(2);
+    }
+}
+
 static void rd_udp_thread(void)
 {
     rd_udp_bind();
@@ -759,6 +927,7 @@ static void rd_udp_thread(void)
            in the same cell on screen, and an unused pad inside RetroArch. */
         if (!strncmp(buf, "GONE ", 5)) {
             int gp = RDParseGone(buf);
+            if (gp >= 0 && gIsPsp) gp = 0;   /* collapse every slot onto P1 (PPSSPP binds only P1) */
             if (gp >= 0) {
                 gPorts[gp].have = 0;
                 gPorts[gp].lastPkt = 0;
@@ -779,6 +948,7 @@ static void rd_udp_thread(void)
                replayed on this clock from here, no longer at the mercy of per-frame Wi-Fi jitter */
             int mp = -1, off = 0;
             if (sscanf(buf, "MTRIG %d %n", &mp, &off) == 1 && mp >= 0 && mp < N_PORTS) {
+                if (gIsPsp) mp = 0;   /* collapse every slot onto P1 (PPSSPP binds only P1) */
                 MSched *s = &gMs[mp];
                 /* The phone resends the same packet against loss; a second copy inside 60 ms is
                    dropped, or the timeline would jump back to its start. */
@@ -793,6 +963,9 @@ static void rd_udp_thread(void)
 
         if (!RDParsePad(buf, &pk)) continue;
         int p = pk.port;
+        /* PPSSPP binds only the prebuilt P1: a later-built P2/P3 installs no handlers and its
+           input is dropped, so collapse every incoming slot onto P1. */
+        if (gIsPsp) p = 0;
         unsigned bits = pk.bits;
 
         RDPort *s = &gPorts[p];
@@ -809,11 +982,12 @@ static void rd_udp_thread(void)
         /* First packet on a port: build the controller and tell RetroArch about it */
         if (gUseFake && !gCtls[p]) {
             gCtls[p] = [[RDController alloc] initPort:p];
+            gAnnounceTries[p] = 0;
             RDLog("[v5] created the fake pad on P%d", p + 1);
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{ rd_post_connect(p); });
+                           dispatch_get_main_queue(), ^{ rd_announce(p); });
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{ rd_post_connect(p); });
+                           dispatch_get_main_queue(), ^{ rd_announce(p); });
         }
 
         /* Fire stored valueChangedHandler blocks for any element that changed.
@@ -939,31 +1113,42 @@ static void rdmfi_init(void)
     rd_install_hook();
 
     /* The app releases its fd on resignActive and rebinds on becomeActive; each app already
-       owns its own port, so this just keeps the socket reusable across a later relaunch. */
+       owns its own port, so this just keeps the socket reusable across a later relaunch.
+       A background app has no main thread to run callbacks on: queueing there only builds a
+       backlog that fires in one burst on resume, so gActive gates the queue as well. */
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil
-        usingBlock:^(NSNotification *note) { rd_udp_bind(); }];
+        usingBlock:^(NSNotification *note) {
+            for (int p = 0; p < N_PORTS; p++) gFirePending[p] = 0;
+            gActive = 1;
+            rd_udp_bind();
+        }];
     [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil
-        usingBlock:^(NSNotification *note) { rd_udp_close(); }];
+        usingBlock:^(NSNotification *note) {
+            gActive = 0;
+            rd_udp_close();
+        }];
 
     rd_spawn(rd_udp_thread);
+    rd_spawn(rd_heartbeat_thread);
 
     if ([mode isEqualToString:@"fake"]) {
         gUseFake = 1;
         /* RetroArch's mfi driver caches the controller list at init, so waiting for the first
-           packet would be too late: P1 is built up front and the notification is repeated.
-           Only P1: an extra port reads as "one more pad" to RetroArch, and a real second pad
-           builds its own port on its first packet (see the receive loop). */
+           packet would be too late: P1 is built up front and announced again if the app never
+           listed it. Only P1: an extra port reads as "one more pad" to RetroArch, and a real second
+           pad builds its own port on its first packet (see the receive loop). */
         for (int p = 0; p < 1; p++) {
             if (!gCtls[p]) {
                 gCtls[p] = [[RDController alloc] initPort:p];
+                gAnnounceTries[p] = 0;
                 RDLog("[v5] pre-built the fake pad on P%d at startup", p + 1);
             }
         }
-        for (double d = 1.0; d <= 9.0; d += 1.5) {
+        for (double d = 1.0; d <= 4.0; d += 3.0) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
-                rd_post_connect(0);
+                rd_announce(0);
             });
         }
         RDLog("[v5] fake enabled (P1 pre-built, other ports on their first packet)");

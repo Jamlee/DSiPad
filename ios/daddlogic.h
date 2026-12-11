@@ -20,6 +20,7 @@ enum {
     D_GONE,         /* the phone muted a slot: the card has to leave the screen */
     D_MTRIG,
     D_OPEN,         /* control packet, stops at the daemon */
+    D_UP,           /* rdmfi heartbeat: this loopback target's listener is alive */
     D_WHOAMI        /* the phone scans the subnet and asks "who is this" */
 };
 
@@ -55,6 +56,7 @@ static inline d_msg d_classify(const char *b, size_t n) {
     m.port = -1;
     if (d_starts(b, n, "WHOAMI")) { m.kind = D_WHOAMI; return m; }
     if (d_starts(b, n, "OPEN "))  { m.kind = D_OPEN;   return m; }
+    if (d_starts(b, n, "UP "))    { m.kind = D_UP;     return m; }
     if (d_starts(b, n, "DS4P "))       m.kind = D_DS4P;
     else if (d_starts(b, n, "NAME "))  m.kind = D_NAME;
     else if (d_starts(b, n, "MOVED ")) m.kind = D_MOVED;
@@ -83,6 +85,18 @@ static inline int d_pong_port(const char *b, size_t n) {
     if (!d_starts(b, n, "PONG ")) return -1;
     int p = -1;
     return sscanf(b, "PONG %d", &p) == 1 ? p : -1;
+}
+
+/* "UP <port>" names the loopback frame port this injected tweak keeps bound; -1 when malformed. */
+static inline int d_parse_up_port(const char *b, size_t n) {
+    int p = -1;
+    return d_starts(b, n, "UP ") && sscanf(b, "UP %d", &p) == 1 ? p : -1;
+}
+
+/* A target is alive only when a heartbeat landed within the TTL. No heartbeat at all (seen 0)
+   is not alive, so a closed port gets no frames before the first UP arrives. */
+static inline int d_target_alive(long long seen, long long now, long long ttl) {
+    return seen > 0 && now - seen <= ttl;
 }
 
 /* One number for a human to read, not a distribution: the newest sample gets 30%. */

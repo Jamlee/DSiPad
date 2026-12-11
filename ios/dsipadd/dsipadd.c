@@ -75,6 +75,11 @@ static char gSrcIp[64];           /* last source address; PING goes here */
 static volatile long long gPadSeen[4];   /* when each port last received a packet, ms */
 static volatile double gRtt[4];          /* per-port smoothed round trip */
 
+/* Loopback targets by index: 0 = RDMFI/9003 (RetroArch), 1 = RDMFI_PSP/9004 (PPSSPP). A target
+   is forwarded to only while its rdmfi heartbeat stays fresh; a closed listener gets no frames. */
+#define TARGET_TTL_MS 5000
+static volatile long long gTargetSeen[2] = { 0, 0 };
+
 static long long now_ms(void)
 {
     struct timespec t;
@@ -282,6 +287,7 @@ int main(void) {
         memset(&from, 0, sizeof from);
         ssize_t n = recvfrom(s, buf, sizeof buf, 0, (struct sockaddr *)&from, &fl);
         if (n <= 0) continue;
+        buf[n] = 0;   /* terminate: parsers use sscanf and must not read past the datagram */
         d_msg m = d_classify(buf, (size_t)n);
         if (m.kind == D_WHOAMI) {   /* the phone scans the subnet and asks who this is */
             char hn[128];
@@ -295,6 +301,12 @@ int main(void) {
             open_app(buf + strlen(TOK_OPEN), (size_t)n - strlen(TOK_OPEN));
             continue;   /* control packet: goes neither to rdmfi nor to the app */
         }
+        if (m.kind == D_UP) {
+            int p = d_parse_up_port(buf, (size_t)n);
+            int idx = p == PORT_RDMFI ? 0 : p == PORT_RDMFI_PSP ? 1 : -1;
+            if (idx >= 0) gTargetSeen[idx] = now_ms();
+            continue;   /* heartbeat: state only, neither forwarded nor mirrored */
+        }
         if (!d_forward(m.kind))
             continue;   /* strays (PING/STATUS) are neither forwarded nor mirrored */
         char sip[64];
@@ -302,8 +314,11 @@ int main(void) {
         if (strcmp(gSrcIp, sip) != 0) snprintf(gSrcIp, sizeof gSrcIp, "%s", sip);
         if (m.port >= 0) gPadSeen[m.port] = now_ms();
         if (m.kind == D_MTRIG) L("macro packet %dB -> rdmfi replay", (int)n);
-        sendto(f, buf, n, 0, (struct sockaddr *)&ra, sizeof ra);
-        sendto(f, buf, n, 0, (struct sockaddr *)&psp, sizeof psp);
+        long long now = now_ms();
+        if (d_target_alive(gTargetSeen[0], now, TARGET_TTL_MS))
+            sendto(f, buf, n, 0, (struct sockaddr *)&ra, sizeof ra);
+        if (d_target_alive(gTargetSeen[1], now, TARGET_TTL_MS))
+            sendto(f, buf, n, 0, (struct sockaddr *)&psp, sizeof psp);
         /* The mirror carries the real source address; without it the app would only ever see
            127.0.0.1 and its latency readout would be meaningless. */
         char mb[2100];

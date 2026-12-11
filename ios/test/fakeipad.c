@@ -60,6 +60,12 @@ int main(int argc, char **argv) {
         printf("PONG_PARSED %d %d %d %d\n",
                d_pong_port("PONG 3", 6), d_pong_port("PONG 9", 6),
                d_pong_port("PONG x", 6), d_pong_port("PING 3", 6));
+        printf("UP_PARSED %d %d %d\n",
+               d_parse_up_port("UP 9003", 7), d_parse_up_port("UP 9004", 7),
+               d_parse_up_port("UP x", 5));
+        printf("ALIVE %d %d %d\n",
+               d_target_alive(1000, 2000, 5000), d_target_alive(1000, 8000, 5000),
+               d_target_alive(0, 2000, 5000));
         printf("RTT_FIRST %.1f RTT_SMOOTH %.1f\n", d_rtt_update(0, 10), d_rtt_update(10, 20));
         return 0;
     }
@@ -113,6 +119,8 @@ int main(int argc, char **argv) {
         char ip[64];
         snprintf(ip, sizeof ip, "%s", inet_ntoa(from.sin_addr));
         d_msg m = d_classify(buf, (size_t)n);
+        /* Heartbeat: state only, never logged as a frame or mirrored. */
+        if (m.kind == D_UP) continue;
         /* One datagram stays one log line: newlines inside a payload become \n. */
         char text[512];
         size_t k = 0;

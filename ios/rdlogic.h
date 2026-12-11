@@ -150,6 +150,16 @@ static inline RDHudState RDHudPick(const BOOL have[RD_MAX_PORTS],
     return RDHudGreen;
 }
 
+/// Keeps the pill inside the screen after the screen changes shape. The pill lives in its own
+/// window, which is not turned with the game, so an origin saved in portrait can sit outside the
+/// landscape bounds. One axis at a time; a screen narrower than the pill pins it to the origin.
+static inline double RDClampPillOrigin(double v, double extent, double limit) {
+    if (limit - extent < 0) return 0;
+    if (v < 0) return 0;
+    if (v > limit - extent) return limit - extent;
+    return v;
+}
+
 /* ---------------- wire packets ---------------- */
 
 typedef struct {
