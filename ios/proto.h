@@ -34,11 +34,15 @@
 #define TOK_OPEN "OPEN "
 /* Android mirrors the chosen MODE-key target (retroarch / ppsspp) to the iPad app; the card hint and guide label follow it */
 #define TOK_TARGET "TARGET "
+/* Android reports a MODE (PS/XBOX) key edge to the iPad app so the target chooser toggles; UI state only, the daemon does not forward it */
+#define TOK_MODE "MODE"
 /* Android releases a slot: the iPad disconnects and deletes that fake pad. After moving to another P the old slot leaves through this, otherwise a ghost pad stays behind */
 #define TOK_GONE "GONE "
 /* Android asks for the current skin when it returns to the foreground; the iPad answers THEME <key>. Catches both ends up when the skin changed while the phone was in the background */
 #define TOK_THEMEQ "THEME?"
 /* Android checks in every 5 s: after an iPad restart the device table is empty, and without a check-in it has no address to send THEME to */
 #define TOK_HELLO "HELLO "
+/* Injected rdmfi tweak reports its loopback frame port is listening; the daemon marks that target alive and forwards frames only while its heartbeat stays fresh */
+#define TOK_RDMFI_UP "UP "
 
 #endif
