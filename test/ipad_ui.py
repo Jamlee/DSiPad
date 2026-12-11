@@ -119,22 +119,28 @@ def pack():
 
 
 def simulator():
-    """`mac.simulator` if configured, otherwise the first iPad this machine has installed.
+    """UUID of the iPad simulator to drive: `mac.simulator` if set, else the first iPad listed.
 
-    The name is not a constant: an Xcode upgrade retires old device types, and a runner is a fresh
-    image every time. Asking `simctl` costs a second and cannot go stale.
+    The destination is pinned by UUID, not display name: simulator names carry parentheses (e.g.
+    `iPad (8th generation)`) that the destination specifier parses as syntax. An Xcode upgrade retires
+    old device types, so the list is asked every run rather than pinned.
     """
     named = machost.MAC.get("simulator")
-    if named:
-        return named
     rc, out = machost.ssh("xcrun simctl list devices available", timeout=120)
     if rc != 0:
         raise machost.Absent("simctl will not list devices: %s" % machost.clean(out)[-200:])
+    rows = []
     for line in out.splitlines():
-        m = re.search(r"^\s+(iPad[^()]*)\([0-9A-F-]{36}\)", line)
-        if m:
-            return m.group(1).strip()
-    raise machost.Absent("no iPad simulator is installed on this machine")
+        m = re.search(r"^\s+(.+?)\s+\(([0-9A-F-]{36})\)", line)
+        if m and m.group(1).strip().startswith("iPad"):
+            rows.append((m.group(1).strip(), m.group(2)))
+    if named:
+        for name, uuid in rows:
+            if named == uuid or named == name:
+                return uuid
+    if not rows:
+        raise machost.Absent("no iPad simulator is installed on this machine")
+    return rows[0][1]
 
 
 def install_and_run():
@@ -146,7 +152,7 @@ def install_and_run():
     sim = simulator()
     script = ("rm -rf ~/%s && mkdir -p ~/%s/ios && cd ~/%s/ios && unzip -q /tmp/dsipad-ui.zip && "
               "xcodebuild test -project DsiPad.xcodeproj -scheme DsiPad "
-              "-destination 'platform=iOS Simulator,name=%s' -derivedDataPath ~/%s/dd 2>&1"
+              "-destination 'platform=iOS Simulator,id=%s' -derivedDataPath ~/%s/dd 2>&1"
               % (REMOTE, REMOTE, REMOTE, sim, REMOTE))
     t0 = time.time()
     rc, out = machost.ssh(script, timeout=900)

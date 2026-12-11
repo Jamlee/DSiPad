@@ -69,8 +69,32 @@ def prep():
     # every scenario fails with "找不到「映射」" while the build is perfectly fine — that cost a run.
     # Granting is what a person tapping 「允许」 does, and it is idempotent.
     if "com.jamlee.ds4ipad" in shell("pm list packages com.jamlee.ds4ipad"):
-        shell("pm grant com.jamlee.ds4ipad android.permission.POST_NOTIFICATIONS")
+        # POST_NOTIFICATIONS exists from API 33; granting it on Android 10 raises
+        # "Unknown permission", so the grant is skipped on the older SDK levels.
+        sdk = shell("getprop ro.build.version.sdk").strip()
+        if sdk.isdigit() and int(sdk) >= 33:
+            shell("pm grant com.jamlee.ds4ipad android.permission.POST_NOTIFICATIONS")
+        pin_language()
     return 0
+
+
+def pin_language():
+    """Pin the app's `lang` slot to zh on the bench AVD.
+
+    A fresh image follows the system locale (English here); the bench scenarios assert the Chinese
+    card labels, so the app's own preference is set instead of waiting on the system language.
+    Idempotent: an existing `lang` value wins.
+    """
+    pkg = "com.jamlee.ds4ipad"
+    path = "/data/data/%s/shared_prefs/ds4ipad.xml" % pkg
+    raw = shell("cat %s 2>/dev/null; true" % path)
+    if 'name="lang"' in raw:
+        return
+    if "<map>" in raw:
+        raw = raw.replace("<map>", '<map><string name="lang">zh</string>', 1)
+    else:
+        raw = '<map><string name="lang">zh</string></map>'
+    shell("echo '%s' > %s" % (raw.replace("'", "'\\''"), path))
 
 
 def install(apk):

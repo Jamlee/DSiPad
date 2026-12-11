@@ -369,6 +369,14 @@ class Phone:
         if not self.awake():
             D.adb(self.serial, "shell", "input keyevent 224")   # KEYCODE_WAKEUP
             self._wait(lambda: self.awake(), 2.0)
+        # On an AVD the service binds as a separate app process. If the activity resumes first,
+        # checkAcc runs before onServiceConnected, sees no connected service, and pops the
+        # accessibility dialog that blocks the card screen. Enable the switch and wait for the
+        # service process to come up before raising the activity.
+        if D.is_avd(self.serial) and D.accessibility_on(self.serial) == 0:
+            if D.enable_accessibility(self.serial):
+                self._wait(lambda: D.phone_running(self.serial), 8.0)
+                time.sleep(1.5)
         if not self.in_front():
             self._start()
         if not self.in_front():

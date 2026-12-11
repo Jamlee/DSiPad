@@ -59,14 +59,38 @@ def adb():
     return os.environ.get("ADB") or shutil.which("adb") or "adb"
 
 
+def _device_serials():
+    """Adb serials that answer as devices, in the order adb lists them."""
+    out = _run([adb(), "devices"])
+    return [l.split("\t")[0].strip() for l in out.splitlines()
+            if l.strip().endswith("device") and "\t" in l]
+
+
+def _pinned_serial():
+    """The serial `ANDROID_SERIAL` names, when adb actually sees it; "" otherwise."""
+    want = (os.environ.get("ANDROID_SERIAL") or "").strip()
+    return want if want in _device_serials() else ""
+
+
+def _is_emulator(serial):
+    """Whether this serial is an emulator, asked of the device rather than of its name."""
+    qemu = _run([adb(), "-s", serial, "shell", "getprop", "ro.kernel.qemu"]).strip()
+    chars = _run([adb(), "-s", serial, "shell", "getprop", "ro.build.characteristics"]).strip().lower()
+    return qemu == "1" or chars == "emulator"
+
+
 def absent_reason():
     """Why a case cannot run, or None when it can."""
     if not (os.environ.get("ADB") or shutil.which("adb")):
         return "adb 不在 PATH"
-    out = _run([adb(), "devices"])
-    if not re.search(r"^emulator-\d+\s+device$", out, re.M):
+    emu = [s for s in _device_serials() if _is_emulator(s)]
+    pinned = _pinned_serial()
+    if pinned in emu:
+        serial = pinned
+    elif emu:
+        serial = emu[0]
+    else:
         return "adb 上没有运行中的模拟器（本工具要 root 与 /dev/uinput，零售机不适用）"
-    serial = re.search(r"^(emulator-\d+)\s+device$", out, re.M).group(1)
     caps = _run([adb(), "-s", serial, "shell", "ls -l /dev/uinput"])
     if "uinput" not in caps:
         return "%s 上没有 /dev/uinput" % serial
@@ -105,11 +129,13 @@ class Lab:
 
     @staticmethod
     def _pick():
-        out = _run([adb(), "devices"])
-        m = re.search(r"^(emulator-\d+)\s+device$", out, re.M)
-        if not m:
-            raise Absent("adb 上没有运行中的模拟器")
-        return m.group(1)
+        emu = [s for s in _device_serials() if _is_emulator(s)]
+        pinned = _pinned_serial()
+        if pinned in emu:
+            return pinned
+        if emu:
+            return emu[0]
+        raise Absent("adb 上没有运行中的模拟器")
 
     def _prep(self):
         """Root, a writable /dev/uinput, and a process that stays up.

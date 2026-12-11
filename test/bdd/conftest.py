@@ -1598,6 +1598,10 @@ def pad_bench(phone):
     # attached for as long as the bench's process lives — and then "the card went away" fails on a
     # card that was never this scenario's.
     lab.close()
+    # The bench's own activity keeps the simpad process alive and stays in front; without this the
+    # clear-card loop below dumps the bench screen, whose non-idle animation fails the dump instead
+    # of reading DSiPad's cards.
+    _refocus(phone)
     end = time.time() + 10
     while time.time() < end and _phys_cards(phone):
         time.sleep(0.4)

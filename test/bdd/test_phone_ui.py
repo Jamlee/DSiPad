@@ -23,20 +23,20 @@ pytestmark = [
 ]
 
 
-def case(name, description, avd=False):
+def case(name, description, real=False):
     """One scenario plus the title/story/description the report reads, fixed at import time.
 
-    `avd=True` marks a scenario whose proof is a value the app wrote (`files/page.json`,
-    `files/state.json`), not a pixel: an emulator settles it, so it also runs at `pre-push`
-    instead of waiting for the release gate.
+    `real=True` marks a scenario that needs a handset on the LAN to bind the iPad: the fixture
+    scans for an answering iPad, which an emulator behind NAT cannot reach. It runs in the
+    pre-release real-device section, not the pre-push AVD section.
     """
     def stamp(fn):
         fn = scenario(FEATURE, name)(fn)
         fn = pytest.mark.title(name)(fn)
         fn = pytest.mark.story(name)(fn)
         fn = pytest.mark.description(description)(fn)
-        if avd:
-            fn = pytest.mark.avd(fn)
+        if real:
+            fn = pytest.mark.real(fn)
         return fn
     return stamp
 
@@ -53,7 +53,7 @@ def test_blackout_layer_blocks_taps():
 @case("改一格映射再保存，退出重进还在；最后改回原来那一格",
       "前置：手机在映射页，第一行是 ✕。期望：点第一行选 R1、点「保存」退回首页，再进映射页第一格仍是 R1；"
       "然后点回 ✕ 再保存一次，把它改回原样。判据是 App 自己报的十二格，不是截图。"
-      "失败会怎样：保存只改了页面没写盘，用户调完整套映射，重启一次全变回旧的。", avd=True)
+      "失败会怎样：保存只改了页面没写盘，用户调完整套映射，重启一次全变回旧的。", real=True)
 def test_saved_mapping_survives_reentry():
     """保存过的那一格，重进还在。"""
 
@@ -62,7 +62,7 @@ def test_saved_mapping_survives_reentry():
       "前置：手机在映射页，第一行原本是 ✕。期望：点第一行选 R2 之后不点「保存」直接返回首页，"
       "再进来第一格仍是 R2——这一页点了就落盘，保存按钮只是把「已保存」亮一下；最后点回 ✕。"
       "失败会怎样：用户改完按返回，页面当时是对的、回到游戏按键没变，只能靠再进一次页面才发现白改。",
-      avd=True)
+      real=True)
 def test_mapping_persists_without_save():
     """点一格就写盘，不必再点保存。"""
 
@@ -70,7 +70,7 @@ def test_mapping_persists_without_save():
 @case("映射按手柄存，这台换到别的位号之后还是它自己那张表",
       "前置：实体手柄占着 P1，第一格是 ✕。期望：第一格改成 R1、位号换成 P3，再进映射页第一格仍是 R1；"
       "然后改回 ✕、位号换回 P1。失败会怎样：表按位号存，换位号等于换了一张空表，"
-      "页面上偏偏写着「映射与连招按手柄存」，用户按自己调好的表去按，游戏里全是错的键。", avd=True)
+      "页面上偏偏写着「映射与连招按手柄存」，用户按自己调好的表去按，游戏里全是错的键。", real=True)
 def test_mapping_follows_the_controller():
     """换位号不掉表。"""
 
@@ -121,7 +121,7 @@ def test_language_survives_restart():
       "前置：连招页第一格是空的。期望：点第一行、在招表里点这条招，第一格写成它；"
       "返回首页再进来仍是它——重进这一步才证明写进了盘，只看弹层关掉那一刻，页面对了盘上可能是空的。"
       "失败会怎样：用户挑了招、页面也写着，游戏里按 L1+✕ 没有任何动作。"
-      "六条内置招逐个跑一遍，所以这一条有六次。", avd=True)
+      "六条内置招逐个跑一遍，所以这一条有六次。", real=True)
 def test_each_builtin_combo_binds():
     """六条内置招都能绑上，并留在盘上。"""
 
@@ -129,7 +129,7 @@ def test_each_builtin_combo_binds():
 @case("四个槽各绑一条不同的招，四格互不串位",
       "前置：连招页四行都空着。期望：四行分别绑四条不同的招，四格报出来的名字各是各的。"
       "失败会怎样：四格指向同一条表——界面每一行都写着招名，按下去全是同一个动作，"
-      "用户会以为是自己记错了哪一格。", avd=True)
+      "用户会以为是自己记错了哪一格。", real=True)
 def test_four_slots_hold_four_combos():
     """四格各是各的。"""
 
@@ -137,6 +137,6 @@ def test_four_slots_hold_four_combos():
 @case("「清空全部」把四格都清回普通按键",
       "前置：四格各绑着一条招。期望：点「清空全部」、对话框点「清空」，四格都空着。"
       "失败会怎样：换角色、换游戏时清不掉，只能一格一格点「清除这一格」，漏掉的那一格"
-      "在游戏里一直放旧招。", avd=True)
+      "在游戏里一直放旧招。", real=True)
 def test_clear_all_wipes_every_slot():
     """清空全部真的清四格。"""
