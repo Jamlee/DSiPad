@@ -23,6 +23,9 @@ public final class KeyBits {
     public static final int R3     = 107;  /* BUTTON_THUMBR */
     public static final int START  = 108;
     public static final int SELECT = 109;
+    /* Many pads label the key Back and report KEYCODE_BACK for it, so the card's SEL has to
+       answer to both codes; without it that key looked dead on those pads. */
+    public static final int BACK   = 4;
     public static final int MODE   = 110;  /* PS / Xbox 键，不参与位图 */
 
     public static final int DPAD_UP    = 19;
@@ -47,6 +50,7 @@ public final class KeyBits {
             case R3:     return 9;
             case START:  return 10;
             case SELECT: return 11;
+            case BACK:   return 11;
             default:     return -1;
         }
     }

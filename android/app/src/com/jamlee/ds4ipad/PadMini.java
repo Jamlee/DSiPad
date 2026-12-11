@@ -157,9 +157,30 @@ public class PadMini extends View {
     }
 
     private void edge(Canvas cv, float alpha) {
+        edgeAt(cv, 10, alpha);
+    }
+
+    /* The small keys under the touch pad are 26x10, so the 10 radius above would draw an edge
+       larger than the key itself. Same stroke, radius of its own. */
+    private void edgeAt(Canvas cv, float rad, float alpha) {
         line.setColor(Ui.SUB);
         line.setAlpha(Math.round(255 * alpha));
-        cv.drawRoundRect(box, 10, 10, line);
+        cv.drawRoundRect(box, rad, rad, line);
+    }
+
+    /* A labelled key: the rounded shape, its outline, and the name inside. The SEL/STA pair sits
+       under the middle block and is the only thing on the card carrying text besides ABXY. */
+    private void small(Canvas cv, float l, float t, float r, float b, boolean down, String name) {
+        float rad = 5f;
+        box.set(l, t, r, b);
+        fill.setStyle(Paint.Style.FILL);
+        fill.setColor(down ? lit(Ui.CARD_HI2) : Ui.CARD_HI2);
+        fill.setAlpha(255);
+        cv.drawRoundRect(box, rad, rad, fill);
+        edgeAt(cv, rad, 0.45f);
+        txt.setColor(down ? Ui.ON_ACCENT : Ui.SUB);
+        txt.setTextSize(8f);
+        cv.drawText(name, (l + r) / 2f, (t + b) / 2f + 2.8f, txt);
     }
 
     private void disc(Canvas cv, float cx, float cy, float rad, int color, float edgeAlpha, float edgeWidth) {
@@ -291,6 +312,9 @@ public class PadMini extends View {
             line.setColor(Ui.SUB);
             line.setAlpha(66);                           /* .26 */
             cv.drawRoundRect(box, 10, 10, line);
+
+            /* SHARE and OPTIONS sit under the touch pad on the real pad, one on each side. The
+               card drew neither, so pressing them lit nothing and the row read as two dead keys. */
             if (touching) {
                 /* 手指在触摸板上：一个点跟着走，松手就消失 */
                 float px = 250f + Math.max(0f, Math.min(1f, tx)) * 140f;
@@ -298,6 +322,12 @@ public class PadMini extends View {
                 disc(cv, px, py, 9, lit(Ui.BG3), 0.6f, 1.2f);
             }
         }
+
+        /* SEL and STA under the middle block on either shell: DS4 calls them SHARE/OPTIONS below
+           the touch pad, Xbox calls them View/Menu below the guide key. Both pads report bits 11
+           and 10, so one pair of keys serves both. The card names them, as the iPad card does. */
+        small(cv, 266, 174, 298, 188, on(11), "SEL");
+        small(cv, 342, 174, 374, 188, on(10), "STA");
 
         cross(cv, 152, 162);
         face(cv, 486, 160);

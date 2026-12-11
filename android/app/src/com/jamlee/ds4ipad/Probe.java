@@ -2,11 +2,13 @@ package com.jamlee.ds4ipad;
 
 import android.app.Activity;
 import android.content.Context;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.widget.TextView;
 
 import org.json.JSONArray;
@@ -50,11 +52,29 @@ final class Probe {
         if (root == null) {
             return;
         }
+        final Context app = c.getApplicationContext();
         if (!ROOTS.contains(root)) {
             ROOTS.add(root);
+            /* A beat every 300 ms is too late for a reader that taps and then asks what opened:
+               the sheet is laid out long before the next beat, and a reader that gives up waiting
+               photographs the page underneath it. The tree already knows when it laid out and when
+               it took the focus, so it says so at once instead of at the next beat. */
+            root.getViewTreeObserver().addOnGlobalLayoutListener(
+                    new ViewTreeObserver.OnGlobalLayoutListener() {
+                        public void onGlobalLayout() {
+                            write(app);
+                        }
+                    });
+            if (Build.VERSION.SDK_INT >= 18) {
+                root.getViewTreeObserver().addOnWindowFocusChangeListener(
+                        new ViewTreeObserver.OnWindowFocusChangeListener() {
+                            public void onWindowFocusChanged(boolean hasFocus) {
+                                write(app);
+                            }
+                        });
+            }
         }
         PAGE_OF.put(root, page);
-        final Context app = c.getApplicationContext();
         if (tick != null) {
             return;
         }
@@ -68,12 +88,26 @@ final class Probe {
     }
 
     private static void write(Context c) {
+        /* The focused root first: while one activity replaces another, the window that is leaving
+           stays attached for a beat, and taking the newest attached root reports the new texts under
+           the old page name. A reader that asks "which page is this, and what does it say" then gets
+           two different screens out of one file. Every live page has the focus; a window without it
+           is either leaving, or the app is behind something. */
         View root = null;
         for (int i = ROOTS.size() - 1; i >= 0; i--) {
             View r = ROOTS.get(i);
-            if (r.isAttachedToWindow()) {
+            if (r.isAttachedToWindow() && r.hasWindowFocus()) {
                 root = r;
                 break;
+            }
+        }
+        if (root == null) {
+            for (int i = ROOTS.size() - 1; i >= 0; i--) {
+                View r = ROOTS.get(i);
+                if (r.isAttachedToWindow()) {
+                    root = r;
+                    break;
+                }
             }
         }
         if (root == null) {
@@ -98,23 +132,36 @@ final class Probe {
             // to answer "is the app in front" without a 0.4 s `dumpsys window`.
             o.put("focus", root.hasWindowFocus() ? 1 : 0);
             o.put("ts", System.currentTimeMillis());
-            File f = new File(c.getFilesDir(), "ui.json");
-            // Written beside the real file and renamed, because the reader asks for it three times
-            // a second and a `cat` that lands mid-rewrite parses as "the screen has no text".
-            File tmp = new File(c.getFilesDir(), "ui.json.tmp");
+            publish(c, "ui.json", o.toString());
+        } catch (Exception e) {
+            Log.w("DSiPad", "ui.json 写不出去: " + e);
+        }
+    }
+
+    /**
+     * Put a probe file in place whole, or not at all.
+     *
+     * <p>The reader asks three times a second while the writer rewrites the same file; a `cat` that
+     * lands between the truncate and the write comes back empty, and an empty answer reads as "this
+     * page never reported", which is indistinguishable from a broken app. Written beside the file
+     * and renamed, the reader sees the previous frame or the new one, never a hole.
+     */
+    static void publish(Context c, String name, String body) {
+        File tmp = new File(c.getFilesDir(), name + ".tmp");
+        try {
             FileOutputStream out = new FileOutputStream(tmp);
             try {
-                out.write(o.toString().getBytes("UTF-8"));
+                out.write(body.getBytes("UTF-8"));
                 out.flush();
                 out.getFD().sync();
             } finally {
                 out.close();
             }
-            if (!tmp.renameTo(f)) {
-                Log.w("DSiPad", "ui.json 改名失败");
+            if (!tmp.renameTo(new File(c.getFilesDir(), name))) {
+                Log.w("DSiPad", name + " rename failed");
             }
         } catch (Exception e) {
-            Log.w("DSiPad", "ui.json 写不出去: " + e);
+            Log.w("DSiPad", name + " write failed: " + e);
         }
     }
 
@@ -160,13 +207,7 @@ final class Probe {
             o.put("themeIdx", idx);
             o.put("source", source);
             o.put("ts", System.currentTimeMillis() / 1000);
-            File f = new File(c.getFilesDir(), "state.json");
-            FileOutputStream out = new FileOutputStream(f);
-            try {
-                out.write(o.toString().getBytes("UTF-8"));
-            } finally {
-                out.close();
-            }
+            publish(c, "state.json", o.toString());
         } catch (Exception e) {
             Log.w("DSiPad", "state.json 写不出去: " + e);
         }
@@ -189,13 +230,7 @@ final class Probe {
             o.put("fail", fail);
             o.put("err", err == null ? "" : err);
             o.put("ts", System.currentTimeMillis() / 1000);
-            File f = new File(c.getFilesDir(), "vpad.json");
-            FileOutputStream out = new FileOutputStream(f);
-            try {
-                out.write(o.toString().getBytes("UTF-8"));
-            } finally {
-                out.close();
-            }
+            publish(c, "vpad.json", o.toString());
         } catch (Exception e) {
             Log.w("DSiPad", "vpad.json 写不出去: " + e);
         }
@@ -213,13 +248,7 @@ final class Probe {
             JSONObject o = new JSONObject();
             o.put("on", on ? 1 : 0);
             o.put("ts", System.currentTimeMillis() / 1000);
-            File f = new File(c.getFilesDir(), "acc.json");
-            FileOutputStream out = new FileOutputStream(f);
-            try {
-                out.write(o.toString().getBytes("UTF-8"));
-            } finally {
-                out.close();
-            }
+            publish(c, "acc.json", o.toString());
         } catch (Exception e) {
             Log.w("DSiPad", "acc.json 写不出去: " + e);
         }
@@ -290,13 +319,7 @@ final class Probe {
             o.put("macroNow", macroNow == null ? "" : macroNow);
             o.put("wipeXy", wipeXy == null ? "" : wipeXy);
             o.put("ts", System.currentTimeMillis() / 1000);
-            File f = new File(c.getFilesDir(), "page.json");
-            FileOutputStream out = new FileOutputStream(f);
-            try {
-                out.write(o.toString().getBytes("UTF-8"));
-            } finally {
-                out.close();
-            }
+            publish(c, "page.json", o.toString());
         } catch (Exception e) {
             Log.w("DSiPad", "page.json 写不出去: " + e);
         }

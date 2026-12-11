@@ -1362,7 +1362,7 @@ public class MainActivity extends Activity {
         } else if (e.virt) {
             /* mapping is per pad and the on-screen pad has its own keys, so it gets 映射 too;
                打开 stays, because that is the only way into the on-screen pad itself */
-            TextView mapV = Ui.textBtn(this, L.s("映射", "Map"), Ui.ACCENT_INK);
+            TextView mapV = Ui.textBtn(this, L.s("设置", "Settings"), Ui.ACCENT_INK);
             mapV.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     startActivity(new Intent(MainActivity.this, MapActivity.class)
@@ -1387,7 +1387,7 @@ public class MainActivity extends Activity {
             foot.addView(open, olp);
         } else {
             /* mapping is per pad, so it belongs on the pad's own card */
-            TextView map = Ui.textBtn(this, L.s("映射", "Map"), Ui.ACCENT_INK);
+            TextView map = Ui.textBtn(this, L.s("设置", "Settings"), Ui.ACCENT_INK);
             map.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     startActivity(new Intent(MainActivity.this, MapActivity.class)
@@ -1538,7 +1538,7 @@ public class MainActivity extends Activity {
         /* 映射入口就在选位这里：每一位的按键与连招都是各存一份的，
            谁要改就在自己那一行点进去，不再在卡片外面另开一个按钮 */
         if (which < 4) {
-            TextView mp = Ui.chip(this, L.s("映射", "Map"));
+            TextView mp = Ui.chip(this, L.s("设置", "Settings"));
             mp.setTextSize(11f);
             LinearLayout.LayoutParams mpLp = new LinearLayout.LayoutParams(
                     Ui.dp(this, 52), Ui.dp(this, 26));

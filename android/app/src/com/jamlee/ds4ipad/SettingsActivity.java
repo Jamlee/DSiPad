@@ -6,9 +6,10 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
-/** Settings page: language, run log, save. Three items, nothing invented. */
+/** Settings page: language, stick dead-zone, run log, save. Nothing invented. */
 public class SettingsActivity extends Activity {
 
     private static final String[] KEYS = {"auto", "zh", "en"};
@@ -16,6 +17,8 @@ public class SettingsActivity extends Activity {
     private Cfg cfg;
     private int lang = 0;
     private TextView langValue;
+    private int deadzone = 0;
+    private TextView dzValue;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -25,11 +28,16 @@ public class SettingsActivity extends Activity {
         cfg = new Cfg(this);
         L.init(cfg.lang());
         lang = cfg.lang().equals("zh") ? 1 : (cfg.lang().equals("en") ? 2 : 0);
+        deadzone = cfg.deadzone();
         getWindow().setStatusBarColor(Ui.BG);
         getWindow().setNavigationBarColor(Ui.BG);
         Ui.immersive(this);
         setContentView(build());
         Probe.track(this, "SettingsActivity");
+    }
+
+    private String dzText() {
+        return String.format("%.2f", deadzone / 1000f);
     }
 
     private String langName(int i) {
@@ -89,6 +97,49 @@ public class SettingsActivity extends Activity {
         card.addView(hint, hlp);
         body.addView(card);
 
+        /* stick dead-zone: fixed band around 0, radius adjustable; 0 disables it */
+        LinearLayout card3 = Ui.card(this);
+        card3.setPadding(Ui.dp(this, 12), Ui.dp(this, 11), Ui.dp(this, 12), Ui.dp(this, 11));
+
+        TextView head3 = Ui.label(this, L.s("摇杆死区", "Stick dead-zone"), 11.5f, Ui.SUB, false);
+        card3.addView(head3);
+
+        LinearLayout row3 = new LinearLayout(this);
+        row3.setOrientation(LinearLayout.HORIZONTAL);
+        row3.setGravity(Gravity.CENTER_VERTICAL);
+        TextView k3 = Ui.label(this, L.s("原点死区", "Origin band"), 15, Ui.TEXT, false);
+        row3.addView(k3, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        dzValue = Ui.label(this, dzText(), 14, Ui.SUB, false);
+        row3.addView(dzValue);
+        LinearLayout.LayoutParams r3p = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40));
+        r3p.topMargin = Ui.dp(this, 4);
+        card3.addView(row3, r3p);
+
+        SeekBar seek = new SeekBar(this);
+        seek.setMax(1000);
+        seek.setProgress(deadzone);
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                deadzone = progress;
+                dzValue.setText(dzText());
+                cfg.setDeadzone(progress);
+            }
+            public void onStartTrackingTouch(SeekBar sb) { }
+            public void onStopTrackingTouch(SeekBar sb) { }
+        });
+        card3.addView(seek);
+
+        TextView hint3 = Ui.label(this, L.s("全局默认：没单独调过的手柄沿用；在手柄设置里可单独覆盖",
+                "Global default: pads without their own band inherit this; override per pad in the pad settings"),
+                11, Ui.DIM, false);
+        hint3.setLineSpacing(Ui.dp(this, 2), 1f);
+        LinearLayout.LayoutParams h3p = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        h3p.topMargin = Ui.dp(this, 2);
+        card3.addView(hint3, h3p);
+        body.addView(card3);
+
         /* run log */
         LinearLayout card2 = Ui.card(this);
         card2.setPadding(Ui.dp(this, 12), Ui.dp(this, 11), Ui.dp(this, 12), Ui.dp(this, 11));
@@ -120,8 +171,8 @@ public class SettingsActivity extends Activity {
         page.addView(save, svp);
 
         /* says out loud that this page is deliberately short */
-        TextView foot = Ui.label(this, L.s("真机这一页目前只有语言、运行日志、保存三项",
-                "This page has exactly three things: language, run log, save"), 10, Ui.DIM, false);
+        TextView foot = Ui.label(this, L.s("真机这一页有语言、摇杆死区、运行日志、保存",
+                "This page has language, stick dead-zone, run log and save"), 10, Ui.DIM, false);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);

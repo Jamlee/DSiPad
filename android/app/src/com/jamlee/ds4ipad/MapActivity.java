@@ -22,6 +22,7 @@ import android.widget.GridLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 /**
@@ -48,6 +49,8 @@ public class MapActivity extends Activity {
     private StickMeter stick;
     private TriggerBar barL2, barR2;
     private TextView xyText, dirText, l2Text, r2Text;
+    private TextView dzValue;
+    private SeekBar dzSeek;
     /** 标题右侧的「已保存」：只在真按过保存之后亮，进来时不亮 */
     private TextView saveChip;
     /** 可见的映射行与「保存」，只为把落点报给 page.json（这一页读不到无障碍树） */
@@ -409,7 +412,44 @@ public class MapActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         hlp.topMargin = Ui.dp(this, 6);
         card.addView(hint, hlp);
+
+        /* per-pad origin dead-zone: zero idle samples near 0, band tuned on this pad only */
+        LinearLayout dzHead = new LinearLayout(this);
+        dzHead.setOrientation(LinearLayout.HORIZONTAL);
+        dzHead.setGravity(Gravity.CENTER_VERTICAL);
+        dzHead.addView(Ui.label(this, L.s("原点死区", "Origin band"), 11, Ui.TEXT, false),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        dzValue = mono(dzText());
+        dzHead.addView(dzValue);
+        LinearLayout.LayoutParams dzHeadLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        dzHeadLp.topMargin = Ui.dp(this, 8);
+        card.addView(dzHead, dzHeadLp);
+
+        dzSeek = new SeekBar(this);
+        dzSeek.setMax(1000);
+        dzSeek.setProgress(dzEffective());
+        dzSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                cfg.setDeadzoneFor(pad, progress);
+                dzValue.setText(dzText());
+            }
+            public void onStartTrackingTouch(SeekBar sb) { }
+            public void onStopTrackingTouch(SeekBar sb) { }
+        });
+        card.addView(dzSeek, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
         return card;
+    }
+
+    private int dzEffective() {
+        int per = cfg.deadzoneFor(pad);
+        return per >= 0 ? per : cfg.deadzone();
+    }
+
+    private String dzText() {
+        return String.format("%.2f", dzEffective() / 1000f);
     }
 
     private TextView mono(String t) {

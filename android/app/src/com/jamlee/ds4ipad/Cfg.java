@@ -206,13 +206,17 @@ public class Cfg {
                只清 "map"+p 会把 P1 那张表留在盘上，忘记等于没忘 */
             e.remove("map" + (p - 1));
             e.remove("map" + p);
+            e.remove("dz" + (p - 1));
+            e.remove("dz" + p);
             e.remove("mute" + p);
         }
         e.remove("map@" + id);
+        e.remove("dz@" + id);
         e.remove("nm_" + idOrName);
         if (!id.equals(idOrName)) {
             e.remove("nm_" + id);
             e.remove("map@" + idOrName);
+            e.remove("dz@" + idOrName);
         }
         Set<String> off = offIds();
         /* 名字与 id 两条老记录都要清，所以用非短路的 |，两边的 remove 都会跑 */
@@ -253,6 +257,38 @@ public class Cfg {
     public boolean combo() { return sp.getBoolean("combo", true); }
 
     public void setCombo(boolean v) { sp.edit().putBoolean("combo", v).apply(); }
+
+    /** Global stick dead-zone radius, thousandths of the -1..1 range (0..1000). Default for pads with no own band. */
+    public int deadzone() { return sp.getInt("deadzone", 0); }
+
+    public void setDeadzone(int v) {
+        sp.edit().putInt("deadzone", Math.max(0, Math.min(1000, v))).apply();
+    }
+
+    /**
+     * Per-pad stick dead-zone radius, thousandths of the -1..1 range (0..1000). Stored per
+     * controller like the map table: key {@code dz@<owner>}, legacy {@code dz<p>} for an
+     * unassigned slot. Returns -1 when this pad has no own band, so it inherits the global.
+     * The band is a generic threshold around 0, not a per-handle rest baseline.
+     */
+    public int deadzoneFor(int p) {
+        String o = owner(p);
+        if (o.isEmpty()) return sp.getInt("dz" + p, -1);
+        return sp.getInt("dz@" + o, sp.getInt("dz" + p, -1));
+    }
+
+    public void setDeadzoneFor(int p, int v) {
+        int band = Math.max(0, Math.min(1000, v));
+        String o = owner(p);
+        String key = o.isEmpty() ? "dz" + p : "dz@" + o;
+        sp.edit().putInt(key, band).apply();
+    }
+
+    /** Effective band for this pad: own value wins, otherwise the global band. */
+    public float deadzoneBand(int p) {
+        int per = deadzoneFor(p);
+        return (per >= 0 ? per : deadzone()) / 1000f;
+    }
 
     /* ---------------- 映射 ----------------
        表按「哪台手柄」存：键是 own<p> 里那台设备的 id，不是位号。

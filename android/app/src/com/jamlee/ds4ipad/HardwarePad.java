@@ -94,24 +94,23 @@ public class HardwarePad {
     }
 
     /** 摇杆与扳机；同一批里的轴一次读全 */
-    public static boolean onMotion(Slot s, MotionEvent e) {
+    public static boolean onMotion(Slot s, MotionEvent e, float deadzone) {
         int src = e.getSource();
         if ((src & InputDevice.SOURCE_JOYSTICK) == 0
                 && (src & InputDevice.SOURCE_GAMEPAD) == 0) return false;
 
-        float[] dir = new float[2];
-        int dev = e.getDeviceId();
+        /* Analog passthrough: the stick value goes out as the device reports it, clamped to
+           -1..1. The dead-zone band is a generic threshold around 0, not a per-handle rest baseline;
+           values outside it pass through unchanged. */
         float rawLX = axis(e, MotionEvent.AXIS_X), rawLY = axis(e, MotionEvent.AXIS_Y);
-        stick8(dev, MotionEvent.AXIS_X, MotionEvent.AXIS_Y, rawLX, rawLY, dir);
-        s.lx = dir[0];
-        s.ly = dir[1];
+        s.lx = dz(com.jamlee.ds4ipad.core.StickMath.clampUnit(rawLX), deadzone);
+        s.ly = dz(com.jamlee.ds4ipad.core.StickMath.clampUnit(rawLY), deadzone);
         /* Right stick reports RX/RZ on most pads, Z/RZ on others; Z is a fallback for X only. */
         float rawRX = axis(e, MotionEvent.AXIS_RX);
         if (rawRX == 0f) rawRX = axis(e, MotionEvent.AXIS_Z);
         float rawRY = axis(e, MotionEvent.AXIS_RZ);
-        stick8(dev, MotionEvent.AXIS_RX, MotionEvent.AXIS_RZ, rawRX, rawRY, dir);
-        s.rx = dir[0];
-        s.ry = dir[1];
+        s.rx = dz(com.jamlee.ds4ipad.core.StickMath.clampUnit(rawRX), deadzone);
+        s.ry = dz(com.jamlee.ds4ipad.core.StickMath.clampUnit(rawRY), deadzone);
 
         /* 静止时摇杆芯会漂，漂过头就会被判成"一直往左"。这里每秒留一条原始读数，
            手上不碰摇杆还能看到 -0.3 之类的值，就知道是硬件漂还是映射错 */
@@ -194,32 +193,12 @@ public class HardwarePad {
         return com.jamlee.ds4ipad.core.Stick8.clamp01(v);
     }
 
+    private static float dz(float v, float band) {
+        return com.jamlee.ds4ipad.core.StickMath.deadzone(v, band);
+    }
+
     private static int bitOf(int code) {
         return com.jamlee.ds4ipad.core.KeyBits.bitOf(code);
-    }
-
-    /** 和 PadView / 中继同一套：8 向按夹角分，斜向两轴都给满。实现见 core/Stick8 */
-    private static void stick8(int deviceId, int axX, int axY, float x, float y, float[] out) {
-        com.jamlee.ds4ipad.core.Stick8.map(x, y, flat(deviceId, axX), flat(deviceId, axY), out);
-    }
-
-    /**
-     * The neutral band this axis declares for itself (absolute, normalised).
-     *
-     * <p>A 0..255 stick rests at 128, which normalises to +0.0039 rather than 0; without filtering
-     * that step a pad at rest reads as "pushed down-right". {@code flat} is the jitter range the
-     * device declares, not a dead zone invented here; a device declaring 0 is padded by one raw
-     * step in {@link com.jamlee.ds4ipad.core.Stick8#neutral(float)}.
-     */
-    private static float flat(int deviceId, int axis) {
-        try {
-            android.view.InputDevice d = android.view.InputDevice.getDevice(deviceId);
-            if (d != null) {
-                android.view.InputDevice.MotionRange mr = d.getMotionRange(axis);
-                if (mr != null) return com.jamlee.ds4ipad.core.Stick8.neutral(mr.getFlat());
-            }
-        } catch (Throwable ignored) { }
-        return com.jamlee.ds4ipad.core.Stick8.neutral(0f);
     }
 }
 

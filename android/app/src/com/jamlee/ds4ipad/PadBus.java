@@ -211,9 +211,10 @@ public class PadBus {
     /* ---------------- 事件入口 ---------------- */
 
     public boolean onKey(KeyEvent e) {
-        /* PS / Xbox 键（BUTTON_MODE，110）：直接让守护进程拉起记住的目标应用。选择框在 iPad
-           卡片上弹，手机屏会熄灭，不在本机问。有些 ROM 会把它改映射成 HOME(3) 或 ASSIST(219)，
-           一并接住。这个键不进位图：它不是假手柄上的某个按键，只是开 App 的开关。 */
+        /* PS / Xbox 键（BUTTON_MODE，110）：只把选择表在 iPad 上 toggle 一下。要开哪个应用由
+           表里 ○ 确认后通知守护进程拉起，这条链路不直接 OPEN。有些 ROM 会把它改映射成
+           HOME(3) 或 ASSIST(219)，一并接住。这个键不进位图：它不是假手柄上的某个按键，
+           只是开 App 的开关。 */
         int kc = e.getKeyCode();
         if (kc == KeyEvent.KEYCODE_BUTTON_MODE || kc == KeyEvent.KEYCODE_HOME
                 || kc == KeyEvent.KEYCODE_ASSIST) {
@@ -222,8 +223,7 @@ public class PadBus {
                     && modeDedup.dup(kc, e.getAction(),
                             android.os.SystemClock.elapsedRealtime())) return true;
             if (e.getAction() == KeyEvent.ACTION_DOWN) {
-                android.util.Log.i("DSiPad", "mode key code=" + kc + " dev=" + e.getDeviceId());
-                openApp(cfg() == null ? "retroarch" : cfg().openTarget());
+                sendMode();
             }
             return true;
         }
@@ -267,7 +267,9 @@ public class PadBus {
         if (!isPadDevice(e.getDeviceId())) return false;
         HardwarePad.Slot s = slotFor(e.getDeviceId());
         if (s == null) return false;
-        return HardwarePad.onMotion(s, e);
+        int port = portOf(s);
+        float band = cfg() == null ? 0f : cfg().deadzoneBand(port);
+        return HardwarePad.onMotion(s, e, band);
     }
 
     /** 触摸板按下/拖动：DS4 的触摸板是独立设备，坐标归一化后写进对应手柄的槽 */
@@ -604,23 +606,6 @@ public class PadBus {
         }, "pad-theme").start();
     }
 
-    /** 让 iPad 打开一个 App（"retroarch" 或 bundle id）。走 9000：守护进程才起得来前台。
-        返回 false = 还没连上 iPad */
-    public boolean openApp(final String what) {
-        if (what == null) return false;
-        if (!Route.bound(sock != null, dst != null, paired())) return false;
-        new Thread(new Runnable() {
-            public void run() {
-                if (!udp.send(Proto.TOK_OPEN + what, Proto.PORT_DATA)) {
-                    android.util.Log.w("DSiPad", "open send failed");
-                    return;
-                }
-                android.util.Log.i("DSiPad", "open -> ipad " + what);
-            }
-        }, "pad-open").start();
-        return true;
-    }
-
     /** Mirror the chosen MODE-key target to the iPad app (9009), so its card hint and guide
         label follow the selection instead of a fixed RetroArch. Goes to the app port, not the
         daemon: this is UI state, the daemon does not render it. */
@@ -635,6 +620,19 @@ public class PadBus {
                 android.util.Log.i("DSiPad", "target -> ipad " + target);
             }
         }, "pad-target").start();
+    }
+
+    /** Mirror a MODE-key edge to the iPad app (9009) so its target chooser toggles. UI state:
+        the daemon still launches the remembered target over OPEN on 9000. */
+    public void sendMode() {
+        new Thread(new Runnable() {
+            public void run() {
+                if (!udp.send(Proto.TOK_MODE, Proto.PORT_APP)) {
+                    android.util.Log.w("DSiPad", "mode skip: socket not ready");
+                    return;
+                }
+            }
+        }, "pad-mode").start();
     }
 
     private void send(int slot) {

@@ -108,6 +108,13 @@ class KeyBitsTest {
         assertEquals(11, KeyBits.bitOf(KeyEvent.KEYCODE_BUTTON_SELECT), "SELECT 必须是 bit11");
     }
 
+    @Test
+    @DisplayName("BACK 也当 SELECT 报在第 11 位")
+    @Description("前提：一只把手柄上的 Back 键报成 KEYCODE_BACK 的手柄。期望：bit11，与 SELECT 同一位。失败会怎样：这类手柄的 SEL 键在卡片上永远不亮，iPad 上这个键也按不动。")
+    void buttonBackAsSelect() {
+        assertEquals(11, KeyBits.bitOf(KeyEvent.KEYCODE_BACK), "BACK 必须与 SELECT 同位 bit11");
+    }
+
     /* ---------------- 不进位图的键 ---------------- */
 
     @Test

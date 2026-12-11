@@ -29,6 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Feature("设置落盘规则")
 public class CfgTest {
 
+    private static final float EPS = 0.0001f;
+
     private Cfg cfg;
 
     @BeforeEach
@@ -486,6 +488,47 @@ public class CfgTest {
         assertFalse(cfg.combo());
         cfg.setCombo(true);
         assertTrue(cfg.combo());
+    }
+
+    @Test
+    @DisplayName("全局死区：默认 0，写进去读回，越界夹到 0..1000")
+    @Description("前置：空设置。期望：deadzone() 默认 0；setDeadzone(150) 读回 150；"
+            + "超 1000 夹到 1000，负数夹到 0。失败说明全局死区阈值没落盘或越界写坏了别处。")
+    void globalDeadzoneRoundTrip() {
+        assertEquals(0, cfg.deadzone(), "新装默认不做死区");
+        cfg.setDeadzone(150);
+        assertEquals(150, cfg.deadzone());
+        cfg.setDeadzone(5000);
+        assertEquals(1000, cfg.deadzone());
+        cfg.setDeadzone(-5);
+        assertEquals(0, cfg.deadzone());
+    }
+
+    @Test
+    @DisplayName("按手柄死区：未设过继承全局，设过覆盖全局，忘记一并清掉")
+    @Description("前置：A 绑到 P2（0 基 p=1）。期望：没单独设时 deadzoneFor=-1、band 跟全局；"
+            + "setDeadzoneFor 之后按手柄值覆盖全局；越界夹到 0..1000；forget 清掉按手柄档后回到继承全局。"
+            + "失败说明按手柄死区没跟手柄走，或忘记时残留成下一支手柄的设置。")
+    void deadzonePerPadOverridesGlobal() {
+        cfg.bind("aa", "Pad A", 2);
+        int p = 1; /* P2, 0-based */
+
+        assertEquals(-1, cfg.deadzoneFor(p), "没单独设过的手柄应标记为继承全局");
+        cfg.setDeadzone(100);
+        assertEquals(0.10f, cfg.deadzoneBand(p), EPS, "未设过的手柄沿用全局 0.10");
+
+        cfg.setDeadzoneFor(p, 150);
+        assertEquals(150, cfg.deadzoneFor(p));
+        assertEquals(0.15f, cfg.deadzoneBand(p), EPS, "按手柄值覆盖全局");
+
+        cfg.setDeadzoneFor(p, 5000);
+        assertEquals(1000, cfg.deadzoneFor(p), "越上界夹到 1000");
+        cfg.setDeadzoneFor(p, -5);
+        assertEquals(0, cfg.deadzoneFor(p), "负数夹到 0");
+
+        cfg.forget("aa");
+        assertEquals(-1, cfg.deadzoneFor(p), "忘记后按手柄档应清掉");
+        assertEquals(0.10f, cfg.deadzoneBand(p), EPS, "清掉后回到继承全局");
     }
 
     @Test
