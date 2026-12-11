@@ -6,7 +6,7 @@ Usage:
   python scripts/install.py                       # both devices, the version in test/contract.json
   python scripts/install.py phone                 # the phone only
   python scripts/install.py ipad                  # the iPad only
-  python scripts/install.py all --version 0.2.0-beta.1
+  python scripts/install.py all --version 0.3.0
   python scripts/install.py phone --apk some.apk  # an APK outside dist/
   python scripts/install.py phone --force         # reinstall even when the bytes match
 

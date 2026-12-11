@@ -7,8 +7,8 @@
   },
 
   "version": {
-    "code": 12,
-    "name": "0.2.0-beta.1",
+    "code": 13,
+    "name": "0.3.0",
     "manifest": "android/app/AndroidManifest.xml"
   },
 

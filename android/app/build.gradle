@@ -15,8 +15,8 @@ android {
         // scoped storage and the background-launch limits are the only behaviour changes to carry.
         targetSdk 29
         // Keep in sync with app/AndroidManifest.xml and test/contract.json; bump all three together.
-        versionCode 12
-        versionName "0.2.0-beta.1"
+        versionCode 13
+        versionName "0.3.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 

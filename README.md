@@ -8,7 +8,7 @@ English | [简体中文](README.zh-CN.md)
 
 > Written by AI, unreviewed.
 
-**Current build: `v0.2.0-beta.1`** — a beta: the features are in and the core paths work, known issues are in [CHANGELOG.md](CHANGELOG.md).
+**Current build: `v0.3.0`** — features are in and the core paths work; known issues are in [CHANGELOG.md](CHANGELOG.md).
 
 Video: [YouTube](https://www.youtube.com/watch?v=hHJ2rTVEriU&t=21s) · [Bilibili](https://www.bilibili.com/video/BV1cD1aztEXS/)
 
@@ -44,7 +44,7 @@ case on each side).
 Guide: [docs/INSTALL.md](docs/INSTALL.md) · [中文](docs/INSTALL.zh-CN.md). Binaries: [Releases](https://github.com/Jamlee/DSiPad/releases).
 
 ```sh
-dpkg -i dsipad_0.2.0-beta.1_iphoneos-arm.deb   # iPad, SSH as root
+dpkg -i dsipad_0.3.0_iphoneos-arm.deb   # iPad, SSH as root
 adb install -r DSiPad.apk               # Android
 ```
 

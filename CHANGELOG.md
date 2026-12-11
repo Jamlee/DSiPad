@@ -7,6 +7,24 @@ All notable changes to DSiPad are listed here. The format follows
 Versions start at 0.1.0, the first public release. That section lists everything up to it; later
 sections list only what changed since the one before.
 
+## [0.3.0] - 2026-12-11
+
+### Added
+
+- Per-pad stick dead-zone: a global band defaults off, and each pad can set its own, which overrides the global when present. The band zeroes idle samples near the origin; values outside it pass through as analog. No centering or 8-way snap.
+- The PS / Xbox key opens the RetroArch / PPSSPP target chooser on the iPad app; picking remembers the choice.
+- Heartbeat registration: the injected tweak reports its loopback frame port to the daemon, and the daemon forwards a target only while its heartbeat stays fresh.
+
+### Changed
+
+- The tweak queues one main-queue pass per burst and dispatches the moved element to the owner handler; PPSSPP collapses every slot onto P1.
+- The HUD pill follows the host bounds after a rotation; SEL/STA are drawn on the cards, and the main activity is singleTask.
+- The probe publishes state atomically and prefers the focused root; BACK maps to SELECT.
+
+### Removed
+
+- The relay switch and its probe field: forwarding is gated on the target heartbeat instead.
+
 ## [0.2.0-beta.1] - 2026-12-10
 
 ### Added

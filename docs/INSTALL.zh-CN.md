@@ -15,7 +15,7 @@ iPad 这一侧的系统（iPad mini 2，iOS 12）既不支持 Xbox 手柄，也�
 ## iPad
 
 ```sh
-dpkg -i dsipad_0.2.0-beta.1_iphoneos-arm.deb
+dpkg -i dsipad_0.3.0_iphoneos-arm.deb
 ```
 
 一次装好守护进程、插件和界面 App，并自动签名、启动。也可以用 Sileo 或 Filza 打开同一个文件。

@@ -36,14 +36,14 @@ public class InstallSmokeTest {
     }
 
     @Test
-    @Doc("确认装上去的确实是 0.2.0-beta.1 这一版，而不是手机里残留的旧包。"
+    @Doc("确认装上去的确实是 0.3.0 这一版，而不是手机里残留的旧包。"
             + "版本号对不上时最容易出现的误判是：明明改了代码、跑出来还是老样子，最后怀疑到逻辑上。"
             + "同时确认 versionCode 不比 10 小——它只用来决定能不能覆盖安装，"
             + "一旦被谁改回 1 或者 2，安装器会直接拒绝升级，人却只会看到一句「安装失败」。")
     public void 装的是这一版() throws Exception {
         Context c = ApplicationProvider.getApplicationContext();
         PackageInfo p = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
-        assertEquals("0.2.0-beta.1", p.versionName);
+        assertEquals("0.3.0", p.versionName);
         assertTrue("versionCode 是 " + p.versionCode + "，太小会导致装不上", p.versionCode >= 10);
     }
 
