@@ -5,7 +5,7 @@ One command on the iPad, two on the phone.
 ## Before you start
 
 - iPad: iOS 12.x, jailbroken, root over SSH
-- RetroArch or PPSSPP installed (RetroArch tested: 1.22.2, build 497)
+- RetroArch or PPSSPP installed (RetroArch 1.22.2, build 497; PPSSPP 1.19.3)
 - Phone: Android 10+, USB debugging on
 - Both on the same Wi-Fi
 
