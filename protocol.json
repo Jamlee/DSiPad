@@ -65,7 +65,7 @@
     },
     "MODE": {
       "value": "MODE",
-      "who": "Android reports a MODE (PS/XBOX) key edge to the iPad app so the target chooser toggles; UI state only, the daemon does not forward it"
+      "who": "Android reports a MODE (PS/XBOX) key edge. The daemon decides: if a target app is in front, return to the DsiPad board; otherwise mirror the MODE to the app so the chooser toggles"
     },
     "GONE": {
       "value": "GONE ",

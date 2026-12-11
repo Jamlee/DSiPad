@@ -38,7 +38,7 @@ public final class Proto {
     public static final String TOK_OPEN = "OPEN ";
     /** Android mirrors the chosen MODE-key target (retroarch / ppsspp) to the iPad app; the card hint and guide label follow it */
     public static final String TOK_TARGET = "TARGET ";
-    /** Android reports a MODE (PS/XBOX) key edge to the iPad app so the target chooser toggles; UI state only, the daemon does not forward it */
+    /** Android reports a MODE (PS/XBOX) key edge. The daemon decides: if a target app is in front, return to the DsiPad board; otherwise mirror the MODE to the app so the chooser toggles */
     public static final String TOK_MODE = "MODE";
     /** Android releases a slot: the iPad disconnects and deletes that fake pad. After moving to another P the old slot leaves through this, otherwise a ghost pad stays behind */
     public static final String TOK_GONE = "GONE ";
