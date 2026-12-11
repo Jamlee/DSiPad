@@ -60,8 +60,11 @@ def exe():
                              "装 clang 或改 CLANG_CANDIDATES")
     EXE.parent.mkdir(parents=True, exist_ok=True)
     # The source barely moves between runs and clang is a second per compile; a binary newer than
-    # its only source is the same binary, so rebuild only when that stops being true.
-    if not (EXE.exists() and EXE.stat().st_mtime >= SRC.stat().st_mtime):
+    # every dependency (the .c and the shared daddlogic.h) is the same binary, so rebuild only
+    # when that stops being true.
+    deps = [SRC, ROOT / "ios" / "daddlogic.h"]
+    newest = max(p.stat().st_mtime for p in deps)
+    if not (EXE.exists() and EXE.stat().st_mtime >= newest):
         r = subprocess.run(build_args(cc), capture_output=True, text=True, timeout=180)
         assert r.returncode == 0, "编不出 fakeipad：%s" % r.stderr.strip()[-800:]
     return EXE
@@ -318,6 +321,12 @@ class TestDropped:
         line = _recv(ipad, b"OPEN RetroArch k11", "k11")
         assert line.split()[1] == "OPEN"
         assert not _mirrored("k11")
+
+    @pytest.mark.description('MODE（PS/XBOX 键）是控制包，不该进对局通道。转过去游戏会当成坏帧。')
+    def test_菜单键控制包不转发(self, ipad):
+        line = _recv(ipad, b"MODE", "MODE")
+        assert line.split()[1] == "MODE"
+        assert not _mirrored("MODE")
 
     @pytest.mark.description('空包和半截包不许把守护弄崩。崩了之后，正常包也没人处理了。')
     def test_空包与半截包不崩(self, ipad):
