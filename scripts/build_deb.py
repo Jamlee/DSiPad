@@ -4,7 +4,7 @@ Usage: python scripts/build_deb.py [version]
        without a version, read test/contract.json so the app and the package share one source.
 Prerequisites: dsipadd, DsiPad and rdmfi.dylib are in dist/ipad/ (built by scripts/build_ios.py).
 
-Output: dist/dsipad_<version>_iphoneos-arm.deb
+Output: dist/v<version>/dsipad_<version>_iphoneos-arm.deb, the folder scripts/install.py reads.
 Install: dpkg -i dsipad_<version>_iphoneos-arm.deb (as root over SSH on the jailbroken iPad)
 """
 import glob
@@ -19,7 +19,6 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEB_DIR = os.path.join(ROOT, "scripts", "DEBIAN")
 BIN_DIR = os.path.join(ROOT, "dist", "ipad")
-OUT_DIR = os.path.join(ROOT, "dist")
 
 CONTRACT = os.path.join(ROOT, "test", "contract.json")
 with open(CONTRACT, encoding="utf-8") as f:
@@ -117,11 +116,15 @@ def main():
     deb += ar_member("data.tar.gz", data_tar)
 
     name = f"dsipad_{VERSION}_{ARCH}.deb"
-    path = os.path.join(OUT_DIR, name)
-    os.makedirs(OUT_DIR, exist_ok=True)
+    # The archive folder, not dist/: scripts/install.py reads dist/v<version>/ and silently
+    # installed the previous build when the package landed a level up.
+    out_dir = os.path.join(ROOT, "dist", "v" + VERSION)
+    path = os.path.join(out_dir, name)
+    os.makedirs(out_dir, exist_ok=True)
     with open(path, "wb") as f:
         f.write(deb)
-    print(f"{name}  {len(deb)/1024:.1f} KB  ({len(FILES)} 个文件, Installed-Size {total//1024} KB)")
+    print(f"{os.path.relpath(path, ROOT)}  {len(deb)/1024:.1f} KB  "
+          f"({len(FILES)} 个文件, Installed-Size {total//1024} KB)")
 
 
 if __name__ == "__main__":
