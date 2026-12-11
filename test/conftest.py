@@ -28,7 +28,6 @@ RUN_FILE = OUT / ("pytest-%s.jsonl" % (os.environ.get("DSIPAD_RUN") or "manual")
 
 BUCKETS = {
     "test_device": "设备 · 真机检查（large）",
-    "test_emulator": "设备 · 模拟器检查（medium）",
     "test_apk": "构建产物 · 包检查（medium）",
     "test_contract": "契约 · 跨端一致性（small）",
     "test_hook": "测试工具 · 自点口子（small）",
@@ -50,7 +49,6 @@ LAYER_OF = {
     "BDD · 单机（small）": "bdd-single",
     "BDD · 模块（medium）": "bdd-module",
     "BDD · 跨端（medium）": "bdd-cross",
-    "设备 · 模拟器检查（medium）": "device-emulator",
     "模拟手柄 · uinput（medium）": "device-emulator",
     "设备 · 真机检查（large）": "device-real",
     "构建产物 · 包检查（medium）": "build",

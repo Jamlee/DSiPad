@@ -117,7 +117,7 @@ def phone():
         return want
     # An emulator on the same adb server would otherwise be taken for the phone. Its 9000 port
     # sits behind the emulator's NAT, so every case here would fail on the network instead of on
-    # the app. Those cases belong to test_emulator.py; this file wants the real handset.
+    # the app. AVD cases run in their own BDD section; this file wants the real handset.
     for serial in serials:
         model = subprocess.run([ADB, "-s", serial, "shell", "getprop", "ro.product.model"],
                                capture_output=True, text=True).stdout.strip()

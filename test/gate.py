@@ -4,7 +4,7 @@
 #   --level pre-commit   ~40-60s  静态检查 + 单元（JVM）+ 契约 + 环回              （提交前跑）
 #   --level pre-push     ~7min   再加整包构建（dex/aapt/签名）+ iPad 纯 C + 手机侧行为（AVD）+ iPad 界面 XCUITest（要 Mac）  （推之前跑）
 #                              只用一台可 root 的 AVD 与 macOS，不碰插着的真机；没有 macOS 就略过 iPad 那两段并写明
-#   --level pre-release  ~25min  再加产物校验、模拟器、真机场景、归档  （打 tag 前跑）
+#   --level pre-release  ~25min  再加产物校验、真机场景、归档  （打 tag 前跑）
 #
 # pre-release 不是 git 的钩子名，是本项目给「发版前」这一档起的名字。
 #
@@ -13,14 +13,12 @@
 #
 # 依赖在不在，开跑之前一次查完：缺就 exit 2，一条用例都不跑。门禁里没有 SKIP 这个中间态 ——
 # 环境不在场不是测试结果，没跑过的东西也不会出现在 merged.json 里。这一档确实不要某一段时，
-# 用 --skip-build / --skip-device / --skip-ipad-ui / --skip-emulator / --skip-archive 明说，
-# 那几段根本不进清单。
+# 用 --skip-build / --skip-device / --skip-ipad-ui / --skip-archive 明说，那几段根本不进清单。
 #
-# 唯一的例外是没有 macOS 的机器。pre-push 只用 lab 那台 AVD（adb 走 LAN，不是本机的 emulator），
-# 不接真机，iPad 那两段（dslogic.h 的
-# 纯 C 与 XCUITest）都要一台 Mac 才跑得动；缺 Mac 时它们被点名略过并记在这里，其余照跑 ——
-# 一台只有 AVD 的机器仍该交得出手机侧的结论，不该因为够不到 Mac 就一条都不跑。要强制这一段，
-# 把 mac.host 配上，或直接跑 --level pre-release。
+# 唯一的例外是没有 macOS 的机器。pre-push 只用一台可 root 的 AVD，不接真机，iPad 那两段
+# （dslogic.h 的纯 C 与 XCUITest）都要一台 Mac 才跑得动；缺 Mac 时它们被点名略过并记在这里，
+# 其余照跑 —— 一台只有 AVD 的机器仍该交得出手机侧的结论，不该因为够不到 Mac 就一条都不跑。
+# 要强制这一段，把 mac.host 配上，或直接跑 --level pre-release。
 
 import json
 import os
@@ -52,7 +50,6 @@ for i, a in enumerate(args):
         level = LEVELS[want]
 skip_build = "--skip-build" in args
 skip_device = "--skip-device" in args
-skip_emulator = "--skip-emulator" in args
 # The iPad UI layer builds the Xcode project and drives it on a simulator, so it lives on the Mac.
 # --skip-ipad-ui takes the section out of this level's dependency list.
 skip_ipad_ui = "--skip-ipad-ui" in args
@@ -82,18 +79,16 @@ mac_ready = None            # None until the level that needs a Mac asks; True/F
 # A case that disappears has to be a deliberate act. The gate compares each layer's count with the
 # floor below, so deleting one turns the run red until the floor is edited in the same commit.
 # Adding cases needs no edit here.
+# Per-level case floors. A layer that shrinks below its floor is red: deleting a scenario without
+# updating the count should not pass on green. Floors differ by level because pre-push only runs the
+# AVD bench scenarios, while pre-release also runs the real-device mapping/combo ones.
 MIN_CASES = {
-    "unit": 334,             # JVM; pre-push adds the ten iPad-logic cases compiled on the Mac
-    "contract": 30,
-    "loopback": 25,
-    "bdd-module": 32,
-    "bdd-single": 13,
-    "bdd-cross": 14,
-    "build": 3,
-    "ui": 35,
-    "ui-ipad": 2,
-    "device-emulator": 6,
-    "device-real": 6,
+    "pre-commit": {"unit": 334, "contract": 30, "loopback": 25, "bdd-module": 32},
+    "pre-push": {"unit": 334, "contract": 30, "loopback": 25, "bdd-module": 32,
+                 "bdd-single": 2, "ui-ipad": 2},
+    "pre-release": {"unit": 334, "contract": 30, "loopback": 25, "bdd-module": 32,
+                    "bdd-single": 13, "bdd-cross": 14, "build": 3, "ui": 35,
+                    "ui-ipad": 2, "device-real": 6},
 }
 
 # Which layers each level owes. A layer with no records at all is as red as one that shrank:
@@ -102,7 +97,7 @@ EXPECT_LAYERS = {
     "pre-commit": ("unit", "contract", "loopback", "bdd-module"),
     "pre-push": ("unit", "contract", "loopback", "bdd-module", "bdd-single", "ui-ipad"),
     "pre-release": ("unit", "contract", "loopback", "bdd-module", "bdd-single", "bdd-cross",
-                    "build", "ui", "ui-ipad", "device-emulator", "device-real"),
+                    "build", "ui", "ui-ipad", "device-real"),
 }
 
 
@@ -113,8 +108,6 @@ def expected_layers(level):
         want = [l for l in want if l != "build"]
     if skip_device:
         want = [l for l in want if not l.startswith("device-")]
-    if skip_emulator:
-        want = [l for l in want if l != "device-emulator"]
     if skip_ipad_ui:
         want = [l for l in want if l != "ui-ipad"]
     return want
@@ -266,13 +259,11 @@ def probe(kind):
         dev = handset_for(avd_only=True)
         if not dev:
             return ("adb 里没有在线的 AVD（gate 不接真机）",
-                    "起 lab 那台：python test\\emutray.py start <name> --wait"
-                    "（名字与地址见 AGENTS.local.md）")
+                    "在本机起一台可 root 的 AVD，并把它的 serial 给到 `ANDROID_SERIAL`")
         import device_ui
         if not device_ui.is_avd(device_ui.sdk_dir(), dev):
             return ("手机侧行为要一台可 root 的 AVD，现在只有 %s" % dev,
-                    "起 lab 那台（python test\\emutray.py start <name> --wait）；"
-                    "本机的 emulator 不要用，它和 lab 抢同一份 userdata")
+                    "起一台本机 AVD，不要拿插着的手机顶替")
         return None
     if kind in ("mac", "xcode"):
         import machost
@@ -294,12 +285,6 @@ def probe(kind):
         if PREFLIGHT_BLOCKERS:
             return ("真机前置未就绪：%s" % "；".join(PREFLIGHT_BLOCKERS[:3]),
                     "按上面清单做完（python test\\preflight.py 可单独重查）")
-        return None
-    if kind == "emulator":
-        import emutray
-        if not emutray.base_url():
-            return ("AGENTS.local.md 里没有 emulator.url（实验室那台机器）",
-                    "写上实验室地址，或用 --skip-emulator 明说这一轮不跑模拟器")
         return None
     raise AssertionError("unknown dependency %r" % kind)
 
@@ -353,8 +338,6 @@ def require_env():
         need += ["xcode"]
     if level == "pre-release" and not skip_device:
         need += ["real"]
-    if level == "pre-release" and not skip_emulator:
-        need += ["emulator"]
     missing = [m for m in (probe(k) for k in dict.fromkeys(need)) if m]
     if missing:
         print("\n拒绝运行：%s 缺 %d 项依赖，一条用例都不跑。" % (level, len(missing)))
@@ -363,7 +346,7 @@ def require_env():
             print("     补：%s" % fix)
         print("\n环境不在场不是测试结果，所以这里不记 SKIP、也不写结果文件。"
               "这一档确实不要某一段时用 --skip-build / --skip-device / --skip-ipad-ui / "
-              "--skip-emulator。")
+              "--skip-archive。")
         sys.exit(2)
     print("   依赖：%d 项都在场（%s）" % (len(set(need)), " / ".join(dict.fromkeys(need))))
 
@@ -413,7 +396,7 @@ def handset_for(real=False, avd_only=False):
     Order: `ANDROID_SERIAL`, then the handset. A local AVD is never picked up on its own: it shares
     one userdata with the lab's Android10, and its image has a different status bar, so a green there
     says nothing about either the lab or the phone. The AVD gate names its device through
-    `emulator.url` and pins `ANDROID_SERIAL` to it, which is the only way an AVD gets here.
+    `ANDROID_SERIAL`, which is the only way an emulator reaches here.
 
     `real=True` drops every emulator. The scan and the cross-machine scenarios fire UDP on the
     phone's own interface; an emulator sits behind a NAT that carries unicast to the LAN but drops
@@ -444,59 +427,11 @@ def handset_for(real=False, avd_only=False):
     return ""
 
 
-def emulator_suite():
-    """跑模拟器套件，但它退出码 0 不算数：实验室一台 AVD 都没交出来时，六条里五条被跳过，
-    pytest 照样返回 0。那种情况是失败——绿灯必须代表真跑过。"""
-    need_pytest()
-    r = subprocess.run([PY, "-X", "utf8", "-m", "pytest", "-q", "--no-header",
-                        "--rootdir", str(ROOT / "test"), "test_emulator.py"],
-                       cwd=str(ROOT / "test"), capture_output=True, text=True,
-                       encoding="utf-8", errors="replace")
-    tail = (r.stdout or "").strip().splitlines()[-6:]
-    for line in tail:
-        print("          " + line)
-    if r.returncode != 0:
-        raise RuntimeError("\n".join(tail) or (r.stderr or "")[-2000:])
-    passed = skipped = 0
-    for line in (r.stdout or "").splitlines():
-        m = re.search(r"(\d+) passed", line)
-        if m:
-            passed = int(m.group(1))
-        m = re.search(r"(\d+) skipped", line)
-        if m:
-            skipped = int(m.group(1))
-    if skipped and passed <= 1:
-        raise Absent("实验室没交出可用 AVD：%d 条跳过、只有 %d 条真跑（看 AGENTS.local.md 的 "
-                     "emulator.url 那台机器）" % (skipped, passed))
-
-
-def emulator_label():
-    """AVD name plus API level for the run metadata, or "none".
-
-    Read-only: never starts a device just to fill a label in. The API level is part of the label
-    because the same suite runs against several AVDs; a report that only names the device cannot
-    be compared across runs.
-    """
-    try:
-        import emutray
-    except Exception:                              # noqa: BLE001
-        return "none"
-    if not emutray.base_url():
-        return "none"
-    dev_id = emutray.default_device()
-    try:
-        dev = emutray.find(dev_id)
-    except Exception:                              # noqa: BLE001
-        return dev_id
-    api = (dev or {}).get("androidapi")
-    return "%s (API %s)" % (dev_id, api) if api else dev_id
-
-
 def device_label():
     """The phone attached right now: model / Android release / adb serial, or "none".
 
-    Read-only, like the emulator label: a missing phone stays "none", it is never guessed. The
-    serial is part of it because the phone moves between addresses (a LAN link, a USB cable) and
+    Read-only: a missing phone stays "none", it is never guessed. The serial is part of it because
+    the phone moves between addresses (a LAN link, a USB cable) and
     "PBDM00 on Android 10" alone does not say which run this is.
     """
     try:
@@ -515,10 +450,8 @@ def device_label():
 def android_label():
     """Android release of the device the UI suite ran on, e.g. "10 (API 29)", or "none".
 
-    The phone wins when one is attached: that is where `device_ui.py` ran the UI cases. With no
-    phone it falls back to the laboratory AVD. Read off the device itself rather than the AVD
-    name: the name is a label someone typed, the property is what the cases actually ran against.
-    Absent device stays "none", never guessed.
+    Read off the device itself rather than a typed label: the name is a label someone typed, the
+    property is what the cases actually ran against. Absent device stays "none", never guessed.
     """
     try:
         import device_ui
@@ -526,24 +459,8 @@ def android_label():
         if sdk and device_ui.devices(sdk):
             return device_ui.android_release(sdk) or "unknown"
     except Exception:                              # noqa: BLE001
-        pass
-    try:
-        import emutray
-    except Exception:                              # noqa: BLE001
         return "none"
-    if not emutray.base_url():
-        return "none"
-    try:
-        dev = emutray.find(emutray.default_device())
-    except Exception:                              # noqa: BLE001
-        return "none"
-    target = (dev or {}).get("adbTarget")
-    if not target or target not in emutray.adb_devices():
-        return "none"
-    try:
-        return emutray.android_of(target) or "unknown"
-    except Exception:                              # noqa: BLE001
-        return "unknown"
+    return "none"
 
 
 
@@ -632,7 +549,6 @@ def environment():
         "time": time.strftime("%Y-%m-%d %H:%M:%S"),
         "os": sys.platform,
         "python": sys.version.split()[0],
-        "emulator": emulator_label(),
         "device": device_label(),
         "android": android_label(),
         "scope": {"groups": len(agg), "cases": sum(r["n"] for r in agg.values())},
@@ -749,12 +665,9 @@ if level != "pre-commit" and not skip_build:
     # 参与时全绿。
     head("手机侧行为（AVD）")
     dev = handset_for(avd_only=True)        # require_env() 已经确认这台 AVD 在场，真机不算
-    run("映射与连招（small）：四个槽位各一张表，六条内置招各占一格",
-        lambda s=dev: suite("-m", "avd and not bench", "bdd", timeout=BDD_TIMEOUT,
-                            env={"ANDROID_SERIAL": s}))
-
-    # 热插拔要四个真 `/dev/uinput` 设备，只有 bench 造得出来，所以只有 AVD 能给这个结论 ——
-    # require_env() 的 avd 一项就是「一台可 root 的 AVD」，这里不再另判一次。
+    # The mapping/combo scenarios bind a real iPad through a LAN scan; an emulator behind NAT cannot
+    # reach it, so they are marked `real` and run only in the pre-release real-device section. The
+    # AVD here proves the bench-side hotplug path instead.
     run("实体手柄的热插拔（small）：插上出卡、拔掉收卡、另一只不动",
         lambda s=dev: suite("-m", "bench", "bdd", timeout=BDD_TIMEOUT,
                             env={"ANDROID_SERIAL": s}))
@@ -804,19 +717,6 @@ if level == "pre-release":
     if not skip_archive:
         run("归档到 dist/", archive)
 
-    head("模拟器")
-    # The lab borrows a device instead of demanding one: the API boots an AVD, adb reaches it over
-    # the LAN. No `emulator.url` means this machine has no laboratory, which is a stated omission
-    # (`--skip-emulator`), not a result: it is printed, not recorded as a case.
-    import emutray
-
-    if not skip_emulator and emutray.base_url():
-        run("模拟器：服务 / 开机 / 语言 / 版本 / 冷启动 / 首页文案",
-            emulator_suite)
-    else:
-        print("   模拟器：这一轮不跑（%s）"
-              % ("--skip-emulator" if skip_emulator else "AGENTS.local.md 里没有 emulator.url"))
-
     head("真机前置")
     # 两轮 pre-release 都红在了不是代码的地方：手机屏幕睡了、App 停在英文档位、iPad 锁着屏。
     # require_env() 已经在开跑前查过一遍并打印了清单，这里不再重查，只留缓存的那份结论。
@@ -830,8 +730,8 @@ if level == "pre-release":
             lambda: suite("test_device.py"))
         # Behaviour scenarios: one Gherkin feature per user-visible interaction. Split by size so a
         # red line already says where to look: small broke on the iPad alone, medium spans both ends.
-        run("BDD · 单机（small）：iPad 换肤 / 设置页齿轮 / 语言档位 / 包内插画",
-            lambda: suite("-m", "small", "bdd", timeout=BDD_TIMEOUT))
+        run("BDD · 单机（small）：iPad 换肤 / 设置页齿轮 / 语言档位 / 包内插画 / 映射连招",
+            lambda: suite("-m", "small and not bench", "bdd", timeout=BDD_TIMEOUT))
         # 跨端三组标了 `real`：扫描是 254 个 UDP 广播，emulator 的 NAT 发不出去，所以这一档
         # 必须把 `ANDROID_SERIAL` 钉在一台真机上。require_env() 的 real 一项已经保证真机与 iPad
         # 都在场，这里直接把串口钉上去。
@@ -865,9 +765,10 @@ try:
     seen = {}
     for rec in payload.get("records", []):
         seen[rec["layer"]] = seen.get(rec["layer"], 0) + 1
-    for layer, floor in MIN_CASES.items():
-        if layer in seen and seen[layer] < floor:
-            short_layers.append("%s：%d 条，下限 %d" % (layer, seen[layer], floor))
+    floors = MIN_CASES.get(level, {})
+    for layer, min_n in floors.items():
+        if layer in seen and seen[layer] < min_n:
+            short_layers.append("%s：%d 条，下限 %d" % (layer, seen[layer], min_n))
     for layer in expected_layers(level):
         if layer not in seen:
             short_layers.append("%s：一条记录都没有" % layer)

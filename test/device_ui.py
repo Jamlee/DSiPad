@@ -199,7 +199,7 @@ def pick_target(sdk):
     Order: an explicit `ANDROID_SERIAL`, then the phone. An AVD on this machine is not picked up on
     its own: it shares one userdata with the lab's Android10 and its image has a different status
     bar, so its green says nothing about the test environment. The AVD suites name their device
-    through `emulator.url` and pass `ANDROID_SERIAL`, which is the only way an emulator reaches here.
+    through `ANDROID_SERIAL`, which is the only way an emulator reaches here.
     Two real phones is an ask for a human, not a guess.
     """
     want = (os.environ.get("ANDROID_SERIAL") or "").strip()
