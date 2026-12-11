@@ -215,9 +215,11 @@ naming it go out in one build, and a package with the binary alone leaves the pr
 
 ## Product behaviour
 
-- Sticks are 8-way: one bit off centre is a direction, no easing, no analog output — the neutral
-  band is the device's own `MotionRange.getFlat()`, not a dead zone of ours; RetroArch's own dead
-  zone decides whether it moves.
+- Sticks send analog values (-1..1) as the device reports them, clamped to range. An optional
+  fixed-origin dead-zone band zeroes idle samples near 0; it does not learn a per-handle rest
+  baseline. A global band (default 0, off) is the default; each pad can set its own band, which
+  overrides the global when set. Values outside the band pass through unchanged. No centering or
+  8-way snapping.
 - Combos are L1 plus the four face buttons; holding R1 changes direction (left by default); L2 unused.
 - HUD latency: under 10 ms green, up to 16 ms yellow, above red. The phone does not read `PONG`.
 - Themes sync both ways; switching one changes the font colours too.

@@ -13,7 +13,7 @@
 | 9003 | `rdmfi`（回环） | 收帧注入；`dsipadd` 往这里推 RTT |
 | 9009 | `DsiPad.app`（回环） | 守护进程镜像帧给界面；手机直接发 `THEME?` / `HELLO` 到这里，绕过守护进程 |
 
-只有这三个监听口。9001 / 9002 只活在常量里、两端都没 bind，已从 `protocol.json` 删掉；relay 是设置页的开关，端口由 `DSIPAD|RELAY_UP` 上报。端口与 token 只写在 `protocol.json`，改完跑 `python test\gen_proto.py`。
+只有这三个监听口。9001 / 9002 只活在常量里、两端都没 bind，已从 `protocol.json` 删掉。端口与 token 只写在 `protocol.json`，改完跑 `python test\gen_proto.py`。
 
 ### 1.2 机器
 
@@ -33,7 +33,7 @@ iPad 上三件产物（`DsiPad`、`rdmfi.dylib`、`dsipadd`）一律在 Mac 上�
 
 | 文件 | 谁写 | 字段 |
 |---|---|---|
-| `Documents/state.json`（iPad） | `DsiPad.app`，每秒一次 | `theme`、`themeIdx`、`renderedTheme`、`cardGrey`、`bg`、`hideBg`、`langMode`、`relay`、`logCount`、`zh`、`devices`（每张卡 `key` / `name` / `padNo` / `ip` / `online`）、`phoneIps`、`ts` |
+| `Documents/state.json`（iPad） | `DsiPad.app`，每秒一次 | `theme`、`themeIdx`、`renderedTheme`、`cardGrey`、`bg`、`hideBg`、`langMode`、`logCount`、`zh`、`devices`（每张卡 `key` / `name` / `padNo` / `ip` / `online`）、`phoneIps`、`ts` |
 | `files/state.json`（手机） | 手机 App | 只有皮肤这一小块：`theme`、`themeIdx`、`source`、`ts` |
 | `files/vpad.json` | 手机 App | 屏幕手柄投递计数：`tx`、`fail`、`err`、`ts` |
 | `files/acc.json` | 手机 App | `on`、`ts`；顶栏按它画，场景拿它跟 `settings get secure` 对照 |
@@ -63,7 +63,7 @@ L1–L4 是本文的规模分组，不是报告里的字段；报告按工具链
 | L4 真机 | 2 台机器 + RetroArch | `test_device.py` 6 条 + 跨端 14 个场景，条件轮询 | 整条链路通、两端状态对得上 |
 
 - L2 的代理固定种子，可丢包、延迟、乱序、重复，同一颗种子每次同样的序列；它验的是分类与端口校验，不是真实网络。
-- L3 手机侧 13 个场景：位号弹窗、熄屏黑幕、皮肤页、虚拟手柄、映射页、卡片收起与置前。iPad 侧三组：皮肤切换与重绘（13 套）、设置页齿轮与语言档、relay 与清空与关闭。
+- L3 手机侧 13 个场景：位号弹窗、熄屏黑幕、皮肤页、虚拟手柄、映射页、卡片收起与置前。iPad 侧三组：皮肤切换与重绘（13 套）、设置页齿轮与语言档、清空与关闭。
 - L4 只问「两台真机器连得上、按键到得了、两端状态对得上」，判定逻辑的语义在 L1 / L2 已经问过。
 - 条数不写进本文，门禁每次现算。
 
