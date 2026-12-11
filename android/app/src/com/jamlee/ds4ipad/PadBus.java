@@ -211,10 +211,10 @@ public class PadBus {
     /* ---------------- 事件入口 ---------------- */
 
     public boolean onKey(KeyEvent e) {
-        /* PS / Xbox 键（BUTTON_MODE，110）：只把选择表在 iPad 上 toggle 一下。要开哪个应用由
-           表里 ○ 确认后通知守护进程拉起，这条链路不直接 OPEN。有些 ROM 会把它改映射成
-           HOME(3) 或 ASSIST(219)，一并接住。这个键不进位图：它不是假手柄上的某个按键，
-           只是开 App 的开关。 */
+        /* PS / Xbox key (BUTTON_MODE, 110): only toggles the target chooser on the iPad. When
+           the sheet is confirmed, the iPad app itself launches the chosen target; this side does
+           not send an OPEN. Some ROMs remap it to HOME (3) or ASSIST (219), which are caught
+           too. The key is not part of the bitmask: it is an app switch, not a pad button. */
         int kc = e.getKeyCode();
         if (kc == KeyEvent.KEYCODE_BUTTON_MODE || kc == KeyEvent.KEYCODE_HOME
                 || kc == KeyEvent.KEYCODE_ASSIST) {
@@ -622,12 +622,12 @@ public class PadBus {
         }, "pad-target").start();
     }
 
-    /** Mirror a MODE-key edge to the iPad app (9009) so its target chooser toggles. UI state:
-        the daemon still launches the remembered target over OPEN on 9000. */
+    /** Send the MODE-key edge to the daemon (9000). It decides: a target app in front returns
+        to the board; otherwise it mirrors the MODE to the app so the chooser toggles. */
     public void sendMode() {
         new Thread(new Runnable() {
             public void run() {
-                if (!udp.send(Proto.TOK_MODE, Proto.PORT_APP)) {
+                if (!udp.send(Proto.TOK_MODE, Proto.PORT_DATA)) {
                     android.util.Log.w("DSiPad", "mode skip: socket not ready");
                     return;
                 }
