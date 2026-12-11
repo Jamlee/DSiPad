@@ -21,12 +21,13 @@ Video: [YouTube](https://www.youtube.com/watch?v=hHJ2rTVEriU&t=21s) · [Bilibili
 
 ## How it works
 
-Pad → Android phone (UDP) → iPad daemon → RetroArch tweak fakes an MFi controller. The phone only translates input; it never renders or mirrors the game.
+Pad → Android phone (UDP) → iPad daemon → tweak fakes an MFi controller into RetroArch and PPSSPP. The phone only translates input; it never renders or mirrors the game.
 
 ```
 DS4 (Bluetooth)  ─┐
                   ├─▶ Android: DSiPad ──UDP 9000──▶ iPad: dsipadd ─┬─▶ 9003 rdmfi ─▶ RetroArch
-Xbox 360 (USB)   ─┘                         (daemon)               └─▶ 9009 DsiPad UI
+Xbox 360 (USB)   ─┘                         (daemon)               ├─▶ 9004 rdmfi ─▶ PPSSPP
+                                                                  └─▶ 9009 DsiPad UI
 ```
 
 Packet formats: `protocol.json` (tokens and ports), `test/golden/pad_frame.txt` (bytes, parsed by a
@@ -34,7 +35,7 @@ case on each side).
 
 ## Requirements
 
-- iPad: iOS 12.x, jailbroken; RetroArch iOS + FBNeo
+- iPad: iOS 12.x, jailbroken; RetroArch iOS + FBNeo, PPSSPP
 - Phone: Android 10+, no root. Tested on Android 10 (ColorOS V7.1, OPPO R17 Pro)
 - Pads: DualShock 4 (Bluetooth), Xbox wireless controller, Xbox 360 (USB OTG), any evdev pad
 - Network: same LAN, no internet
@@ -70,9 +71,9 @@ the Mac, `pre-release` adds the phone and the iPad. Nothing is recorded as skipp
 
 ## FAQ
 
-- **Jailbreak?** iPad yes, inside RetroArch. Phone: no root.
+- **Jailbreak?** iPad yes, inside the target app. Phone: no root.
 - **Lag?** 7–8 ms over one Wi-Fi hop. The first packets after the phone's Wi-Fi sleeps are slower: power saving, not the link.
-- **Other apps?** The tweak targets RetroArch only.
+- **Other apps?** The tweak targets RetroArch and PPSSPP.
 - **Multiplayer?** Up to four sources, physical and on-screen mixed.
 
 ## License

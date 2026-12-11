@@ -19,12 +19,13 @@
 
 ## 结构
 
-手柄 → 安卓手机（UDP）→ iPad 守护进程 → RetroArch 插件伪装成 MFi 手柄。手机只翻译输入，不渲染、不投屏。
+手柄 → 安卓手机（UDP）→ iPad 守护进程 → 插件伪装成 MFi 手柄，交给 RetroArch 与 PPSSPP。手机只翻译输入，不渲染、不投屏。
 
 ```
 DS4 (蓝牙)     ─┐
                 ├─▶ 安卓 DSiPad ──UDP 9000──▶ iPad dsipadd ─┬─▶ 9003 rdmfi ─▶ RetroArch
-Xbox 360 (USB) ─┘                     (守护进程)            └─▶ 9009 DsiPad 界面
+Xbox 360 (USB) ─┘                     (守护进程)            ├─▶ 9004 rdmfi ─▶ PPSSPP
+                                                           └─▶ 9009 DsiPad 界面
 ```
 
 报文格式：`protocol.json`（协议字与端口）、`test/golden/pad_frame.txt`（逐字节样本，两端各有一条
@@ -32,7 +33,7 @@ Xbox 360 (USB) ─┘                     (守护进程)            └─▶ 90
 
 ## 要求
 
-- iPad：iOS 12.x，已越狱；RetroArch iOS + FBNeo
+- iPad：iOS 12.x，已越狱；RetroArch iOS + FBNeo，PPSSPP
 - 手机：Android 10+，不需要 root。实测机型 OPPO R17 Pro，ColorOS V7.1（Android 10）
 - 手柄：DS4（蓝牙）、Xbox 无线控制器、Xbox 360（USB OTG），任意 evdev 手柄
 - 网络：同一局域网，不需要外网
@@ -68,9 +69,9 @@ python test/gate.py --level pre-release   # 再加真机套件、归档到 dist/
 
 ## 常见问题
 
-- **要越狱吗？** iPad 要，在 RetroArch 进程内；手机不需要 root。
+- **要越狱吗？** iPad 要，在目标应用进程内；手机不需要 root。
 - **延迟？** 一段 Wi-Fi，7–8 ms。手机 Wi-Fi 休眠后头几个包会慢，那是网卡省电，不是链路。
-- **别的 App 能用吗？** 插件只对 RetroArch 生效。
+- **别的 App 能用吗？** 插件对 RetroArch 与 PPSSPP 生效。
 - **能双人吗？** 最多四路，实体与屏幕手柄可混用。
 
 ## 授权

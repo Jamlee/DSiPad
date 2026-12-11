@@ -11,6 +11,7 @@ sections list only what changed since the one before.
 
 ### Added
 
+- PPSSPP joins RetroArch as an injected target: its own loopback port (9004), handlers bound to P1 only, and a per-burst coalesced element so the PSP game receives input.
 - Per-pad stick dead-zone: a global band defaults off, and each pad can set its own, which overrides the global when present. The band zeroes idle samples near the origin; values outside it pass through as analog. No centering or 8-way snap.
 - The PS / Xbox key opens the RetroArch / PPSSPP target chooser on the iPad app; picking remembers the choice. From a target app the same key returns to the board; on the board it toggles the chooser.
 - Heartbeat registration: the injected tweak reports its loopback frame port to the daemon, and the daemon forwards a target only while its heartbeat stays fresh.

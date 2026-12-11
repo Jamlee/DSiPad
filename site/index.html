@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DSiPad — an Android phone as an iPad gamepad</title>
-<meta name="description" content="DSiPad turns an Android phone into a gamepad for RetroArch on a jailbroken iPad. Wired-free, LAN only.">
+<meta name="description" content="DSiPad turns an Android phone into a gamepad for RetroArch and PPSSPP on a jailbroken iPad. Wired-free, LAN only.">
 <link rel="alternate" hreflang="en" href="./">
 <link rel="alternate" hreflang="zh-CN" href="zh/">
 <style>
@@ -165,7 +165,7 @@
       <span class="ver">v0.3.0</span>
     </div>
     <p class="lede">Turn an Android phone into a gamepad for a jailbroken iPad.</p>
-    <p class="sub">An old iPad will not see a DS4 or an Xbox pad. DSiPad has the phone read the pad and send every change over the LAN; a daemon on the iPad hands the packets to a RetroArch tweak, which reports them as an ordinary MFi controller. Both devices on the same Wi-Fi, point the phone at the iPad's address once, done.</p>
+    <p class="sub">An old iPad will not see a DS4 or an Xbox pad. DSiPad has the phone read the pad and send every change over the LAN; a daemon on the iPad hands the packets to a tweak for RetroArch and PPSSPP, which reports them as an ordinary MFi controller. Both devices on the same Wi-Fi, point the phone at the iPad's address once, done.</p>
     <div class="links">
       <a class="btn primary" href="https://github.com/Jamlee/DSiPad/releases/tag/v0.3.0">Download APK</a>
       <a class="btn" href="https://github.com/Jamlee/DSiPad/blob/main/docs/INSTALL.md">Install guide</a>
@@ -195,7 +195,7 @@
         <div class="stage">STAGE 03</div>
         <div class="glyph">▣</div>
         <strong>Show up as a controller</strong>
-        <span>The daemon passes packets to the RetroArch tweak, which reports an MFi controller. The HUD shows the real latency.</span>
+        <span>The daemon passes packets to the tweak for RetroArch and PPSSPP, which reports an MFi controller. The HUD shows the real latency.</span>
       </div>
     </div>
   </section>
@@ -213,11 +213,11 @@
       </div>
       <div>
         <dt>Emulator</dt>
-        <dd>RetroArch</dd>
+        <dd>RetroArch<br>PPSSPP</dd>
       </div>
     </dl>
     <p class="note"><b>7–8 ms</b> over one Wi-Fi hop. The first packets after the phone's Wi-Fi sleeps are slower: power saving, not the link.</p>
-    <p class="note">The floor is <b>Android 10</b>: that is where the DualShock 4 turns up over Bluetooth. Tested on Android 10 (ColorOS V7.1, OPPO R17 Pro); anything else is <b>untested</b>. iOS 13 and above support gamepads natively.</p>
+    <p class="note">The floor is <b>Android 10</b>: that is where the DualShock 4 turns up over Bluetooth. Tested on Android 10 (ColorOS V7.1, OPPO R17 Pro). iOS 13 and above support gamepads natively.</p>
   </section>
 
   <section>

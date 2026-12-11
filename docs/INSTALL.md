@@ -5,7 +5,7 @@ One command on the iPad, two on the phone.
 ## Before you start
 
 - iPad: iOS 12.x, jailbroken, root over SSH
-- RetroArch installed (tested: 1.22.2, build 497)
+- RetroArch or PPSSPP installed (RetroArch tested: 1.22.2, build 497)
 - Phone: Android 10+, USB debugging on
 - Both on the same Wi-Fi
 
@@ -44,7 +44,7 @@ switch — turn it on again after every install.
 1. Open DSiPad, scan the LAN.
 2. Pick your iPad. The dot turns green.
 3. Connect a pad (DS4 over Bluetooth, Xbox 360 over OTG). Its card appears.
-4. Open RetroArch and load a game.
+4. Open RetroArch or PPSSPP and load a game.
 
 Nothing is sent before you bind an iPad, so no phantom pads appear there. Tap *reset* to disconnect.
 

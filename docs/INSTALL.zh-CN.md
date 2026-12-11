@@ -5,7 +5,7 @@ iPad 一条命令，手机两条。
 ## 前提
 
 - iPad：iOS 12.x，已越狱，SSH 能登 root
-- 已装 RetroArch（实测 1.22.2，build 497）
+- 已装 RetroArch 或 PPSSPP（RetroArch 实测 1.22.2，build 497）
 - 手机：Android 10+，开 USB 调试
 - 两台设备在同一个 Wi-Fi
 
@@ -43,7 +43,7 @@ adb install -r DSiPad.apk
 1. 打开 DSiPad，扫描局域网。
 2. 选中你的 iPad，圆点变绿。
 3. 接上手柄（DS4 蓝牙，Xbox 360 用 OTG 线），卡片出现。
-4. 在 iPad 上打开 RetroArch，进游戏。
+4. 在 iPad 上打开 RetroArch 或 PPSSPP，进游戏。
 
 绑定之前不会发送任何数据，所以 iPad 上不会冒出幽灵手柄。断开点「重设」。
 
