@@ -7,6 +7,14 @@ All notable changes to DSiPad are listed here. The format follows
 Versions start at 0.1.0, the first public release. That section lists everything up to it; later
 sections list only what changed since the one before.
 
+## [0.3.1] - 2026-12-28
+
+### Fixed
+
+- A controller keeps its port across reconnects. The phone filed a pad under the Android device id, which is handed out again on every pairing, so the slot was forgotten and had to be picked again each time.
+- A controller keeps its map across reconnects, and can no longer inherit another pad's map: the descriptor is the id now, and the old `phys:hw:<number>` records are renamed onto it the first time that pad is seen.
+- The card id sent to the iPad is built from the same stable key, so the iPad no longer rebuilds the card after a reconnect.
+
 ## [0.3.0] - 2026-12-11
 
 ### Added

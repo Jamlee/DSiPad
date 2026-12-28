@@ -24,6 +24,8 @@ public class HardwarePad {
     public static class Slot {
         public boolean occupied;       /* 槽位是否被某支手柄占着：deviceId 可能是 -1，不能拿它判空 */
         public int deviceId;
+        /** Stable identity across reconnects, see {@link com.jamlee.ds4ipad.core.PadKey}. */
+        public String key = "";
         public String name = "";
         public int bits, hatX, hatY;
         public float lx, ly, rx, ry, l2, r2;

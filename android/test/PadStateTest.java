@@ -85,14 +85,15 @@ public class PadStateTest {
     }
 
     @Test
-    @DisplayName("没名字的手柄也要报个名字，稳定 id 是名字加设备号")
-    @Description("前置：手柄没报名字。期望：label 退回 Pad，stableId 是 Pad#设备号。"
-            + "失败说明 iPad 上那张卡没标题，或者换个 USB 口就重建一张新卡。")
+    @DisplayName("没名字的手柄也要报个名字，稳定 id 是名字加稳定键")
+    @Description("前置：手柄没报名字。期望：label 退回 Pad，stableId 是 Pad#稳定键。"
+            + "失败说明 iPad 上那张卡没标题，或者重连一次就重建一张新卡。")
     void nameAndId() {
         assertEquals("Pad", PadState.label(null));
         assertEquals("Pad", PadState.label(""));
         assertEquals("Wireless Controller", PadState.label("Wireless Controller"));
-        assertEquals("Pad#7", PadState.stableId(null, 7));
-        assertEquals("Pad A#3", PadState.stableId("Pad A", 3));
+        assertEquals("Pad#hw:a718", PadState.stableId(null, "hw:a718"));
+        assertEquals("Pad A#hw:ff", PadState.stableId("Pad A", "hw:ff"));
+        assertEquals("Pad A#?", PadState.stableId("Pad A", ""), "没有稳定键也要有个非空 id");
     }
 }

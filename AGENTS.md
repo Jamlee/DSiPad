@@ -227,10 +227,13 @@ naming it go out in one build, and a package with the binary alone leaves the pr
 - Combos are L1 plus the four face buttons; holding R1 changes direction (left by default); L2 unused.
 - HUD latency: under 10 ms green, up to 16 ms yellow, above red. The phone does not read `PONG`.
 - Themes sync both ways; switching one changes the font colours too.
-- Mapping is per controller, not per slot (`map@<owner id>`, owner as in `own<n>`, e.g. `phys:hw:11`),
-  so moving a pad keeps its table; a slot without an owner falls back to `map<n>`. Twelve
-  comma-separated targets are read at send time, and press and release share the table — mapping only
-  the press leaves a bit lit.
+- Mapping is per controller, not per slot (`map@<owner id>`, owner as in `own<n>`, e.g.
+  `phys:hw:a718a782…`), so moving a pad keeps its table; a slot without an owner falls back to
+  `map<n>`. Twelve comma-separated targets are read at send time, and press and release share the
+  table — mapping only the press leaves a bit lit.
+- A pad's id is its input descriptor (`core/PadKey`), not the Android device id: that one is handed
+  out again on every reconnect, which loses the port and the map and can pass them to another pad.
+  Legacy `phys:hw:<number>` keys are renamed to the descriptor key the first time the pad is seen.
 - The mapping page writes on the pick: a pick persists the twelve cells and lights 「已保存」; the save
   button does the same and closes. Layout in `files/page.json` (`rowY`, `keyXy`, `saveXy`).
 - With the accessibility service off, a bar reading 需要开启无障碍接受手柄消息 sits under the one-line

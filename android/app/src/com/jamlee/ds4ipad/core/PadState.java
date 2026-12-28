@@ -56,10 +56,10 @@ public final class PadState {
     }
 
     /**
-     * 稳定 id：{@code 名字#设备号}。iPad 靠它认「还是那只手柄」，
-     * 换个 USB 口也不会重建卡片。
+     * 稳定 id：{@code 名字#稳定键}。iPad 靠它认「还是那只手柄」，
+     * 换 USB 口、重连一次都不会重建卡片。
      */
-    public static String stableId(String name, int deviceId) {
-        return label(name) + "#" + deviceId;
+    public static String stableId(String name, String key) {
+        return label(name) + "#" + (key == null || key.isEmpty() ? "?" : key);
     }
 }

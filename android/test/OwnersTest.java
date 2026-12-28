@@ -83,6 +83,19 @@ class OwnersTest {
     }
 
     @Test
+    @DisplayName("换身份：同一个位号跟着走，不留旧名")
+    @Description("升级时把按 int 设备号存的归属换成稳定键。位号是用户的设定，搬家不能搬丢，"
+            + "也不能因为两个名字都出现就让一支手柄占两位。")
+    void renameKeepsTheSlot() {
+        assertArrayEquals(slots("phys:hw:abc", "", "", ""),
+                Owners.rename(slots("phys:hw:5", "", "", ""), "hw:5", "hw:abc"));
+        assertArrayEquals(slots("", "", "phys:hw:abc", ""),
+                Owners.rename(slots("phys:hw:5", "", "phys:hw:abc", ""), "hw:5", "hw:abc"));
+        assertArrayEquals(slots("", "", "", ""),
+                Owners.rename(slots("", "", "", ""), "hw:5", "hw:abc"));
+    }
+
+    @Test
     @DisplayName("自愈：同一支手柄占多个位时只留最小的那个号")
     @Description("老版本搬位没清旧记录会留下这种表。自愈必须是确定的，否则每次启动留哪个位都在变。")
     void dedupeKeepsLowest() {

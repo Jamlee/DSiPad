@@ -360,6 +360,7 @@ public class PadBus {
             HardwarePad.Slot s = slots[i];
             if (s.occupied && s.deviceId == deviceId) {
                 s.occupied = false;
+                s.key = "";
                 s.name = "";
                 s.bits = 0; s.hatX = 0; s.hatY = 0;
                 s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0; s.l2 = 0; s.r2 = 0;
@@ -557,7 +558,9 @@ public class PadBus {
                     else if (ax == android.view.MotionEvent.AXIS_RX) hasRZ = true;
                 }
                 if (!hasLX || !hasLY || !hasRZ) continue;
-                if (cfg.isOffId(nm + "#" + id, nm)) continue;   /* 卡片上点过「关闭」的，别再冒出来 */
+                /* 稳定身份：这一句同时把老数据里按 int 设备号存的记录搬到稳定名下 */
+                String key = keyOf(id);
+                if (cfg.isOffId(key, nm)) continue;   /* 卡片上点过「关闭」的，别再冒出来 */
                 alive.add(id);
             }
             for (Integer id : alive) slotFor(id);
@@ -673,7 +676,7 @@ public class PadBus {
         /* 名字与稳定 id 每 5 秒补一次：iPad 重启后也能自己长出来，卡片也不会换口就重建 */
         if (now - lastName[slot] > 5000) {
             String nm = com.jamlee.ds4ipad.core.PadState.label(s.name);
-            String id = com.jamlee.ds4ipad.core.PadState.stableId(s.name, s.deviceId);
+            String id = com.jamlee.ds4ipad.core.PadState.stableId(s.name, s.key);
             udp.send(com.jamlee.ds4ipad.core.Proto.TOK_NAME + port + " K " + nm, udpPort);
             udp.send(com.jamlee.ds4ipad.core.Proto.TOK_ID + port + " K " + id, udpPort);
             lastName[slot] = now;
@@ -689,7 +692,7 @@ public class PadBus {
      */
     private int shownPort(int slot, HardwarePad.Slot s) {
         Cfg c = cfg();
-        int own = c == null || s.deviceId < 0 ? 0 : c.portOf("hw:" + s.deviceId);
+        int own = c == null || s.key.isEmpty() ? 0 : c.portOf(s.key);
         int shown = com.jamlee.ds4ipad.core.SlotPort.card(slot, own);
         boolean muted = c != null && c.muted(shown - 1);
         return com.jamlee.ds4ipad.core.SlotPort.wire(slot, own, muted);
@@ -730,6 +733,7 @@ public class PadBus {
         for (HardwarePad.Slot s : slots) if (s.occupied && s.deviceId == deviceId) return s;
         /* 别人名下的端口不抢：屏幕手柄已经是 P2，再让新插上的 Xbox 也去 P2，
            两张卡就会并成一张——界面上就是「手柄插着却没识别到」 */
+        String key = keyOf(deviceId);
         boolean[] used = new boolean[slots.length];
         String[] owner = new String[slots.length];
         for (int i = 0; i < slots.length; i++) {
@@ -737,19 +741,72 @@ public class PadBus {
             Cfg cf = cfg();
             owner[i] = cf == null ? "" : cf.owner(i);
         }
-        int i = com.jamlee.ds4ipad.core.PortPick.pick(used, owner, "phys:hw:" + deviceId);
+        int i = com.jamlee.ds4ipad.core.PortPick.pick(used, owner,
+                com.jamlee.ds4ipad.core.Owners.PHYS + key);
         if (i < 0) return null;      /* 四支以上不接 */
         HardwarePad.Slot s = slots[i];
         s.occupied = true;
         s.deviceId = deviceId;
+        s.key = key;
         s.name = HardwarePad.nameOf(deviceId);
         s.bits = 0; s.hatX = 0; s.hatY = 0;
         s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0; s.l2 = 0; s.r2 = 0;
         books[i].reset();
         s.lastMs = System.currentTimeMillis();
-        android.util.Log.i("DSiPad", "padDev id=" + deviceId + " name=" + s.name
+        android.util.Log.i("DSiPad", "padDev id=" + deviceId + " key=" + key + " name=" + s.name
                 + " slot=" + i + " ok=" + (s.name != null && s.name.length() > 0));
         return s;
+    }
+
+    /* ---------------- 稳定身份 ---------------- */
+
+    private final java.util.HashMap<Integer, String> padKeys = new java.util.HashMap<Integer, String>();
+
+    /**
+     * 这台设备的稳定 id。Android 每插拔一次就换一个 int 设备号，拿它当身份，
+     * 端口与映射在重连之后全丢；设备号还会被下一支手柄接手，于是别人的映射长到自己身上。
+     * 设备描述符在设备活着的整段时间不变，拿它当身份。
+     */
+    private String keyOf(int deviceId) {
+        synchronized (padKeys) {
+            String cached = padKeys.get(deviceId);
+            if (cached != null) return cached;
+        }
+        String key = computeKey(deviceId);
+        synchronized (padKeys) { padKeys.put(deviceId, key); }
+        /* 老数据是按 int 设备号存的：一见到这支手柄就把它那些记录搬到稳定名下 */
+        Cfg cf = cfg();
+        if (cf != null) cf.migrateKey(com.jamlee.ds4ipad.core.PadKey.HW + deviceId, key);
+        return key;
+    }
+
+    private String computeKey(int deviceId) {
+        String desc = "";
+        String name = "";
+        int nth = 1;
+        try {
+            android.view.InputDevice d = android.view.InputDevice.getDevice(deviceId);
+            if (d != null) {
+                try { desc = d.getDescriptor(); } catch (Throwable ignored) { }
+                name = d.getName();
+                if (desc == null || desc.length() == 0) {
+                    /* 没有描述符只能退回名字：同名的第二支挂个序号，别让两支并成一槽 */
+                    android.hardware.input.InputManager im = (android.hardware.input.InputManager)
+                            ctx.getSystemService(Context.INPUT_SERVICE);
+                    if (im != null && name != null) {
+                        for (int other : im.getInputDeviceIds()) {
+                            if (other == deviceId || other > deviceId) continue;
+                            android.view.InputDevice o = im.getInputDevice(other);
+                            if (o == null || !name.equals(o.getName())) continue;
+                            String od = "";
+                            try { od = o.getDescriptor(); } catch (Throwable ignored) { }
+                            if (od == null || od.length() == 0) nth++;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        return com.jamlee.ds4ipad.core.PadKey.of(desc, name, nth);
     }
 
     private Cfg cfgCache;

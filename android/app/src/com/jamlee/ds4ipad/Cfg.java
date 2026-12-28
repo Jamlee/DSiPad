@@ -107,6 +107,60 @@ public class Cfg {
 
     /* ---------------- 端口归属 ---------------- */
 
+    /**
+     * Move everything filed under {@code from} onto {@code to} for the same physical pad.
+     *
+     * <p>Runs once per pair, the first time a pad is seen after the switch from the Android device
+     * id (which changes on every reconnect) to the descriptor key. Without it the port, the map
+     * table, the dead-zone band and the "closed" flag are all left behind under a key nothing will
+     * ever answer to again — which looks like "it forgot my P again" and, once the id is reused by
+     * another pad, like "the map grew rows I never set".
+     */
+    public void migrateKey(String from, String to) {
+        if (from == null || to == null || from.isEmpty() || to.isEmpty() || from.equals(to)) return;
+        String oldOwner = Owners.PHYS + from;
+        String newOwner = Owners.PHYS + to;
+        boolean dirty = false;
+        Prefs.Batch e = sp.edit();
+
+        String[] next = Owners.rename(ownTable(), from, to);
+        for (int p = 0; p < Owners.MAXP; p++) {
+            if (next[p].equals(owner(p))) continue;
+            e.putString("own" + p, next[p]);
+            dirty = true;
+        }
+
+        String oldMap = sp.getString("map@" + oldOwner, null);
+        if (oldMap != null) {
+            if (sp.getString("map@" + newOwner, null) == null) e.putString("map@" + newOwner, oldMap);
+            e.remove("map@" + oldOwner);
+            dirty = true;
+        }
+
+        /* -1 is "never set": the stored band itself is 0..1000, so the sentinel cannot collide */
+        int oldDz = sp.getInt("dz@" + oldOwner, -1);
+        if (oldDz >= 0) {
+            if (sp.getInt("dz@" + newOwner, -1) < 0) e.putInt("dz@" + newOwner, oldDz);
+            e.remove("dz@" + oldOwner);
+            dirty = true;
+        }
+
+        String nm = sp.getString("nm_" + from, null);
+        if (nm != null) {
+            if (sp.getString("nm_" + to, null) == null) e.putString("nm_" + to, nm);
+            e.remove("nm_" + from);
+            dirty = true;
+        }
+
+        Set<String> off = offIds();
+        if (off.remove(from)) {
+            off.add(to);
+            e.putStringSet("offids", off);
+            dirty = true;
+        }
+        if (dirty) e.apply();
+    }
+
     public String owner(int p) { return sp.getString("own" + p, ""); }
 
     public void setOwner(int p, String v) {

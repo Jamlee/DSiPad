@@ -77,6 +77,26 @@ public final class Owners {
         return out;
     }
 
+    /**
+     * Move every slot that holds {@code oldId} onto {@code newId}, keeping the slot numbers.
+     *
+     * <p>Used once per pad, when a legacy key (the volatile Android device id) is replaced by the
+     * stable one. Both spellings name the same device, so the slot must not move; if the stable key
+     * already holds a slot, the legacy one is cleared instead of handing one pad two slots.
+     */
+    public static String[] rename(String[] own, String oldId, String newId) {
+        String[] out = copy(own);
+        String target = PHYS + newId;
+        boolean taken = false;
+        for (int p = 0; p < MAXP; p++) if (target.equals(out[p])) taken = true;
+        for (int p = 0; p < MAXP; p++) {
+            if (!(PHYS + oldId).equals(out[p])) continue;
+            out[p] = taken ? "" : target;
+            if (!taken) taken = true;
+        }
+        return out;
+    }
+
     /** Keep the lowest slot per device and clear the rest. */
     public static String[] dedupe(String[] own) {
         String[] out = copy(own);

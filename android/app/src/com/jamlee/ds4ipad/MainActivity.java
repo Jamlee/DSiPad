@@ -1117,8 +1117,8 @@ public class MainActivity extends Activity {
             if (VirtualPadActivity.open.containsKey(i)) continue;
             /* 卡片上的位号跟着用户指的那一路走，不是槽号：手柄插在槽 0、被指到 P3 之后，
                以前卡片还写 P1，点了等于没点 */
-            bus.add(new Cards.Row("hw:" + s.deviceId, s.name,
-                    SlotPort.card(i, cfg.portOf("hw:" + s.deviceId)), false));
+            bus.add(new Cards.Row(s.key, s.name,
+                    SlotPort.card(i, cfg.portOf(s.key)), false));
         }
         /* 被关掉的手柄也留一条，否则关了以后没地方再打开 */
         Map<String, String> closed = new LinkedHashMap<>();
