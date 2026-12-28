@@ -86,6 +86,29 @@ class SlotTableLeakTest {
     }
 
     @Test
+    @DisplayName("手柄没有自己的表时，读到的是这个型号的默认表")
+    @Description("前置：P1 是 hw:abc，自己没有映射表，位号上留着别人的 5,0,2,…；传入的默认表是 △/□ 对调。"
+            + "期望：读到 △/□ 对调那张，位号那张照样被删掉。失败说明 Joy-Con 的默认纠正到不了发送侧，"
+            + "用户还是得进映射页手改，而页面上显示的又和他按下去的不一致。")
+    void fallbackIsTheModelDefault() {
+        MapPrefs p = withStaleSlot();
+        Cfg c = new Cfg(p);
+        assertEquals("0,1,3,2,4,5,6,7,8,9,10,11", c.mapFor(0, "0,1,3,2,4,5,6,7,8,9,10,11"));
+        assertNull(p.getString("map0", null));
+    }
+
+    @Test
+    @DisplayName("手柄自己的表压过型号默认表")
+    @Description("前置：hw:abc 自己的表把 ✕ 指到 ○。期望：读到它自己的表，不是型号默认。"
+            + "失败说明用户存过的映射会被型号默认悄悄盖掉，怎么保存都不生效。")
+    void ownTableBeatsModelDefault() {
+        MapPrefs p = withStaleSlot();
+        p.edit().putString("map@phys:hw:abc", "1,0,2,3,4,5,6,7,8,9,10,11").apply();
+        Cfg c = new Cfg(p);
+        assertEquals("1,0,2,3,4,5,6,7,8,9,10,11", c.mapFor(0, "0,1,3,2,4,5,6,7,8,9,10,11"));
+    }
+
+    @Test
     @DisplayName("手柄自己的死区优先于位号上那条")
     @Description("前置：hw:abc 自己有一条 120。期望：读到 120，位号那条不动也不影响。失败说明同一支手柄会读错死区。")
     void ownDeadzoneWins() {

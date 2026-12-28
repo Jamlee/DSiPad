@@ -104,6 +104,19 @@ class PadKindTest {
     }
 
     @Test
+    @DisplayName("二代 Joy-Con 与 Pro Controller 2 按产品号也认得")
+    @Description("前置：厂家号 0x057e，产品号是二代的 0x2067（左）、0x2066（右）、0x2069（Pro 2）。"
+            + "期望：认成和一代相同的三种家族，名字写成通用串也一样。"
+            + "失败说明二代插在充电握把上或系统认成 HID 时会被当成不认识的 OTHER，"
+            + "面键不再对调、两半也不再合并——同一只手柄一代表能用、二代不能用。")
+    void secondGenerationIds() {
+        assertEquals(PadKind.Family.JOYCON_L, PadKind.family(pad("Gamepad", 0x057e, 0x2067)));
+        assertEquals(PadKind.Family.JOYCON_R, PadKind.family(pad("Gamepad", 0x057e, 0x2066)));
+        assertEquals(PadKind.Family.SWITCH_PRO, PadKind.family(pad("Gamepad", 0x057e, 0x2069)));
+        assertEquals(PadKind.Family.JOYCON_R, PadKind.family(pad("Joy-Con 2 (R)", 0, 0)));
+    }
+
+    @Test
     @DisplayName("两半 Joy-Con 是两种家族，不会并错")
     @Description("前置：名字分别是 Joy-Con (L) 与 Joy-Con (R)。期望：一个 JOYCON_L 一个 JOYCON_R；"
             + "只说 Joy-Con 不猜左右。失败说明左右半边会被当成同一个设备，合并时互相盖掉。")

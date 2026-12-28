@@ -38,6 +38,12 @@ public final class PadKind {
     private static final int SWITCH_PRO_PID = 0x2009;
     /* The charging grip presents the two halves as one pad with this product id. */
     private static final int SWITCH_GRIP_PID = 0x200e;
+    /* Second generation. These ids only show up when something already turned the pad into a HID
+       device — the charging grip, or a ROM whose Bluetooth stack knows it. A bare Joy-Con 2 speaks
+       a private BLE protocol and never becomes an InputDevice, so no id-based rule reaches it. */
+    private static final int JOYCON2_L_PID = 0x2067;
+    private static final int JOYCON2_R_PID = 0x2066;
+    private static final int SWITCH_PRO2_PID = 0x2069;
 
     private static final int DS4_USB_PID = 0x05c4;
     private static final int DS4_BT_PID = 0x09cc;
@@ -83,9 +89,10 @@ public final class PadKind {
 
     private static Family byId(int vendor, int product) {
         if (vendor == NINTENDO) {
-            if (product == JOYCON_L_PID) return Family.JOYCON_L;
-            if (product == JOYCON_R_PID) return Family.JOYCON_R;
-            if (product == SWITCH_PRO_PID || product == SWITCH_GRIP_PID) return Family.SWITCH_PRO;
+            if (product == JOYCON_L_PID || product == JOYCON2_L_PID) return Family.JOYCON_L;
+            if (product == JOYCON_R_PID || product == JOYCON2_R_PID) return Family.JOYCON_R;
+            if (product == SWITCH_PRO_PID || product == SWITCH_GRIP_PID
+                    || product == SWITCH_PRO2_PID) return Family.SWITCH_PRO;
         }
         if (vendor == MICROSOFT) return Family.XBOX;
         if (vendor == SONY) {
@@ -119,5 +126,17 @@ public final class PadKind {
             case JOYCON_R: return fallback + " (R)";
             default: return fallback;
         }
+    }
+
+    /**
+     * The table this family starts from before anyone maps it.
+     *
+     * <p>Only the Joy-Con halves need one: AOSP gives them no key layout, so the generic one applies
+     * and the two face buttons that are not at the bottom arrive on each other's bits. A table the
+     * user saves wins over this one — it is a starting point, not a policy.
+     */
+    public static String defaultMap(Family f) {
+        if (f == Family.JOYCON_L || f == Family.JOYCON_R) return KeyMap.FACE_SWAP;
+        return KeyMap.IDENTITY;
     }
 }

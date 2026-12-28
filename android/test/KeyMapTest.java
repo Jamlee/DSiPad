@@ -109,4 +109,36 @@ class KeyMapTest {
             }
         }
     }
+
+    @Test
+    @DisplayName("Joy-Con 两只半机默认就把 △ 与 □ 换回来")
+    @Description("前提：AOSP 没有为 Joy-Con 任一半提供 key layout，两只都落在 Generic.kl 上，"
+            + "右手柄顶上那颗以 □(3) 报上来、左边那颗以 △(2) 报上来。"
+            + "期望：不和用户打招呼就让 2↔3 对调，其余十格不动。"
+            + "失败会怎样：顶上的键发成 □、左边的发成 △，用户只会看到「按键错位」，"
+            + "而映射页画的是恒等表——他得自己一格一格猜着改，改完还撤销不了。")
+    void joyconHalvesExchangeTriangleAndSquare() {
+        assertArrayEquals(twelve(0, 1, 3, 2, 4, 5, 6, 7, 8, 9, 10, 11),
+                KeyMap.parse(com.jamlee.ds4ipad.core.PadKind.defaultMap(
+                        com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_R)));
+        assertEquals(2, KeyMap.target(com.jamlee.ds4ipad.core.PadKind.defaultMap(
+                com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_L), 3));
+    }
+
+    @Test
+    @DisplayName("有自家 key layout 的型号默认不换面键")
+    @Description("前提：DS4、Xbox、Switch Pro 在 AOSP 里各有自己的 kl，面键到的时候已经是正确位序。"
+            + "期望：默认表就是恒等，不做任何对调。"
+            + "失败会怎样：给整族手柄都套上 Joy-Con 的交换，所有手柄的 △/□ 全部错位——"
+            + "本来只是两只半机的问题，变成每一只手柄都错。")
+    void otherFamiliesKeepIdentity() {
+        assertEquals(KeyMap.IDENTITY, com.jamlee.ds4ipad.core.PadKind.defaultMap(
+                com.jamlee.ds4ipad.core.PadKind.Family.DS4));
+        assertEquals(KeyMap.IDENTITY, com.jamlee.ds4ipad.core.PadKind.defaultMap(
+                com.jamlee.ds4ipad.core.PadKind.Family.XBOX));
+        assertEquals(KeyMap.IDENTITY, com.jamlee.ds4ipad.core.PadKind.defaultMap(
+                com.jamlee.ds4ipad.core.PadKind.Family.SWITCH_PRO));
+        assertEquals(KeyMap.IDENTITY, com.jamlee.ds4ipad.core.PadKind.defaultMap(
+                com.jamlee.ds4ipad.core.PadKind.Family.OTHER));
+    }
 }

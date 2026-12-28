@@ -29,9 +29,33 @@ public class HardwarePad {
                 com.jamlee.ds4ipad.core.PadKind.Family.OTHER;
         /** Second device of a merged pair (Joy-Con R inside a Joy-Con L slot), or -1. */
         public int peer = -1;
+        /**
+         * True while this slot is a merged Joy-Con pair.
+         *
+         * <p>{@link #family} cannot say it: a pair reads as SWITCH_PRO, the same as a real Pro
+         * Controller, and only a pair is offered the choice of which right half it uses.
+         */
+        public boolean joyPair;
         /** Stable identity across reconnects, see {@link com.jamlee.ds4ipad.core.PadKey}. */
         public String key = "";
         public String name = "";
+        /**
+         * The mapping table this pad starts from, before the user saves one.
+         *
+         * <p>Part of the slot rather than of the family because a merged pair changes its family
+         * (two halves become one whole pad) but keeps the layout Android gave each half — and that
+         * layout is what decides whether the face buttons need exchanging.
+         */
+        public String defMap = com.jamlee.ds4ipad.core.KeyMap.IDENTITY;
+        /**
+         * True when this pad is read by the app's own BLE client instead of Android's input stack.
+         *
+         * <p>Such a pad has no device id from InputManager and no key events: its frames are
+         * written into the slot directly, so the device-table sweep must not treat the slot as a
+         * pad that has gone, and its default map is the identity — the BLE decoder already puts
+         * the face buttons where the wire expects them.
+         */
+        public boolean ble;
         public int bits, hatX, hatY;
         public float lx, ly, rx, ry, l2, r2;
         /* 触摸板：归一化到 0..1 的触点，单独一个设备报上来，写回同一槽 */

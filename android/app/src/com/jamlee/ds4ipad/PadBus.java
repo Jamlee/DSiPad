@@ -273,7 +273,7 @@ public class PadBus {
                 + " code=" + e.getKeyCode() + " act=" + e.getAction());
         /* 映射按这位手柄读：位号就是 Cfg 里存表用的那个下标（映射页拿的也是它）。
            每按一次读一遍，用户存完表立刻生效，不用重启、不用重连 */
-        String map = cfg() == null ? com.jamlee.ds4ipad.core.KeyMap.IDENTITY : cfg().map(port);
+        String map = cfg() == null ? s.defMap : cfg().mapFor(port, s.defMap);
         boolean comboOn = cfg() == null || cfg().combo();
         boolean used = HardwarePad.onKey(s, e, port, comboOn, new HardwarePad.OnMacro() {
             public void macro(int port, int slot, boolean flip) { trigger(port, slot, flip); }
@@ -375,6 +375,7 @@ public class PadBus {
             if (s.peer == deviceId) {
                 /* 合并的一半走了：留在位上的这半回到单只，槽位不撤，位号也不动 */
                 s.peer = -1;
+                s.joyPair = false;
                 s.family = com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_L;
                 s.name = HardwarePad.nameOf(s.deviceId);
                 android.util.Log.i("DSiPad", "joycon split slot=" + i);
@@ -383,7 +384,9 @@ public class PadBus {
             if (s.deviceId != deviceId) continue;
             s.occupied = false;
             s.peer = -1;
+            s.joyPair = false;
             s.family = com.jamlee.ds4ipad.core.PadKind.Family.OTHER;
+            s.defMap = com.jamlee.ds4ipad.core.KeyMap.IDENTITY;
             s.key = "";
             s.name = "";
             s.bits = 0; s.hatX = 0; s.hatY = 0;
@@ -585,6 +588,9 @@ public class PadBus {
             java.util.ArrayList<Integer> gone = new java.util.ArrayList<Integer>();
             for (HardwarePad.Slot s : slots) {
                 if (!s.occupied) continue;
+                /* A pad the app reads over BLE has no InputManager entry to be found in: the sweep
+                   would free its slot every second, and the pad would blink out of the board. */
+                if (s.ble) continue;
                 /* 合并后的槽记着两个设备号：缺了哪一半就按哪一半释放，槽本身留给留下的那半 */
                 if (!alive.contains(s.deviceId)) gone.add(s.deviceId);
                 else if (s.peer >= 0 && !alive.contains(s.peer)) gone.add(s.peer);
@@ -760,9 +766,127 @@ public class PadBus {
         }
     }
 
+    /**
+     * The table this port starts from before anyone maps it.
+     *
+     * <p>The mapping page reads it so the twelve cells show what the pad is actually sending; an
+     * empty port (no pad attached, or the on-screen pad) has no model and gets identity.
+     */
+    public String defaultMapOf(int port) {
+        HardwarePad.Slot s = slot(port);
+        return s == null ? com.jamlee.ds4ipad.core.KeyMap.IDENTITY : s.defMap;
+    }
+
+    /* ---------------- 自读 BLE 手柄 ---------------- */
+
+    /** Device ids for BLE slots count down from -2; InputManager only ever hands out ids from 0. */
+    private int bleNext = -2;
+
+    /**
+     * 给一支自己读的 BLE 手柄占一个槽。
+     *
+     * <p>这类手柄在 Android 里根本没有 InputDevice，所以槽位上写一个用不到的负数设备号，
+     * 身份仍然用稳定 id（这里就是手柄的蓝牙地址），端口与映射表和原来一样按身份存。
+     *
+     * @return 分到的槽，四支都占满时返回 null
+     */
+    public HardwarePad.Slot attachBle(String key, String name,
+                                      com.jamlee.ds4ipad.core.PadKind.Family family) {
+        for (HardwarePad.Slot s : slots) {
+            if (s.occupied && s.ble && key.equals(s.key)) return s;
+        }
+        boolean[] used = new boolean[slots.length];
+        String[] owner = new String[slots.length];
+        for (int i = 0; i < slots.length; i++) {
+            used[i] = slots[i].occupied;
+            Cfg cf = cfg();
+            owner[i] = cf == null ? "" : cf.owner(i);
+        }
+        int i = com.jamlee.ds4ipad.core.PortPick.pick(used, owner,
+                com.jamlee.ds4ipad.core.Owners.PHYS + key);
+        if (i < 0) return null;
+        HardwarePad.Slot s = slots[i];
+        s.occupied = true;
+        s.ble = true;
+        s.deviceId = bleNext--;
+        s.peer = -1;
+        s.family = family;
+        /* The BLE decoder already speaks the wire's face layout, so nothing is exchanged here. */
+        s.defMap = com.jamlee.ds4ipad.core.KeyMap.IDENTITY;
+        s.key = key;
+        s.name = name;
+        s.bits = 0; s.hatX = 0; s.hatY = 0;
+        s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0; s.l2 = 0; s.r2 = 0;
+        books[i].reset();
+        s.lastMs = System.currentTimeMillis();
+        android.util.Log.i("DSiPad", "ble attach key=" + key + " name=" + name
+                + " family=" + family + " slot=" + i);
+        return s;
+    }
+
+    /** 这一格当前生效的映射表：用户存过的优先，否则型号默认。 */
+    public String mapOf(int port) {
+        HardwarePad.Slot s = slot(port);
+        if (s == null) return com.jamlee.ds4ipad.core.KeyMap.IDENTITY;
+        Cfg cf = cfg();
+        return cf == null ? s.defMap : cf.mapFor(port, s.defMap);
+    }
+
+    /**
+     * 把自读 BLE 手柄的一帧写进槽位。
+     *
+     * <p>实体手柄的位图早在 onKey 里按映射表换过位置；BLE 这条路上没有按键事件，所以在这里换。
+     * 松开也必须走同一张表，否则改过映射的键按下去在位图上，松手清不到它。
+     */
+    public void frameBle(HardwarePad.Slot s, int rawBits, int hatX, int hatY,
+                         float lx, float ly, float rx, float ry) {
+        if (s == null || !s.occupied) return;
+        String csv = mapOf(shownPort(indexOf(s), s));
+        int mapped = 0;
+        for (int bit = 0; bit < 12; bit++) {
+            if ((rawBits & (1 << bit)) == 0) continue;
+            int to = com.jamlee.ds4ipad.core.KeyMap.target(csv, bit);
+            if (to >= 0 && to < 12) mapped |= 1 << to;
+        }
+        s.bits = mapped;
+        s.hatX = hatX;
+        s.hatY = hatY;
+        s.lx = lx; s.ly = ly; s.rx = rx; s.ry = ry;
+        s.lastMs = System.currentTimeMillis();
+    }
+
+    /** BLE 手柄断开：还槽、清表、通知描述它的页面退出去。 */
+    public void detachBle(HardwarePad.Slot s) {
+        if (s == null || !s.occupied) return;
+        int i = indexOf(s);
+        boolean any = false;
+        for (int k = 0; k < slots.length; k++) {
+            if (slots[k] != s) continue;
+            android.util.Log.i("DSiPad", "ble detach slot=" + k + " key=" + s.key);
+            s.occupied = false;
+            s.ble = false;
+            s.deviceId = -1;
+            s.peer = -1;
+            s.family = com.jamlee.ds4ipad.core.PadKind.Family.OTHER;
+            s.defMap = com.jamlee.ds4ipad.core.KeyMap.IDENTITY;
+            s.key = "";
+            s.name = "";
+            s.bits = 0; s.hatX = 0; s.hatY = 0;
+            s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0;
+            books[k].reset();
+            any = true;
+        }
+        if (any) tellTailGone();
+    }
+
+    private int indexOf(HardwarePad.Slot s) {
+        for (int i = 0; i < slots.length; i++) if (slots[i] == s) return i;
+        return 0;
+    }
+
     private HardwarePad.Slot slotFor(int deviceId) {
         for (HardwarePad.Slot s : slots) {
-            if (s.occupied && (s.deviceId == deviceId || s.peer == deviceId)) return s;
+            if (s.occupied && !s.ble && (s.deviceId == deviceId || s.peer == deviceId)) return s;
         }
         /* 别人名下的端口不抢：屏幕手柄已经是 P2，再让新插上的 Xbox 也去 P2，
            两张卡就会并成一张——界面上就是「手柄插着却没识别到」 */
@@ -781,7 +905,9 @@ public class PadBus {
         s.occupied = true;
         s.deviceId = deviceId;
         s.peer = -1;
+        s.joyPair = false;
         s.family = com.jamlee.ds4ipad.core.PadKind.family(HardwarePad.shapeOf(deviceId));
+        s.defMap = com.jamlee.ds4ipad.core.PadKind.defaultMap(s.family);
         s.key = key;
         s.name = HardwarePad.nameOf(deviceId);
         s.bits = 0; s.hatX = 0; s.hatY = 0;
@@ -803,12 +929,6 @@ public class PadBus {
      * <p>每次设备表变化后调用一次；两半缺一就拆开，不必等下一次重连。
      */
     private void mergeHalves() {
-        HardwarePad.Slot left = null, right = null;
-        for (HardwarePad.Slot s : slots) {
-            if (!s.occupied) continue;
-            if (s.family == com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_L) left = s;
-            else if (s.family == com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_R) right = s;
-        }
         /* 拆开：另一半已经不在了。判据是设备表里还有没有这个设备号，不是「槽表里有没有它
            自己那一条」——合并之后右半本来就没有单独的槽，拿槽表去问，每一拍都会把刚并好的
            两支拆开、再并一次，位号跟着一直重置 */
@@ -816,26 +936,234 @@ public class PadBus {
             if (!s.occupied || s.peer < 0) continue;
             if (present(s.peer)) continue;
             s.peer = -1;
+            s.joyPair = false;
             s.family = com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_L;
             s.name = HardwarePad.nameOf(s.deviceId);
         }
-        if (left == null || right == null || left == right) return;
+
+        /* 每只左手柄各是一位玩家，右半按需要配：一只右手柄只能配一个槽，配过的记在 prefs 里，
+           下次插回来还配这一只。多只右手柄在场时由界面「选右」指定，这里只保证不重复分配 */
+        java.util.ArrayList<HardwarePad.Slot> lefts = new java.util.ArrayList<HardwarePad.Slot>();
+        java.util.ArrayList<HardwarePad.Slot> rights = new java.util.ArrayList<HardwarePad.Slot>();
+        for (HardwarePad.Slot s : slots) {
+            if (!s.occupied || s.ble) continue;
+            if (s.peer >= 0) continue;      /* 已经配好的一对不再参与分配 */
+            if (s.family == com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_L) lefts.add(s);
+            else if (s.family == com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_R) rights.add(s);
+        }
+        Cfg cf = cfg();
+        /* A right half is half a controller: it holds no port, whether it is waiting to be picked or
+           alone in range with no left half. A port it cannot show would leave a hole in the P row. */
+        if (cf != null) {
+            for (HardwarePad.Slot s : slots) {
+                if (!s.occupied || s.ble || s.joyPair || s.peer >= 0) continue;
+                if (s.family != com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_R) continue;
+                int p = cf.portOf(s.key);
+                if (p >= 1) cf.freePortOf(p);
+            }
+        }
+        if (lefts.isEmpty() || rights.isEmpty()) return;
+        for (HardwarePad.Slot left : lefts) {
+            if (rights.isEmpty()) break;
+            /* the pair was cleared on this hand: leave it single until someone picks a hand */
+            if (cf != null && cf.noPair(left.key)) continue;
+            HardwarePad.Slot pick = null;
+            String want = cf == null ? "" : cf.rightHalf(left.key);
+            for (HardwarePad.Slot r : rights) {
+                if (!want.isEmpty() && want.equals(r.key)) { pick = r; break; }
+            }
+            if (pick == null) pick = rights.get(0);
+            rights.remove(pick);
+            mergeInto(left, pick);
+        }
+    }
+
+    /** 把一只有右手柄并进一只有左手柄的槽，并撤掉右半那张卡。 */
+    private void mergeInto(HardwarePad.Slot left, HardwarePad.Slot right) {
+        if (left == right) return;
         if (left.peer == right.deviceId) return;
         int rp = portOf(right);
         int rid = right.deviceId;
+        String rkey = right.key;
         if (rp >= 0) books[rp].reset();
+        /* the half loses its own card, so it must not keep a port: a port nobody can see is a hole
+           in the P row */
+        Cfg cf = cfg();
+        if (cf != null) {
+            int p = cf.portOf(rkey);
+            if (p >= 1) cf.freePortOf(p);
+        }
         /* 右半那张卡撤掉：它的 deviceId 交给左半的 peer 记住，事件照样进左半这个槽 */
         right.occupied = false;
         right.deviceId = -1;
         right.peer = -1;
+        right.joyPair = false;
         right.key = "";
         right.name = "";
         right.family = com.jamlee.ds4ipad.core.PadKind.Family.OTHER;
+        right.defMap = com.jamlee.ds4ipad.core.KeyMap.IDENTITY;
         left.peer = rid;
+        left.joyPair = true;
         /* 合并后按整只手柄读轴：右半自己那一半已经由它的 plan 写在同一条槽上 */
         left.family = com.jamlee.ds4ipad.core.PadKind.Family.SWITCH_PRO;
         left.name = "Joy-Con (L+R)";
-        android.util.Log.i("DSiPad", "joycon merge left=" + left.key + " peer=" + rid);
+        android.util.Log.i("DSiPad", "joycon merge left=" + left.key + " peer=" + rid
+                + " right=" + rkey);
+    }
+
+    /** This slot is a merged Joy-Con pair — the only kind that can pick which right half it uses. */
+    public boolean isJoyPair(int port) {
+        if (port < 0 || port >= slots.length) return false;
+        return slots[port].occupied && slots[port].joyPair && slots[port].peer >= 0;
+    }
+
+    /** Right halves that are present and free to be paired, as device ids. */
+    public int[] spareRights() {
+        java.util.ArrayList<Integer> out = new java.util.ArrayList<Integer>();
+        for (HardwarePad.Slot s : slots) {
+            if (!s.occupied || s.ble || s.peer >= 0 || s.joyPair) continue;
+            if (s.family == com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_R) out.add(s.deviceId);
+        }
+        int[] ids = new int[out.size()];
+        for (int i = 0; i < ids.length; i++) ids[i] = out.get(i);
+        return ids;
+    }
+
+    /**
+     * A right half that is only waiting to be picked: present, unpaired, with a left half to pair
+     * with. It is a candidate in the pair's 选右 sheet, not a controller of its own — the board does
+     * not draw it and it holds no port. A right half alone in range is an ordinary single pad and
+     * answers false.
+     */
+    public boolean isSpareRight(String key) {
+        if (key == null || key.length() == 0) return false;
+        boolean hasLeft = false;
+        HardwarePad.Slot target = null;
+        for (HardwarePad.Slot s : slots) {
+            if (!s.occupied) continue;
+            if (s.joyPair || s.family == com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_L) hasLeft = true;
+            if (key.equals(s.key)) target = s;
+        }
+        return hasLeft && target != null && !target.joyPair && target.peer < 0
+                && target.family == com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_R;
+    }
+
+    /**
+     * A right Joy-Con half on its own. It is half a controller: the board shows it as a quiet line
+     * and never as a full card, and it takes no port — a player is a left half with a right half
+     * picked for it, or another pad entirely.
+     */
+    public boolean isRightHalf(String key) {
+        if (key == null || key.length() == 0) return false;
+        for (HardwarePad.Slot s : slots) {
+            if (!s.occupied || !key.equals(s.key)) continue;
+            return !s.joyPair && s.peer < 0
+                    && s.family == com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_R;
+        }
+        return false;
+    }
+
+    /** The bus slot holding this stable id, or -1. Cards carry a port number, which is not a slot. */
+    public int slotOf(String key) {
+        if (key == null || key.length() == 0) return -1;
+        for (int i = 0; i < slots.length; i++) {
+            if (slots[i].occupied && key.equals(slots[i].key)) return i;
+        }
+        return -1;
+    }
+
+    /** A left half with no right half merged into it: a player, but only half a controller. */
+    public boolean isLeftHalf(int port) {
+        if (port < 0 || port >= slots.length) return false;
+        HardwarePad.Slot s = slots[port];
+        return s.occupied && !s.ble && !s.joyPair && s.peer < 0
+                && s.family == com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_L;
+    }
+
+    /** The right half this pair is using, as a device id, or -1. */
+    public int peerOf(int port) {
+        if (port < 0 || port >= slots.length || !slots[port].occupied) return -1;
+        return slots[port].peer;
+    }
+
+    /** "Joy-Con (R) · 3f2a" — two right halves carry the same name, and a list has to tell them apart. */
+    public String rightLabel(int deviceId) {
+        String n = HardwarePad.nameOf(deviceId);
+        String k = keyOf(deviceId);
+        return k.length() > 4 ? n + " · " + k.substring(k.length() - 4) : n;
+    }
+
+    /**
+     * Pair this Joy-Con slot with another right half, remembering the choice by stable id.
+     *
+     * <p>The right half it was using loses its place in the pair and comes back as its own card on
+     * the next sweep, which is the truth: it is still plugged in, it is simply not this player's.
+     */
+    public boolean chooseRight(int port, int deviceId) {
+        if (!isJoyPair(port) && !isLeftHalf(port)) return false;
+        HardwarePad.Slot left = slots[port];
+        HardwarePad.Slot target = null;
+        for (HardwarePad.Slot s : slots) {
+            if (s.occupied && !s.ble && s.deviceId == deviceId) target = s;
+        }
+        if (target == null) return false;
+        if (target.family != com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_R) return false;
+        int old = left.peer;
+        if (old == deviceId) return true;
+        String oldKey = old >= 0 ? keyOf(old) : "";
+        /* 先松掉原来那只：它回到「在场、未配」的状态，下一轮扫描自己长出卡片 */
+        left.peer = -1;
+        left.joyPair = false;
+        left.family = com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_L;
+        left.name = HardwarePad.nameOf(left.deviceId);
+        books[port].reset();
+        mergeInto(left, target);
+        Cfg cf = cfg();
+        if (cf != null) {
+            cf.setRightHalf(left.key, target.key);
+            cf.setNoPair(left.key, false);
+            /* the half just released goes back to being a spare, and a spare holds no port */
+            int p = oldKey.length() == 0 ? 0 : cf.portOf(oldKey);
+            if (p >= 1) cf.freePortOf(p);
+        }
+        android.util.Log.i("DSiPad", "joycon choose right slot=" + port + " old=" + old
+                + " new=" + deviceId);
+        return true;
+    }
+
+    /**
+     * Clear the pair: the right half is released and the left half stays single, remembering that
+     * nobody has picked for it. Clearing has to be visible — deleting the note alone re-paired the
+     * same hand on the next frame and looked like the button did nothing.
+     *
+     * <p>Called on a single left half it means the opposite, "pair automatically again".
+     */
+    public boolean resetRightChoice(int port) {
+        if (port < 0 || port >= slots.length || !slots[port].occupied) return false;
+        HardwarePad.Slot left = slots[port];
+        /* a merged pair reads as SWITCH_PRO for the axis plan, so the family alone cannot gate this */
+        if (left.ble) return false;
+        if (!left.joyPair && left.family != com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_L) return false;
+        Cfg cf = cfg();
+        if (cf == null) return false;
+        boolean wasPair = left.joyPair && left.peer >= 0;
+        int old = left.peer;
+        String oldKey = old >= 0 ? keyOf(old) : "";
+        cf.setRightHalf(left.key, "");
+        cf.setNoPair(left.key, wasPair);
+        left.peer = -1;
+        left.joyPair = false;
+        left.family = com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_L;
+        left.name = HardwarePad.nameOf(left.deviceId);
+        books[port].reset();
+        if (oldKey.length() > 0) {
+            int p = cf.portOf(oldKey);
+            if (p >= 1) cf.freePortOf(p);
+        }
+        android.util.Log.i("DSiPad", "joycon reset right slot=" + port + " old=" + old
+                + " auto=" + !wasPair);
+        if (!wasPair) mergeHalves();       /* already single: let the sweep pair it again */
+        return true;
     }
 
     /* ---------------- 稳定身份 ---------------- */

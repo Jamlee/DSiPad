@@ -1174,6 +1174,10 @@ public class MainActivity extends Activity {
 
         List<Entry> l = new ArrayList<>();
         for (Cards.Row r : Cards.compose(owned, bus, closed)) {
+            /* A spare right half is a candidate in the pair's 选右 sheet, not a player: no card, no
+               port, no hero. Showing it as "Joy-Con (R) P2" read as a second controller and broke
+               the one-left-one-right shape of the board. */
+            if (PadBus.get().isSpareRight(r.id)) continue;
             Entry e = new Entry();
             e.id = r.id;
             e.name = r.name;
@@ -1192,6 +1196,10 @@ public class MainActivity extends Activity {
 
         StringBuilder sig = new StringBuilder(cfg.signature());
         for (Entry e : list) sig.append(e.name).append('@').append(e.port).append(';');
+        /* The 选右 button is drawn from the spare list, which the cards themselves do not show: a
+           half released by a pick reappears a sweep later, and without this the button would stay
+           gone until something else changed the row */
+        for (int id : PadBus.get().spareRights()) sig.append('#').append(id);
 
         if (!sig.toString().equals(lastSig)) {
             lastSig = sig.toString();
@@ -1255,7 +1263,11 @@ public class MainActivity extends Activity {
     /** Keep the user's pick while it still exists, otherwise fall back to the first controller. */
     private String pickHero(List<Entry> list) {
         List<String> keys = new ArrayList<>();
-        for (Entry e : list) keys.add(key(e));
+        for (Entry e : list) {
+            /* a right Joy-Con half is half a controller: never the drawn card, and never a pick */
+            if (PadBus.get().isRightHalf(e.id)) continue;
+            keys.add(key(e));
+        }
         int i = CardPick.heroIndex(keys, selKey);
         selKey = i < 0 ? null : keys.get(i);
         return selKey;
@@ -1289,7 +1301,9 @@ public class MainActivity extends Activity {
         left.addView(nm);
 
         String sub = e.off ? L.s("已断开", "Disconnected")
-                : e.virt ? "" : L.s("实体手柄", "Physical pad");
+                : e.virt ? "" : PadBus.get().isRightHalf(e.id)
+                ? L.s("右半 · 等左手柄", "Right half only")
+                : L.s("实体手柄", "Physical pad");
         if (!sub.isEmpty()) {
             TextView sb = Ui.label(this, sub, 11, Ui.SUB, false);
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
@@ -1298,7 +1312,7 @@ public class MainActivity extends Activity {
             left.addView(sb, slp);
         }
 
-        if (!e.off) {
+        if (!e.off && !PadBus.get().isRightHalf(e.id)) {
             boolean mutedHere = cfg.muted(e.port - 1);
             TextView chip = Ui.chip(this, mutedHere ? L.s("P空", "P empty") : ("P" + e.port));
             Ui.mono(chip, true);
@@ -1318,13 +1332,16 @@ public class MainActivity extends Activity {
         stateViews.put(key(e), st);
         c.addView(st);
 
-        c.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                selKey = key(e);
-                lastSig = null;      /* force a rebuild so the hero card moves up */
-                render();
-            }
-        });
+        /* half a controller: it cannot be promoted to the drawn card */
+        if (!PadBus.get().isRightHalf(e.id)) {
+            c.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    selKey = key(e);
+                    lastSig = null;      /* force a rebuild so the hero card moves up */
+                    render();
+                }
+            });
+        }
         return c;
     }
 
@@ -1377,7 +1394,7 @@ public class MainActivity extends Activity {
         foot.setGravity(Gravity.CENTER_VERTICAL);
         foot.setPadding(0, Ui.dp(this, 10), 0, 0);
 
-        if (!e.off) {
+        if (!e.off && !PadBus.get().isRightHalf(e.id)) {
             boolean mutedHere = cfg.muted(e.port - 1);
             TextView chip = Ui.chip(this, mutedHere ? L.s("P空", "P empty") : ("P" + e.port));
             Ui.mono(chip, true); /* P1…P16 位号等宽，切位时不左右跳 */
@@ -1429,6 +1446,23 @@ public class MainActivity extends Activity {
             olp.leftMargin = Ui.dp(this, 8);
             foot.addView(open, olp);
         } else {
+            /* A Joy-Con slot is the only card that can choose which right half it uses: a merged
+               pair can swap one in, and a left half left single by a clear can pick one again. With
+               one left and two rights, "the other half" is the user's call, not the sweep's. The
+               button only exists while a spare right is present — a list of nothing is not a choice. */
+            int joySlot = PadBus.get().slotOf(e.id);
+            boolean joyLeft = joySlot >= 0
+                    && (PadBus.get().isJoyPair(joySlot) || PadBus.get().isLeftHalf(joySlot));
+            if (joyLeft && PadBus.get().spareRights().length > 0) {
+                TextView pick = Ui.textBtn(this, L.s("选右", "Right"), Ui.ACCENT_INK);
+                pick.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) { showRightDialog(e); }
+                });
+                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                        Ui.dp(this, 58), Ui.dp(this, 32));
+                plp.leftMargin = Ui.dp(this, 6);
+                foot.addView(pick, plp);
+            }
             /* mapping is per pad, so it belongs on the pad's own card */
             TextView map = Ui.textBtn(this, L.s("设置", "Settings"), Ui.ACCENT_INK);
             map.setOnClickListener(new View.OnClickListener() {
@@ -1540,6 +1574,108 @@ public class MainActivity extends Activity {
         dlg.show();
         if (w != null) w.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.WRAP_CONTENT);
+    }
+
+    /**
+     * 这对 Joy-Con 用哪一只右手柄。
+     *
+     * <p>一位玩家只有一只左手柄，右手柄却可能有两只在场；自动配对挑第一只，选过一次之后按
+     * 左手柄的稳定 id 记住，重插回来还是这一只。列表里带 id 尾号，两只同名的手柄才分得开。
+     */
+    private void showRightDialog(final Entry e) {
+        final int slot = PadBus.get().slotOf(e.id);
+        final int[] ids = PadBus.get().spareRights();
+        if (ids.length == 0 || slot < 0) return;
+        final Dialog dlg = new Dialog(this);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Ui.CARD);
+        float r = Ui.dp(this, 24);
+        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        sheet.setBackground(bg);
+        int pad = Ui.dp(this, 18);
+        sheet.setPadding(pad, Ui.dp(this, 10), pad, Ui.dp(this, 16));
+
+        View grip = new View(this);
+        grip.setBackground(Ui.round(Ui.grip(), 3, this));
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 4));
+        glp.gravity = Gravity.CENTER_HORIZONTAL;
+        glp.bottomMargin = Ui.dp(this, 16);
+        sheet.addView(grip, glp);
+
+        sheet.addView(Ui.label(this, L.s("这对用哪只右手柄", "Which right half"), 17, Ui.TEXT, true));
+        TextView sub = Ui.label(this, L.s("选过就记住，下次插回来还是这一只",
+                        "Remembered: the same hand next time"), 12, Ui.SUB, false);
+        LinearLayout.LayoutParams sbp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        sbp.topMargin = Ui.dp(this, 4);
+        sbp.bottomMargin = Ui.dp(this, 14);
+        sheet.addView(sub, sbp);
+
+        for (final int id : ids) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(Ui.round(Ui.CARD_HI, 14, this));
+            row.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+            row.setClickable(true);
+            row.addView(Ui.label(this, PadBus.get().rightLabel(id), 14, Ui.TEXT, true),
+                    new LinearLayout.LayoutParams(0,
+                            LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            row.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    PadBus.get().chooseRight(slot, id);
+                    lastSig = null;      /* the card's right half changed: draw it again now */
+                    render();
+                    dlg.dismiss();
+                }
+            });
+            sheet.addView(row, slotLp(0));
+        }
+
+        /* A merged pair clears to a single left half; a single left half clears back to pairing by
+           itself, so the same row has to read differently */
+        boolean merged = PadBus.get().isJoyPair(slot);
+        TextView clear = Ui.label(this, merged
+                        ? L.s("清空，回到没选过", "Clear the pick")
+                        : L.s("恢复自动配对", "Pair automatically"),
+                14, Ui.ACCENT_INK, false);
+        clear.setGravity(Gravity.CENTER);
+        clear.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4));
+        clear.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                PadBus.get().resetRightChoice(slot);
+                lastSig = null;      /* the pair's right half changed: draw it again now */
+                render();
+                dlg.dismiss();
+            }
+        });
+        sheet.addView(clear, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        TextView cancel = Ui.label(this, L.s("取消", "Cancel"), 14, Ui.SUB, false);
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4));
+        cancel.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { dlg.dismiss(); }
+        });
+        sheet.addView(cancel, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        dlg.setContentView(sheet);
+        Window w = dlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(0x00000000));
+            w.setGravity(Gravity.BOTTOM);
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setDimAmount(0.32f);
+        }
+        dlg.show();
+        if (w != null) w.setLayout(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
     }
 
     private LinearLayout.LayoutParams slotLp(int extra) {

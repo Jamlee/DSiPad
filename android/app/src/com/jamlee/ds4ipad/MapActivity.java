@@ -98,7 +98,9 @@ public class MapActivity extends Activity {
         /* Xbox 手柄报上来的是 ABXY，界面上就别再画 ✕○△□ 了 */
         NAMES = PadSkin.all(own);
 
-        String[] parts = cfg.mapFor(pad).split(",");
+        /* 十二格显示的是这位手柄此刻真正在用的那张表：Joy-Con 少了 kl，面键默认就对调，
+           页面要是画成恒等表，谁随手点一格保存就把它撤回去了 */
+        String[] parts = cfg.mapFor(pad, PadBus.get().defaultMapOf(pad)).split(",");
         for (int i = 0; i < 12; i++) {
             try { cur[i] = Integer.parseInt(parts[i].trim()); } catch (Exception e) { cur[i] = i; }
         }
