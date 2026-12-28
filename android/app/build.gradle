@@ -10,10 +10,13 @@ android {
 
     defaultConfig {
         applicationId "com.jamlee.ds4ipad"
+        // Android 8.0. Nothing here needs a newer platform: a pad arrives as an InputDevice and the
+        // transport is UDP. This is the floor 0.3.x shipped with, kept so an Android 8 phone still
+        // installs. A pad's own requirement is per model and lives in docs/CONTROLLERS.md.
         minSdk 26
-        // Android 10. Enough to be a first-class app on the phone in the drawer, old enough that
-        // scoped storage and the background-launch limits are the only behaviour changes to carry.
-        targetSdk 29
+        // Android 9 behaviour. Scoped storage and the background-launch limits are not worth
+        // inheriting for anything this app does.
+        targetSdk 28
         // Keep in sync with app/AndroidManifest.xml and test/contract.json; bump all three together.
         versionCode 14
         versionName "0.3.1"

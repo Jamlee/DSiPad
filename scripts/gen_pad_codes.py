@@ -28,9 +28,14 @@ AOSP = ("https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/
         "/data/keyboards/")
 
 # Model key used by the tool, and the layout file Android ships for it.
+#
+# A Joy-Con half has no layout of its own: AOSP ships Vendor_057e_Product_2009.kl for the Pro
+# Controller and nothing for 0x2006 / 0x2007, so a half falls back to Generic.kl. That is a fact
+# about the platform, not an omission here.
 LAYOUTS = [
     ("ds4", "Vendor_054c_Product_09cc.kl"),
     ("xbox", "Vendor_045e_Product_0b12.kl"),
+    ("switch_pro", "Vendor_057e_Product_2009.kl"),
 ]
 
 # Android's own key code numbers, from android.view.KeyEvent. Written here because the layout file

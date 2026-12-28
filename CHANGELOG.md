@@ -7,6 +7,33 @@ All notable changes to DSiPad are listed here. The format follows
 Versions start at 0.1.0, the first public release. That section lists everything up to it; later
 sections list only what changed since the one before.
 
+## [Unreleased]
+
+### Added
+
+- A Joy-Con pair works as one pad. The two halves are separate Android devices; the left half writes the left stick and ZL, the right half writes the right stick and ZR, and both land in one slot with one port and one map. Losing one half leaves the other on its same port.
+- With two right halves in range the pair's card offers 选右: one player holds one left half, and which right half belongs to it is the user's call, not the sweep's. The choice is remembered per left half by stable id, so the same hand comes back after unplugging. Only a Joy-Con pair shows the button.
+- A right Joy-Con half is half a controller: it is drawn as a quiet line (`右半 · 等左手柄`), never as the drawn card, and it shows no port chip. It holds no port whether it is waiting to be picked or alone in range, so the P row only ever lists real players. Unused right halves stay listed under every real card — hiding them made a connected controller look like one whose Bluetooth had failed — and the line cannot be promoted, take a port, or react to a tap.
+- The 选右 sheet can clear the pick (清空，回到没选过). Clearing unpairs for real: the right half is released, the left half stays single and the sweep leaves it alone until a hand is picked by hand; in that state the same row reads 恢复自动配对 and lets the sweep pair it. Deleting the remembered id alone re-paired the same hand on the next frame, which looked like the button did nothing.
+- A single Joy-Con is admitted. It has one stick, and the old rule asked for two, so a half pad never appeared at all.
+- Switch Pro Controller, Xbox One S/X, Series X|S and Elite 2 are recognised by vendor and product id, with the pad name as the fallback when Bluetooth reports `0`.
+- `docs/CONTROLLERS.md`: what is read from a pad, the Android version each model needs, and the three layers of simulation.
+- A Joy-Con half starts with △ and □ exchanged (`KeyMap.FACE_SWAP`, from `PadKind.defaultMap`). AOSP gives neither half a key layout, so the face buttons arrive on the generic layout's bits and the top button would be □. The table is a starting point: a saved map still wins, and the mapping page loads the same resolved table so the twelve cells show what the pad sends.
+- `android/simpad` simulates five models (DS4, Xbox, Switch Pro, Joy-Con L, Joy-Con R) and shows a slot as a floating window: the chosen model's keys, a stepping d-pad, and a knob per stick that returns to centre on release. It is how a Joy-Con pair was checked without a Joy-Con.
+- Joy-Con 2, Switch 2 Pro and the NSO GameCube pad are read over Bluetooth LE by the app itself, from 设置 → 蓝牙手柄. Android has no driver for them, so they never become an `InputDevice`; the app scans for Nintendo advertising data, reads the stick calibration from the pad's flash, subscribes to the input characteristic and decodes the report into a normal slot, where ports, mapping tables and the HUD work as for any other pad. **Not verified on hardware**: the layout is public reverse engineering, and refused frames are logged with their report id and bytes.
+
+### Changed
+
+- The build floor stays Android 8.0 (`minSdk 26`, as shipped through 0.3.1) while `targetSdk` moves to 28 (Android 9), which is the behaviour the app is now compiled and tested against. A model's own requirement is separate and stays in `docs/CONTROLLERS.md`.
+
+### Fixed
+
+- `android/simpad` shows a Joy-Con pair as one player: one row, one P, and 拆 takes both halves down. A press is handed to the half that declares the control and each knob writes its own half, so R, ZR and the right stick stop being grey once the second half is built. The right half still occupies a slot — the kernel really does have two devices — but its row and its `换槽` stop are skipped.
+- Each family's sticks and triggers are read from the axes its own key layout names, instead of one fixed pair for every pad. The old pair happened to read DS4 and Xbox correctly and would have read the Switch pads wrongly: on a Switch pad the right stick is `Z/RZ` and ZL/ZR are keys with no axis at all.
+- A pad whose stick is not on X/Y is admitted. The right Joy-Con reports `Z/RZ` and no X axis at all, and the admission rule asked for a -1..1 X range, so that half never appeared and a pair never merged.
+- A merged pair stays merged. Whether the other half is still there is now asked of the device table, not of the slot table; the merged half has no slot of its own, so the old check found it missing on every scan, split the pair, adopted it again and reset the port twice a second.
+- One admission rule for all three entry points (`isPadDevice`, the device scan, `adopt`). A device can no longer be admitted by one path and dropped by another.
+
 ## [0.3.1] - 2026-12-28
 
 ### Added

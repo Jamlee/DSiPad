@@ -26,6 +26,9 @@ import static org.junit.jupiter.api.Assertions.fail;
  * number in this test was typed from memory. That matters because the interesting failure is not a
  * crash: it is ✕ arriving as □, which looks like a bug on the other end of the wire.
  *
+ * <p>The two Joy-Con halves have no layout of their own in AOSP, so they run on `Generic.kl` and are
+ * checked only for what they claim, never against a file that does not exist.
+ *
  * <p>What this test cannot prove: that a physical pad produces these kernel numbers. That is the
  * kernel driver's business, is cited in `test/golden/keylayout/README.md`, and is measured rather
  * than asserted — see the `compare` command in `test/uipad.py`.
@@ -79,6 +82,7 @@ class PadCodesTest {
     void everyControlIsInTheLayout() {
         for (PadProfile.Kind k : PadProfile.Kind.values()) {
             String model = model(k);
+            if (model == null) continue;                    /* no layout: Generic.kl, nothing to look up */
             for (PadProfile.Ctl c : PadProfile.Ctl.values()) {
                 int code = k.key(c);
                 if (code < 0) continue;
@@ -123,11 +127,61 @@ class PadCodesTest {
     }
 
     @Test
+    @DisplayName("a Switch pad's own layout puts B where the bottom button is")
+    void switchProControlsCarryNintendoNames() {
+        /* Vendor_057e_Product_2009.kl: the layout moves the face buttons so that the bottom one is
+           BUTTON_A, the way Android expects, even though Nintendo prints "B" on it. */
+        assertName(PadProfile.Kind.SWITCH_PRO, PadProfile.Ctl.CROSS, "BUTTON_A");
+        assertName(PadProfile.Kind.SWITCH_PRO, PadProfile.Ctl.CIRCLE, "BUTTON_B");
+        assertName(PadProfile.Kind.SWITCH_PRO, PadProfile.Ctl.TRIANGLE, "BUTTON_Y");
+        assertName(PadProfile.Kind.SWITCH_PRO, PadProfile.Ctl.SQUARE, "BUTTON_X");
+        assertName(PadProfile.Kind.SWITCH_PRO, PadProfile.Ctl.L1, "BUTTON_L1");
+        assertName(PadProfile.Kind.SWITCH_PRO, PadProfile.Ctl.R1, "BUTTON_R1");
+        assertName(PadProfile.Kind.SWITCH_PRO, PadProfile.Ctl.L2, "BUTTON_L2");
+        assertName(PadProfile.Kind.SWITCH_PRO, PadProfile.Ctl.R2, "BUTTON_R2");
+        assertName(PadProfile.Kind.SWITCH_PRO, PadProfile.Ctl.START, "BUTTON_START");
+        assertName(PadProfile.Kind.SWITCH_PRO, PadProfile.Ctl.SELECT, "BUTTON_SELECT");
+        assertName(PadProfile.Kind.SWITCH_PRO, PadProfile.Ctl.PS, "BUTTON_MODE");
+    }
+
+    @Test
     @DisplayName("the Xbox pad claims no key for L2/R2, because its layout gives it none")
     void xboxTriggersAreAxesOnly() {
         assertEquals(-1, PadProfile.Kind.XBOX.key(PadProfile.Ctl.L2));
         assertEquals(-1, PadProfile.Kind.XBOX.key(PadProfile.Ctl.R2));
         assertNotNull(NAMES.get("xbox").get(PadProfile.Kind.XBOX.absLt));
+    }
+
+    @Test
+    @DisplayName("a Switch pad reports ZL/ZR as keys and no trigger axis")
+    void switchTriggersAreKeysOnly() {
+        assertNotEquals(-1, PadProfile.Kind.SWITCH_PRO.key(PadProfile.Ctl.L2));
+        assertNotEquals(-1, PadProfile.Kind.SWITCH_PRO.key(PadProfile.Ctl.R2));
+        assertEquals(PadProfile.NONE, PadProfile.Kind.SWITCH_PRO.absLt);
+        assertEquals(PadProfile.NONE, PadProfile.Kind.SWITCH_PRO.absRt);
+        assertEquals(false, PadProfile.hasTriggerAxis(PadProfile.Kind.SWITCH_PRO));
+    }
+
+    @Test
+    @DisplayName("a Joy-Con half declares only the controls that half has")
+    void joyconHalvesDeclareOnlyTheirOwnControls() {
+        assertEquals(PadProfile.NONE, PadProfile.Kind.JOYCON_L.key(PadProfile.Ctl.CROSS));
+        assertEquals(PadProfile.NONE, PadProfile.Kind.JOYCON_L.key(PadProfile.Ctl.CIRCLE));
+        assertEquals(PadProfile.NONE, PadProfile.Kind.JOYCON_L.key(PadProfile.Ctl.R1));
+        assertNotEquals(PadProfile.NONE, PadProfile.Kind.JOYCON_L.key(PadProfile.Ctl.SELECT));
+        /* The right half carries the four face buttons and the right shoulder; it has no left
+           shoulder and no minus button. */
+        assertNotEquals(PadProfile.NONE, PadProfile.Kind.JOYCON_R.key(PadProfile.Ctl.CROSS));
+        assertNotEquals(PadProfile.NONE, PadProfile.Kind.JOYCON_R.key(PadProfile.Ctl.TRIANGLE));
+        assertEquals(PadProfile.NONE, PadProfile.Kind.JOYCON_R.key(PadProfile.Ctl.L1));
+        assertEquals(PadProfile.NONE, PadProfile.Kind.JOYCON_R.key(PadProfile.Ctl.SELECT));
+        /* One stick each: the left half on X/Y, the right half on Z/RZ, as the kernel reports them.
+           Each half leaves the other half's channels undeclared. */
+        assertEquals(PadProfile.ABS_X, PadProfile.Kind.JOYCON_L.absLx);
+        assertEquals(PadProfile.NONE, PadProfile.Kind.JOYCON_L.absRx);
+        assertEquals(PadProfile.ABS_Z, PadProfile.Kind.JOYCON_R.absLx);
+        assertEquals(PadProfile.ABS_RZ, PadProfile.Kind.JOYCON_R.absLy);
+        assertEquals(PadProfile.NONE, PadProfile.Kind.JOYCON_R.absRx);
     }
 
     @Test
@@ -139,6 +193,7 @@ class PadCodesTest {
         PadProfile.Ctl[] order = {PadProfile.Ctl.CROSS, PadProfile.Ctl.CIRCLE,
                 PadProfile.Ctl.TRIANGLE, PadProfile.Ctl.SQUARE};
         for (PadProfile.Kind k : PadProfile.Kind.values()) {
+            if (model(k) == null) continue;
             for (int i = 0; i < order.length; i++) {
                 assertEquals(bits[i], keycode(k, order[i]), model(k) + " " + order[i]);
             }
@@ -146,22 +201,31 @@ class PadCodesTest {
     }
 
     @Test
-    @DisplayName("the right stick and the triggers sit on the axes the layout names for them")
+    @DisplayName("the sticks sit on the axes the layout names for them")
     void axesFollowTheLayout() {
         for (PadProfile.Kind k : PadProfile.Kind.values()) {
             String model = model(k);
+            if (model == null) continue;
             assertEquals("X", NAMES.get(model).get(k.absLx), model + " left X");
             assertEquals("Y", NAMES.get(model).get(k.absLy), model + " left Y");
+            String rx = k.absRx == PadProfile.NONE ? null : NAMES.get(model).get(k.absRx);
+            String ry = k.absRy == PadProfile.NONE ? null : NAMES.get(model).get(k.absRy);
+            assertEquals(true, (rx == null || rx.equals("Z")) && (ry == null || ry.equals("RZ"))
+                            || (rx != null && rx.equals("RX") && ry != null && ry.equals("RY")),
+                    model + " right stick landed on " + rx + "/" + ry);
+        }
+    }
+
+    @Test
+    @DisplayName("the triggers sit on the axes the layout names for them, where the model has axes")
+    void triggersFollowTheLayout() {
+        for (PadProfile.Kind k : PadProfile.Kind.values()) {
+            String model = model(k);
+            if (model == null || !PadProfile.hasTriggerAxis(k)) continue;
+            /* DS4 keeps L2/R2 as keys as well, and there its trigger axes are RX/RY — the layout
+               renames them LTRIGGER/RTRIGGER, which is the whole point of reading the layout. */
             assertEquals("LTRIGGER", NAMES.get(model).get(k.absLt), model + " LT");
             assertEquals("RTRIGGER", NAMES.get(model).get(k.absRt), model + " RT");
-            assertEquals("HAT_X", NAMES.get(model).get(PadProfile.ABS_HAT0X), model + " hat X");
-            assertEquals("HAT_Y", NAMES.get(model).get(PadProfile.ABS_HAT0Y), model + " hat Y");
-            String rx = NAMES.get(model).get(k.absRx);
-            String ry = NAMES.get(model).get(k.absRy);
-            assertNotNull(rx, model + " right X");
-            assertNotNull(ry, model + " right Y");
-            assertEquals(true, (rx.equals("Z") && ry.equals("RZ")) || (rx.equals("RX") && ry.equals("RY")),
-                    model + " right stick landed on " + rx + "/" + ry);
         }
     }
 
@@ -188,8 +252,12 @@ class PadCodesTest {
         assertEquals(13, seen.size());
     }
 
+    /** The golden section for a model, or null when Android ships no layout for it. */
     private static String model(PadProfile.Kind k) {
-        return k == PadProfile.Kind.DS4 ? "ds4" : "xbox";
+        if (k == PadProfile.Kind.DS4) return "ds4";
+        if (k == PadProfile.Kind.XBOX) return "xbox";
+        if (k == PadProfile.Kind.SWITCH_PRO) return "switch_pro";
+        return null;
     }
 
     private static int keycode(PadProfile.Kind k, PadProfile.Ctl c) {

@@ -79,25 +79,40 @@ public final class Uinput {
 
         public void stick(int lx, int ly, int rx, int ry) {
             this.lx = lx; this.ly = ly; this.rx = rx; this.ry = ry;
-            emit(fd, PadProfile.EV_ABS, kind.absLx, lx);
-            emit(fd, PadProfile.EV_ABS, kind.absLy, ly);
-            emit(fd, PadProfile.EV_ABS, kind.absRx, rx);
-            emit(fd, PadProfile.EV_ABS, kind.absRy, ry);
+            /* A half pad has one stick pair; emitting the pair it never declared would put a value
+               on an axis the device does not have. */
+            if (kind.absLx != PadProfile.NONE) emit(fd, PadProfile.EV_ABS, kind.absLx, lx);
+            if (kind.absLy != PadProfile.NONE) emit(fd, PadProfile.EV_ABS, kind.absLy, ly);
+            if (kind.absRx != PadProfile.NONE) emit(fd, PadProfile.EV_ABS, kind.absRx, rx);
+            if (kind.absRy != PadProfile.NONE) emit(fd, PadProfile.EV_ABS, kind.absRy, ry);
             sync(fd);
         }
 
         public void trigger(boolean right, int value) {
             if (right) this.rt = value; else this.lt = value;
-            emit(fd, PadProfile.EV_ABS, right ? kind.absRt : kind.absLt, value);
+            int code = right ? kind.absRt : kind.absLt;
+            if (code == PadProfile.NONE) return;    /* ZL/ZR on a Switch pad are keys, not axes */
+            emit(fd, PadProfile.EV_ABS, code, value);
             sync(fd);
         }
 
         /** D-pad, in the form Android reads as four discrete keys: -1/0/1 per axis. */
         public void hat(int x, int y) {
             this.hatX = x; this.hatY = y;
-            emit(fd, PadProfile.EV_ABS, PadProfile.ABS_HAT0X, x);
-            emit(fd, PadProfile.EV_ABS, PadProfile.ABS_HAT0Y, y);
-            sync(fd);
+            if (kind.hat) {
+                emit(fd, PadProfile.EV_ABS, PadProfile.ABS_HAT0X, x);
+                emit(fd, PadProfile.EV_ABS, PadProfile.ABS_HAT0Y, y);
+                sync(fd);
+                return;
+            }
+            /* Switch pads report the d-pad as four buttons, not as a hat axis: the kernel sends BTN_DPAD_*
+               and Android answers with KEYCODE_DPAD_*. Writing ABS_HAT0X/Y on such a device would be a
+               value no reader asks for, and the corner would look dead. The numbers are evdev's own
+               (KEY_UP 103, KEY_DOWN 108, KEY_LEFT 105, KEY_RIGHT 106), not Android's key codes. */
+            key(PadProfile.KEY_UP, y < 0);
+            key(PadProfile.KEY_DOWN, y > 0);
+            key(PadProfile.KEY_LEFT, x < 0);
+            key(PadProfile.KEY_RIGHT, x > 0);
         }
 
         public void reset() {
@@ -113,6 +128,18 @@ public final class Uinput {
         public String snapshot() {
             return "lx=" + lx + " ly=" + ly + " rx=" + rx + " ry=" + ry
                     + " lt=" + lt + " rt=" + rt + " hat=" + hatX + "," + hatY;
+        }
+
+        /**
+         * A half's one stick, named for the player it belongs to.
+         *
+         * <p>A Joy-Con half carries its stick on its own first pair whichever hand it is, so a pair
+         * shows the right stick on the left half's axes unless it is renamed here — and then the row
+         * reads as two sticks that both look like the left one.
+         */
+        public String stickAsRight() {
+            boolean first = kind.absLx != PadProfile.NONE;
+            return "rx=" + (first ? lx : rx) + " ry=" + (first ? ly : ry);
         }
 
         public void close() {

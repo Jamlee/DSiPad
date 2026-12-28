@@ -13,6 +13,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Joy-Con 2 / Switch 2 Pro are read over BLE by the app itself: they get no driver from
+         Android, so the app scans and connects instead of watching InputManager. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
     <application
         android:label="DSiPad"
@@ -50,6 +56,10 @@
 
         <activity
             android:name=".FaqActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".BleActivity"
             android:exported="false" />
 
         <activity

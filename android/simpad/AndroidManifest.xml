@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- The floating window sits over the app being tested; granted with
+         appops set com.jamlee.simpad SYSTEM_ALERT_WINDOW allow, or by hand in the ROM's settings. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
     <application
         android:allowBackup="false"
         android:label="模拟手柄"
@@ -15,6 +19,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The pads drawn on top of whatever is being tested, so a press and the reaction are one
+             look apart. -->
+        <service
+            android:name=".FloatPad"
+            android:exported="false" />
 
         <!-- Exported so a shell broadcast can drive it; a private receiver would need the test to
              sign its own APK just to press a button. -->

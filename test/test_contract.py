@@ -377,12 +377,30 @@ def test_报文只有一个生产者():
 def test_映射在发送端按手柄取表():
     src = ROOT / "android" / "app" / "src" / "com" / "jamlee" / "ds4ipad"
     pad = (src / "PadBus.java").read_text(encoding="utf-8")
-    assert "cfg().map(port)" in pad or "cfg().mapFor(port)" in pad, (
-        "PadBus 不再按这位手柄取映射表：按键时读的必须是 cfg().map(port) 或 mapFor(port)")
+    assert ("cfg().map(port" in pad or "cfg().mapFor(port" in pad), (
+        "PadBus 不再按这位手柄取映射表：按键时读的必须是 cfg().map(port…) 或 mapFor(port…)")
+    assert "s.defMap" in pad, (
+        "PadBus 取表时不再给型号默认表留位：没有存过表的手柄只能读到恒等，Joy-Con 的 △/□ 又要手改")
     cfg = (src / "Cfg.java").read_text(encoding="utf-8")
     assert "public String map(int p) { return mapFor(p); }" in cfg, (
         "Cfg.map 不再转到 mapFor，老调用点会绕过「按手柄取表」回到按位号那套")
     assert '"map@" + o' in cfg, "Cfg 里已经没有按手柄存的键（map@<owner>）"
+
+
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("映射页画的是这位手柄此刻真正在用的那张表")
+@pytest.mark.description(
+    "前置：没有存过表的手柄用的是一张型号默认表（Joy-Con 的 △/□ 对调）。"
+    "期望：MapActivity 载入十二格时传入同一个默认值，页面与发送侧同一张表。"
+    "失败会怎样：页面画恒等、发送侧用对调表，用户看到的和按下去的不是一回事；"
+    "他随手点一格保存，型号默认就被一张恒等表的副本覆盖掉了。")
+def test_映射页显示发送侧那张表():
+    map_ = (ROOT / "android" / "app" / "src" / "com" / "jamlee" / "ds4ipad" / "MapActivity.java"
+            ).read_text(encoding="utf-8")
+    assert "cfg.mapFor(pad, PadBus.get().defaultMapOf(pad))" in map_, (
+        "MapActivity 又只读存过的表：型号默认表进不了页面，用户看到的是另一张")
 
 
 @pytest.mark.epic("交付质量")

@@ -18,6 +18,17 @@ public final class KeyMap {
     /** No row changed: physical button i still sends bit i. Stored text for a pad nobody mapped. */
     public static final String IDENTITY = "0,1,2,3,4,5,6,7,8,9,10,11";
 
+    /**
+     * △ and □ exchanged: what a Joy-Con needs before anyone maps anything.
+     *
+     * <p>AOSP ships no key layout for either half (only the Pro Controller has one), so both arrive
+     * on {@code Generic.kl}, which keeps the kernel's own numbers: the button at the top of the right
+     * half comes in as {@code BUTTON_X} (□) and the one on the left as {@code BUTTON_Y} (△). Every
+     * other pad gets this exchange from its own layout, so it belongs to the model, not to the user —
+     * asking them to fix it by hand makes a physical top button nobody can find.
+     */
+    public static final String FACE_SWAP = "0,1,3,2,4,5,6,7,8,9,10,11";
+
     private KeyMap() { }
 
     /**

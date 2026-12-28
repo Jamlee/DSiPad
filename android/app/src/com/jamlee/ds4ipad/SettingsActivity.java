@@ -148,6 +148,28 @@ public class SettingsActivity extends Activity {
         card3.addView(hint3, h3p);
         body.addView(card3);
 
+        /* second-generation pads: no system driver, so pairing lives in this app */
+        LinearLayout card4 = Ui.card(this);
+        card4.setPadding(Ui.dp(this, 12), Ui.dp(this, 11), Ui.dp(this, 12), Ui.dp(this, 11));
+        View bleRow = row(L.s("蓝牙手柄", "Bluetooth pads"),
+                L.s("Joy-Con 2 / Switch 2 Pro", "Joy-Con 2 / Switch 2 Pro"));
+        bleRow.setClickable(true);
+        bleRow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { startActivity(new Intent(SettingsActivity.this, BleActivity.class)); }
+        });
+        card4.addView(bleRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40)));
+        TextView bleHint = Ui.label(this,
+                L.s("二代手柄在 Android 里没有驱动，只能在这里连；一代手柄插上就能用",
+                        "Second-generation pads have no Android driver and connect here; first-generation pads work as soon as they are paired"),
+                11, Ui.DIM, false);
+        bleHint.setLineSpacing(Ui.dp(this, 2), 1f);
+        LinearLayout.LayoutParams c4 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        c4.topMargin = Ui.dp(this, 9);
+        card4.addView(bleHint);
+        body.addView(card4, c4);
+
         /* run log */
         LinearLayout card2 = Ui.card(this);
         card2.setPadding(Ui.dp(this, 12), Ui.dp(this, 11), Ui.dp(this, 12), Ui.dp(this, 11));
@@ -179,8 +201,8 @@ public class SettingsActivity extends Activity {
         page.addView(save, svp);
 
         /* says out loud that this page is deliberately short */
-        TextView foot = Ui.label(this, L.s("真机这一页有语言、摇杆死区、运行日志、保存",
-                "This page has language, stick dead-zone, run log and save"), 10, Ui.DIM, false);
+        TextView foot = Ui.label(this, L.s("真机这一页有语言、摇杆死区、蓝牙手柄、运行日志、保存",
+                "This page has language, stick dead-zone, Bluetooth pads, run log and save"), 10, Ui.DIM, false);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);

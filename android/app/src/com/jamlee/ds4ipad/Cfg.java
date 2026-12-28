@@ -167,6 +167,37 @@ public class Cfg {
         sp.edit().putString("own" + p, v == null ? "" : v).apply();
     }
 
+    /**
+     * Which right half this left half was paired with last time, by stable id; empty means "take
+     * whichever is free".
+     *
+     * <p>Kept per left half, not per port: the port moves when the pads are replugged in another
+     * order, and a choice that follows the port would land on a stranger's pair.
+     */
+    public String rightHalf(String leftKey) {
+        return leftKey == null || leftKey.isEmpty() ? "" : sp.getString("rh_" + leftKey, "");
+    }
+
+    public void setRightHalf(String leftKey, String rightKey) {
+        if (leftKey == null || leftKey.isEmpty()) return;
+        if (rightKey == null || rightKey.isEmpty()) sp.edit().remove("rh_" + leftKey).apply();
+        else sp.edit().putString("rh_" + leftKey, rightKey).apply();
+    }
+
+    /**
+     * This left half takes no right half by itself: the user cleared the pair and has not picked
+     * again. The sweep respects it, so clearing is visible instead of re-pairing the same hand on
+     * the next frame. Picking a hand, or restoring automatic pairing, clears the flag.
+     */
+    public boolean noPair(String leftKey) {
+        return leftKey != null && !leftKey.isEmpty() && sp.getBoolean("np_" + leftKey, false);
+    }
+
+    public void setNoPair(String leftKey, boolean v) {
+        if (leftKey == null || leftKey.isEmpty()) return;
+        sp.edit().putBoolean("np_" + leftKey, v).apply();
+    }
+
     /** The four slots as a table, for the pure rules in {@link Owners}. */
     private String[] ownTable() {
         String[] own = new String[Owners.MAXP];
@@ -353,18 +384,31 @@ public class Cfg {
        表本身要留在原处 —— 先前键是 "map"+位号，换一次位号等于换了一张空表：页面上刚调好的
        十二格全都白调，而界面从头到尾都是对的。 */
 
-    public String mapFor(int p) {
+    public String mapFor(int p) { return mapFor(p, IDENTITY); }
+
+    /**
+     * The table for this port, or {@code fallback} when the user never saved one.
+     *
+     * <p>The fallback is what a model comes with (a Joy-Con exchanges △ and □, because Android's
+     * generic layout hands them over swapped). The page reads the same value, so what it shows is
+     * what the pad is doing — a page showing identity while the pad sent an exchanged table would
+     * undo the model's default the first time anyone picked a cell.
+     */
+    public String mapFor(int p, String fallback) {
         String o = owner(p);
-        if (o.isEmpty()) return sp.getString("map" + p, IDENTITY);
+        if (o.isEmpty()) {
+            String own = sp.getString("map" + p, null);
+            return own != null ? own : fallback;
+        }
         String v = sp.getString("map@" + o, null);
         if (v != null) return v;
         /* A table filed under the slot number belongs to whichever pad held that slot before maps
            were filed per pad, and nothing records which pad that was. Handing it to the pad that
            holds the slot now is how a pad nobody mapped shows a row nobody set — the visible one
            was ✕ pointing at R1. It cannot be attributed, so it is dropped once and the pad starts
-           from identity. */
+           from the model's own table. */
         dropSlotTables(p);
-        return IDENTITY;
+        return fallback;
     }
 
     /**
@@ -394,6 +438,7 @@ public class Cfg {
     }
 
     public String map(int p) { return mapFor(p); }
+    public String map(int p, String fallback) { return mapFor(p, fallback); }
     public void setMap(int p, String v) { setMapFor(p, v); }
 
     /** 用于判断界面是否需要重建 */
