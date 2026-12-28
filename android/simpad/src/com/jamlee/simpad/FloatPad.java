@@ -59,6 +59,17 @@ public final class FloatPad extends Service {
     /** Which slot the window is showing. One at a time: a window per slot would cover the answer. */
     private int slot = 0;
 
+    /**
+     * Latched mode: one tap holds a key down until it is tapped again.
+     *
+     * <p>A finger resting on this window stops the app underneath from showing the frame it
+     * just drew, so in the plain hold mode the card behind never lights while the key is down —
+     * the press is invisible even though the packet left. Latching lets the finger go first, and
+     * then the card has nothing on top of it when it repaints.
+     */
+    private boolean latch;
+    private final java.util.Set<PadProfile.Ctl> held = new java.util.HashSet<PadProfile.Ctl>();
+
     /** Whether a window is up. The screen asks before closing the pads it no longer owns. */
     private static volatile boolean open = false;
 
@@ -105,6 +116,7 @@ public final class FloatPad extends Service {
 
     @Override
     public void onDestroy() {
+        releaseAll();
         ui.removeCallbacks(refresh);
         if (panel != null && wm != null) {
             try {
@@ -121,6 +133,12 @@ public final class FloatPad extends Service {
     private int dp(int v) {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
                 getResources().getDisplayMetrics());
+    }
+
+    /** Drop every latched key: leaving them down would hold a button on the iPad forever. */
+    private void releaseAll() {
+        for (PadProfile.Ctl c : held) Sim.get().press(slot, c, false);
+        held.clear();
     }
 
     private void build() {
@@ -173,6 +191,26 @@ public final class FloatPad extends Service {
         title.setTextColor(Color.WHITE);
         row.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button lock = new Button(this);
+        lock.setTextSize(11);
+        lock.setText("锁");
+        lock.setMinWidth(0);
+        lock.setMinimumWidth(0);
+        lock.setMinHeight(0);
+        lock.setMinimumHeight(0);
+        lock.setPadding(0, 0, 0, 0);
+        lock.setBackgroundColor(Color.rgb(58, 58, 62));
+        lock.setTextColor(Color.WHITE);
+        lock.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                latch = !latch;
+                v.setBackgroundColor(latch ? Color.rgb(150, 110, 30) : Color.rgb(58, 58, 62));
+                if (!latch) releaseAll();
+                draw();
+            }
+        });
+        row.addView(lock, new LinearLayout.LayoutParams(dp(36), dp(32)));
 
         Button close = new Button(this);
         close.setTextSize(12);
@@ -352,6 +390,19 @@ public final class FloatPad extends Service {
             b.setTag(c);
             b.setOnTouchListener(new View.OnTouchListener() {
                 public boolean onTouch(View v, MotionEvent e) {
+                    if (latch) {
+                        /* One tap toggles the key; the release comes from a second tap, so the
+                           finger is off the screen when the card behind repaints. */
+                        if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                            boolean now = !held.contains(c);
+                            if (now) held.add(c); else held.remove(c);
+                            android.util.Log.i("SimPad", "float latch " + c + " down=" + now
+                                    + " slot=" + slot);
+                            Sim.get().press(slot, c, now);
+                            draw();
+                        }
+                        return true;
+                    }
                     if (e.getAction() == MotionEvent.ACTION_DOWN) {
                         android.util.Log.i("SimPad", "float key " + c + " slot=" + slot);
                         Sim.get().press(slot, c, true);
@@ -463,7 +514,10 @@ public final class FloatPad extends Service {
                 boolean has = Sim.get().hasKey(slot, c) || c.isTrigger();
                 b.setText(c.label(k));
                 b.setEnabled(on && has);
-                b.setBackgroundColor(on && has ? Color.rgb(58, 58, 62) : Color.rgb(38, 38, 42));
+                boolean lit = latch && held.contains(c);
+                b.setBackgroundColor(on && has
+                        ? (lit ? Color.rgb(150, 110, 30) : Color.rgb(58, 58, 62))
+                        : Color.rgb(38, 38, 42));
                 b.setTextColor(on && has ? Color.WHITE : Color.GRAY);
             }
         }
