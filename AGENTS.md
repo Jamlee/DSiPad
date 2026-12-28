@@ -242,7 +242,7 @@ naming it go out in one build, and a package with the binary alone leaves the pr
   intro and opens the system page. Service off looks exactly like a dead pad, so this bar is the only
   thing that says it.
 - Android UI uses plain text buttons, no borders, no fills.
-- The board ends with the installed build (`v0.3.1 (14)`), read from the package at start, so a
+- The board ends with the installed build (`v0.3.1`), read from the package at start, so a
   report can name one. It is the only place on the phone that states the version.
 - There is no start or stop. Muting a slot is labelled `P空`. Before an address is bound, not one
   packet leaves the phone.

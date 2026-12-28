@@ -442,14 +442,14 @@ public class MainActivity extends Activity {
     /** 转发一直是开着的：接上手柄就转发，没有「启动/停止」这个概念 */
     private void refreshRunBtn() { }
 
-    /** {@code v0.3.1 (14)}, read from the installed package; the bare prefix when it cannot be read. */
+    /** {@code v0.3.1}, read from the installed package; the bare prefix when it cannot be read. */
     private String versionText() {
         try {
             android.content.pm.PackageInfo pi =
                     getPackageManager().getPackageInfo(getPackageName(), 0);
-            return com.jamlee.ds4ipad.core.VersionTag.text(pi.versionName, pi.versionCode);
+            return com.jamlee.ds4ipad.core.VersionTag.text(pi.versionName);
         } catch (Exception e) {
-            return com.jamlee.ds4ipad.core.VersionTag.text("", 0);
+            return com.jamlee.ds4ipad.core.VersionTag.text("");
         }
     }
 

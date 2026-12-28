@@ -11,7 +11,7 @@ sections list only what changed since the one before.
 
 ### Added
 
-- The board ends with the installed build, `v0.3.1 (14)`, read from the package itself. Nothing else on the phone stated which version was on it.
+- The board ends with the installed build, `v0.3.1`, read from the package itself. Nothing else on the phone stated which version was on it.
 - The mapping, settings, theme and log pages close themselves when a pad button is pressed or a pad goes away, so the board is back in front the moment play resumes.
 
 ### Fixed
