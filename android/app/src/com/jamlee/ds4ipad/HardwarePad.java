@@ -24,6 +24,11 @@ public class HardwarePad {
     public static class Slot {
         public boolean occupied;       /* 槽位是否被某支手柄占着：deviceId 可能是 -1，不能拿它判空 */
         public int deviceId;
+        /** Which family the pad belongs to; a merged Joy-Con pair is one slot, family SWITCH_PRO. */
+        public com.jamlee.ds4ipad.core.PadKind.Family family =
+                com.jamlee.ds4ipad.core.PadKind.Family.OTHER;
+        /** Second device of a merged pair (Joy-Con R inside a Joy-Con L slot), or -1. */
+        public int peer = -1;
         /** Stable identity across reconnects, see {@link com.jamlee.ds4ipad.core.PadKey}. */
         public String key = "";
         public String name = "";
@@ -101,18 +106,32 @@ public class HardwarePad {
         if ((src & InputDevice.SOURCE_JOYSTICK) == 0
                 && (src & InputDevice.SOURCE_GAMEPAD) == 0) return false;
 
+        /* Which axis feeds which channel is decided per family and per device: a DS4 and an Xbox pad
+           put the right stick and the triggers on opposite axes, and a single Joy-Con has one stick
+           that belongs to one half only. A channel the device does not have is left alone, so the
+           other half of a merged pair keeps the value it wrote. */
+        int[] plan = planOf(e.getDeviceId());
+
         /* Analog passthrough: the stick value goes out as the device reports it, clamped to
            -1..1. The dead-zone band is a generic threshold around 0, not a per-handle rest baseline;
            values outside it pass through unchanged. */
-        float rawLX = axis(e, MotionEvent.AXIS_X), rawLY = axis(e, MotionEvent.AXIS_Y);
-        s.lx = dz(com.jamlee.ds4ipad.core.StickMath.clampUnit(rawLX), deadzone);
-        s.ly = dz(com.jamlee.ds4ipad.core.StickMath.clampUnit(rawLY), deadzone);
-        /* Right stick reports RX/RZ on most pads, Z/RZ on others; Z is a fallback for X only. */
-        float rawRX = axis(e, MotionEvent.AXIS_RX);
-        if (rawRX == 0f) rawRX = axis(e, MotionEvent.AXIS_Z);
-        float rawRY = axis(e, MotionEvent.AXIS_RZ);
-        s.rx = dz(com.jamlee.ds4ipad.core.StickMath.clampUnit(rawRX), deadzone);
-        s.ry = dz(com.jamlee.ds4ipad.core.StickMath.clampUnit(rawRY), deadzone);
+        float rawLX = 0f, rawLY = 0f;
+        if (plan[com.jamlee.ds4ipad.core.PadAxes.LX] != com.jamlee.ds4ipad.core.PadAxes.NONE) {
+            rawLX = axis(e, me(plan[com.jamlee.ds4ipad.core.PadAxes.LX]));
+            s.lx = dz(com.jamlee.ds4ipad.core.StickMath.clampUnit(rawLX), deadzone);
+        }
+        if (plan[com.jamlee.ds4ipad.core.PadAxes.LY] != com.jamlee.ds4ipad.core.PadAxes.NONE) {
+            rawLY = axis(e, me(plan[com.jamlee.ds4ipad.core.PadAxes.LY]));
+            s.ly = dz(com.jamlee.ds4ipad.core.StickMath.clampUnit(rawLY), deadzone);
+        }
+        if (plan[com.jamlee.ds4ipad.core.PadAxes.RX_C] != com.jamlee.ds4ipad.core.PadAxes.NONE) {
+            s.rx = dz(com.jamlee.ds4ipad.core.StickMath.clampUnit(
+                    axis(e, me(plan[com.jamlee.ds4ipad.core.PadAxes.RX_C]))), deadzone);
+        }
+        if (plan[com.jamlee.ds4ipad.core.PadAxes.RY_C] != com.jamlee.ds4ipad.core.PadAxes.NONE) {
+            s.ry = dz(com.jamlee.ds4ipad.core.StickMath.clampUnit(
+                    axis(e, me(plan[com.jamlee.ds4ipad.core.PadAxes.RY_C]))), deadzone);
+        }
 
         /* 静止时摇杆芯会漂，漂过头就会被判成"一直往左"。这里每秒留一条原始读数，
            手上不碰摇杆还能看到 -0.3 之类的值，就知道是硬件漂还是映射错 */
@@ -136,15 +155,94 @@ public class HardwarePad {
             s.hatY = hy > 0.5f ? 1 : (hy < -0.5f ? -1 : 0);
         }
 
-        float lt = axis(e, MotionEvent.AXIS_LTRIGGER);
-        if (lt <= 0) lt = axis(e, MotionEvent.AXIS_BRAKE);
-        float rt = axis(e, MotionEvent.AXIS_RTRIGGER);
-        if (rt <= 0) rt = axis(e, MotionEvent.AXIS_GAS);
-        s.l2 = clamp01(lt);
-        s.r2 = clamp01(rt);
+        if (plan[com.jamlee.ds4ipad.core.PadAxes.L2] != com.jamlee.ds4ipad.core.PadAxes.NONE) {
+            s.l2 = clamp01(axis(e, me(plan[com.jamlee.ds4ipad.core.PadAxes.L2])));
+        }
+        if (plan[com.jamlee.ds4ipad.core.PadAxes.R2] != com.jamlee.ds4ipad.core.PadAxes.NONE) {
+            s.r2 = clamp01(axis(e, me(plan[com.jamlee.ds4ipad.core.PadAxes.R2])));
+        }
 
         s.lastMs = System.currentTimeMillis();
         return true;
+    }
+
+    /** Channel axis identity ({@code PadAxes.*}) to the framework's MotionEvent constant. */
+    private static int me(int axis) {
+        switch (axis) {
+            case com.jamlee.ds4ipad.core.PadAxes.X: return MotionEvent.AXIS_X;
+            case com.jamlee.ds4ipad.core.PadAxes.Y: return MotionEvent.AXIS_Y;
+            case com.jamlee.ds4ipad.core.PadAxes.Z: return MotionEvent.AXIS_Z;
+            case com.jamlee.ds4ipad.core.PadAxes.RX: return MotionEvent.AXIS_RX;
+            case com.jamlee.ds4ipad.core.PadAxes.RY: return MotionEvent.AXIS_RY;
+            case com.jamlee.ds4ipad.core.PadAxes.RZ: return MotionEvent.AXIS_RZ;
+            case com.jamlee.ds4ipad.core.PadAxes.LT: return MotionEvent.AXIS_LTRIGGER;
+            case com.jamlee.ds4ipad.core.PadAxes.RT: return MotionEvent.AXIS_RTRIGGER;
+            default: return MotionEvent.AXIS_X;
+        }
+    }
+
+    /* ---------------- 设备描述 ---------------- */
+
+    private static final java.util.HashMap<Integer, com.jamlee.ds4ipad.core.PadShape> shapes =
+            new java.util.HashMap<>();
+    private static final java.util.HashMap<Integer, int[]> plans = new java.util.HashMap<>();
+
+    /**
+     * What this device declares, in a form the pure layer can read. Cached per device id: the
+     * ranges never change while the device is attached, and this is read on every stick frame.
+     */
+    public static com.jamlee.ds4ipad.core.PadShape shapeOf(int deviceId) {
+        com.jamlee.ds4ipad.core.PadShape cached = shapes.get(deviceId);
+        if (cached != null) return cached;
+        com.jamlee.ds4ipad.core.PadShape s = com.jamlee.ds4ipad.core.PadShape.of("", 0, 0, 0);
+        try {
+            InputDevice d = InputDevice.getDevice(deviceId);
+            if (d != null) {
+                s.name = d.getName() == null ? "" : d.getName();
+                s.vendor = d.getVendorId();
+                s.product = d.getProductId();
+                s.sources = d.getSources();
+                for (InputDevice.MotionRange mr : d.getMotionRanges()) {
+                    switch (mr.getAxis()) {
+                        case MotionEvent.AXIS_X:
+                            s.axisX = true;
+                            s.xMin = mr.getMin();
+                            s.xMax = mr.getMax();
+                            break;
+                        case MotionEvent.AXIS_Y: s.axisY = true; break;
+                        case MotionEvent.AXIS_Z: s.axisZ = true; break;
+                        case MotionEvent.AXIS_RX: s.axisRx = true; break;
+                        case MotionEvent.AXIS_RY: s.axisRy = true; break;
+                        case MotionEvent.AXIS_RZ: s.axisRz = true; break;
+                        case MotionEvent.AXIS_HAT_X:
+                        case MotionEvent.AXIS_HAT_Y: s.hat = true; break;
+                        case MotionEvent.AXIS_LTRIGGER: s.lTrigger = true; break;
+                        case MotionEvent.AXIS_RTRIGGER: s.rTrigger = true; break;
+                        default: break;
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        shapes.put(deviceId, s);
+        return s;
+    }
+
+    /** The six channel assignments for this device, in {@code PadAxes.LX..R2} order. */
+    public static int[] planOf(int deviceId) {
+        int[] cached = plans.get(deviceId);
+        if (cached != null) return cached;
+        com.jamlee.ds4ipad.core.PadShape s = shapeOf(deviceId);
+        int[] p = com.jamlee.ds4ipad.core.PadAxes.plan(
+                com.jamlee.ds4ipad.core.PadKind.family(s), s);
+        plans.put(deviceId, p);
+        return p;
+    }
+
+    /** Android hands the same id to the next device that plugs in; nothing cached may outlive it. */
+    public static void forget(int deviceId) {
+        shapes.remove(deviceId);
+        plans.remove(deviceId);
+        hatDev.remove(deviceId);
     }
 
     /** DS4 的触摸板会作为一个独立输入设备出现（Wireless Controller Touchpad），

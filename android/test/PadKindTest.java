@@ -1,0 +1,139 @@
+import com.jamlee.ds4ipad.core.PadKind;
+import com.jamlee.ds4ipad.core.PadShape;
+
+import com.jamlee.ds4ipad.test.Description;
+import com.jamlee.ds4ipad.test.Epic;
+import com.jamlee.ds4ipad.test.Feature;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 一台设备是不是手柄、是哪一家。单元测试，规模 small。
+ *
+ * 守的是「插上没反应」「半只手柄整类不出现」「触摸屏被当成手柄自己往左走」这一类错：
+ * 判定以前在 PadBus 里抄了三份，现在只此一处，用例直接喂一个手写的设备描述。
+ */
+@DisplayName("手柄识别")
+@Epic("单元 · 纯计算（small）")
+@Feature("手柄识别")
+class PadKindTest {
+
+    private static PadShape pad(String name, int vendor, int product) {
+        PadShape s = PadShape.of(name, vendor, product, PadShape.SRC_GAMEPAD | PadShape.SRC_JOYSTICK);
+        s.axisX = true;
+        s.axisY = true;
+        return s;
+    }
+
+    @Test
+    @DisplayName("触摸屏不算手柄：X 轴是像素不是 -1..1")
+    @Description("前置：这块屏被 ROM 标成 GAMEPAD 源，X 轴 0..1080。期望：不收。"
+            + "失败说明不碰摇杆游戏里也一直往左，因为像素被当成满舵。")
+    void touchscreenRejected() {
+        PadShape s = pad("touchpanel", 0, 0);
+        s.sources = PadShape.SRC_GAMEPAD | PadShape.SRC_TOUCHSCREEN;
+        s.xMin = 0f;
+        s.xMax = 1080f;
+        assertFalse(PadKind.admits(s));
+    }
+
+    @Test
+    @DisplayName("本应用自己的虚拟手柄不收")
+    @Description("前置：设备名以 Virtual 开头。期望：不收。失败说明屏幕摇杆和实体手柄抢同一个位号。")
+    void ownVirtualPadRejected() {
+        PadShape s = pad("Virtual Stick", 0, 0);
+        s.axisRz = true;
+        assertFalse(PadKind.admits(s));
+    }
+
+    @Test
+    @DisplayName("只有一根摇杆的手柄也认（单只 Joy-Con）")
+    @Description("前置：Joy-Con (L)，只有 X/Y 一根摇杆，没有右摇杆轴。期望：收，家族判成 JOYCON_L。"
+            + "失败说明单只 Joy-Con 整类不出现，插上也永远没有卡片。")
+    void halfPadAdmitted() {
+        PadShape s = pad("Joy-Con (L)", 0x057e, 0x2006);
+        assertTrue(PadKind.admits(s));
+        assertEquals(PadKind.Family.JOYCON_L, PadKind.family(s));
+    }
+
+    @Test
+    @DisplayName("只报 Z/RZ 的半只手柄也认（Joy-Con (R) 没有 X 轴）")
+    @Description("前置：Joy-Con (R)，摇杆在 Z/RZ 上，根本没有 X/Y 轴。期望：收，家族 JOYCON_R。"
+            + "失败说明右半只插上不出现，两只 Joy-Con 永远合不成一支。")
+    void rightHalfWithNoXAxisAdmitted() {
+        PadShape s = PadShape.of("Joy-Con (R)", 0x057e, 0x2007,
+                PadShape.SRC_GAMEPAD | PadShape.SRC_JOYSTICK);
+        s.axisZ = true;
+        s.axisRz = true;
+        assertTrue(PadKind.admits(s));
+        assertEquals(PadKind.Family.JOYCON_R, PadKind.family(s));
+    }
+
+    @Test
+    @DisplayName("两根摇杆都没有的设备不收")
+    @Description("前置：有手柄源但没有摇杆轴（耳机按键、电源键）。期望：不收。失败说明这些按键会被占掉一个位号。")
+    void noStickRejected() {
+        PadShape s = PadShape.of("gpio-keys", 0, 0, PadShape.SRC_GAMEPAD);
+        assertFalse(PadKind.admits(s));
+    }
+
+    @Test
+    @DisplayName("厂家号为 0 时按名字认")
+    @Description("前置：蓝牙 HID 常把 vendor/product 报成 0。期望：Pro Controller 认成 SWITCH_PRO，"
+            + "Wireless Controller 认成 DS4，DualSense 认成 DS5。失败说明蓝牙接上的手柄拿不到自家的轴表。")
+    void familyByName() {
+        assertEquals(PadKind.Family.SWITCH_PRO, PadKind.family(pad("Pro Controller", 0, 0)));
+        assertEquals(PadKind.Family.DS4, PadKind.family(pad("Wireless Controller", 0, 0)));
+        assertEquals(PadKind.Family.DS5, PadKind.family(pad("DualSense Wireless Controller", 0, 0)));
+        assertEquals(PadKind.Family.XBOX, PadKind.family(pad("Xbox Wireless Controller", 0, 0)));
+    }
+
+    @Test
+    @DisplayName("厂家号在场时压过名字")
+    @Description("前置：名字写成通用串，product 是 Switch Pro 的 0x2009。期望：认成 SWITCH_PRO。"
+            + "失败说明改了名字的第三方 Switch 布局手柄拿不到 Switch 的轴表。")
+    void idWinsOverName() {
+        assertEquals(PadKind.Family.SWITCH_PRO, PadKind.family(pad("Gamepad", 0x057e, 0x2009)));
+        assertEquals(PadKind.Family.JOYCON_R, PadKind.family(pad("Gamepad", 0x057e, 0x2007)));
+        assertEquals(PadKind.Family.DS5, PadKind.family(pad("Gamepad", 0x054c, 0x0ce6)));
+    }
+
+    @Test
+    @DisplayName("两半 Joy-Con 是两种家族，不会并错")
+    @Description("前置：名字分别是 Joy-Con (L) 与 Joy-Con (R)。期望：一个 JOYCON_L 一个 JOYCON_R；"
+            + "只说 Joy-Con 不猜左右。失败说明左右半边会被当成同一个设备，合并时互相盖掉。")
+    void halvesAreDistinct() {
+        assertEquals(PadKind.Family.JOYCON_L, PadKind.family(pad("Joy-Con (L)", 0, 0)));
+        assertEquals(PadKind.Family.JOYCON_R, PadKind.family(pad("Joy-Con (R)", 0, 0)));
+        assertEquals(PadKind.Family.OTHER, PadKind.family(pad("Joy-Con", 0, 0)));
+    }
+
+    @Test
+    @DisplayName("认不出的手柄照样收")
+    @Description("前置：一支名字不认识的手柄，有 X/Y 与 RZ。期望：收，家族 OTHER。"
+            + "失败说明只有列过表的型号能用，别的手柄全被拒。")
+    void unknownPadStillAdmitted() {
+        PadShape s = pad("BT Gamepad", 0, 0);
+        s.axisRz = true;
+        assertTrue(PadKind.admits(s));
+        assertEquals(PadKind.Family.OTHER, PadKind.family(s));
+    }
+
+    @Test
+    @DisplayName("摇杆判定看 X 轴范围，不看名字")
+    @Description("前置：X 轴 -1..1（摇杆）与 0..1（部分触发杆）两种。期望：前者收、后者也收；"
+            + "1 以上（像素）不收。失败说明「是不是摇杆」的判据又回到设备名上。")
+    void analogStickByRange() {
+        PadShape stick = pad("p", 0, 0);
+        assertTrue(PadKind.analogStick(stick));
+        PadShape pixel = pad("p", 0, 0);
+        pixel.xMin = 0f;
+        pixel.xMax = 2340f;
+        assertFalse(PadKind.analogStick(pixel));
+    }
+}

@@ -47,3 +47,24 @@ xbox  axis 0x11  HAT_Y
 xbox  key  0x13a  BUTTON_SELECT  109
 xbox  key  0x13c  BUTTON_MODE    110
 xbox  key  0x13b  BUTTON_START   108
+
+# switch_pro (Vendor_057e_Product_2009.kl)
+switch_pro key  0x130  BUTTON_A       96
+switch_pro key  0x131  BUTTON_B       97
+switch_pro key  0x133  BUTTON_Y       100
+switch_pro key  0x134  BUTTON_X       99
+switch_pro key  0x136  BUTTON_L1      102
+switch_pro key  0x137  BUTTON_R1      103
+switch_pro key  0x138  BUTTON_L2      104
+switch_pro key  0x139  BUTTON_R2      105
+switch_pro axis 0x00  X
+switch_pro axis 0x01  Y
+switch_pro axis 0x03  Z
+switch_pro axis 0x04  RZ
+switch_pro key  0x13d  BUTTON_THUMBL  106
+switch_pro key  0x13e  BUTTON_THUMBR  107
+switch_pro axis 0x10  HAT_X
+switch_pro axis 0x11  HAT_Y
+switch_pro key  0x13a  BUTTON_SELECT  109
+switch_pro key  0x13b  BUTTON_START   108
+switch_pro key  0x135  BUTTON_MODE    110

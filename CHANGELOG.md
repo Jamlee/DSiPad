@@ -7,6 +7,26 @@ All notable changes to DSiPad are listed here. The format follows
 Versions start at 0.1.0, the first public release. That section lists everything up to it; later
 sections list only what changed since the one before.
 
+## [Unreleased]
+
+### Added
+
+- A Joy-Con pair works as one pad. The two halves are separate Android devices; the left half writes the left stick and ZL, the right half writes the right stick and ZR, and both land in one slot with one port and one map. Losing one half leaves the other on its same port.
+- A single Joy-Con is admitted. It has one stick, and the old rule asked for two, so a half pad never appeared at all.
+- Switch Pro Controller, Xbox One S/X, Series X|S and Elite 2 are recognised by vendor and product id, with the pad name as the fallback when Bluetooth reports `0`.
+- `docs/CONTROLLERS.md`: what is read from a pad, the Android version each model needs, and the three layers of simulation.
+
+### Changed
+
+- The build floor stays Android 8.0 (`minSdk 26`, as shipped through 0.3.1) while `targetSdk` moves to 28 (Android 9), which is the behaviour the app is now compiled and tested against. A model's own requirement is separate and stays in `docs/CONTROLLERS.md`.
+
+### Fixed
+
+- Each family's sticks and triggers are read from the axes its own key layout names, instead of one fixed pair for every pad. The old pair happened to read DS4 and Xbox correctly and would have read the Switch pads wrongly: on a Switch pad the right stick is `Z/RZ` and ZL/ZR are keys with no axis at all.
+- A pad whose stick is not on X/Y is admitted. The right Joy-Con reports `Z/RZ` and no X axis at all, and the admission rule asked for a -1..1 X range, so that half never appeared and a pair never merged.
+- A merged pair stays merged. Whether the other half is still there is now asked of the device table, not of the slot table; the merged half has no slot of its own, so the old check found it missing on every scan, split the pair, adopted it again and reset the port twice a second.
+- One admission rule for all three entry points (`isPadDevice`, the device scan, `adopt`). A device can no longer be admitted by one path and dropped by another.
+
 ## [0.3.1] - 2026-12-28
 
 ### Added

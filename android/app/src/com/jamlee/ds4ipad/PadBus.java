@@ -347,55 +347,49 @@ public class PadBus {
         return null;
     }
 
-    /* deviceId 是不是手柄：有 X/Y 还要有右摇杆轴，触摸屏缺后一条 */
+    /* deviceId 是不是手柄：判定在 core/PadKind，触摸屏缺的是「-1..1 的摇杆」而不是「右摇杆」 */
     private final java.util.HashMap<Integer, Boolean> padDev = new java.util.HashMap<Integer, Boolean>();
     private final com.jamlee.ds4ipad.core.KeyDeduper dedup = new com.jamlee.ds4ipad.core.KeyDeduper();
 
     private boolean isPadDevice(int id) {
         Boolean cached = padDev.get(id);
         if (cached != null) return cached;
-        boolean ok = false;
-        try {
-            android.view.InputDevice d = android.view.InputDevice.getDevice(id);
-            if (d != null) {
-                int src = d.getSources();
-                if ((src & (android.view.InputDevice.SOURCE_GAMEPAD
-                        | android.view.InputDevice.SOURCE_JOYSTICK)) != 0) {
-                    boolean hasLX = false, hasLY = false, hasR = false;
-                    for (android.view.InputDevice.MotionRange mr : d.getMotionRanges()) {
-                        int ax = mr.getAxis();
-                        if (ax == android.view.MotionEvent.AXIS_X) hasLX = true;
-                        else if (ax == android.view.MotionEvent.AXIS_Y) hasLY = true;
-                        else if (ax == android.view.MotionEvent.AXIS_RZ
-                                || ax == android.view.MotionEvent.AXIS_RX
-                                || ax == android.view.MotionEvent.AXIS_Z) hasR = true;
-                    }
-                    ok = hasLX && hasLY && hasR;
-                }
-            }
-        } catch (Throwable ignored) { }
+        boolean ok = com.jamlee.ds4ipad.core.PadKind.admits(HardwarePad.shapeOf(id));
         padDev.put(id, ok);
         android.util.Log.i("DSiPad", "padDev id=" + id
-                + " name=" + (android.view.InputDevice.getDevice(id) != null
-                        ? android.view.InputDevice.getDevice(id).getName() : "?")
+                + " name=" + HardwarePad.nameOf(id)
                 + " ok=" + ok);
         return ok;
     }
 
     /** 手柄拔了：把槽还回去 */
     public void release(int deviceId) {
+        /* Android hands this id to the next device that plugs in, so nothing cached may outlive it. */
+        padDev.remove(deviceId);
+        synchronized (padKeys) { padKeys.remove(deviceId); }
+        HardwarePad.forget(deviceId);
         boolean any = false;
         for (int i = 0; i < slots.length; i++) {
             HardwarePad.Slot s = slots[i];
-            if (s.occupied && s.deviceId == deviceId) {
-                s.occupied = false;
-                s.key = "";
-                s.name = "";
-                s.bits = 0; s.hatX = 0; s.hatY = 0;
-                s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0; s.l2 = 0; s.r2 = 0;
-                books[i].reset();
-                any = true;
+            if (!s.occupied) continue;
+            if (s.peer == deviceId) {
+                /* 合并的一半走了：留在位上的这半回到单只，槽位不撤，位号也不动 */
+                s.peer = -1;
+                s.family = com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_L;
+                s.name = HardwarePad.nameOf(s.deviceId);
+                android.util.Log.i("DSiPad", "joycon split slot=" + i);
+                continue;
             }
+            if (s.deviceId != deviceId) continue;
+            s.occupied = false;
+            s.peer = -1;
+            s.family = com.jamlee.ds4ipad.core.PadKind.Family.OTHER;
+            s.key = "";
+            s.name = "";
+            s.bits = 0; s.hatX = 0; s.hatY = 0;
+            s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0; s.l2 = 0; s.r2 = 0;
+            books[i].reset();
+            any = true;
         }
         /* A page describing the pad is now describing nothing: tell it to go. Outside the loop so a
            page finishes once, not per slot a device id happened to occupy. */
@@ -578,28 +572,22 @@ public class PadBus {
                 if (HardwarePad.isTouchpad(id)) continue;
                 String nm = d.getName();
                 if (nm == null || nm.length() == 0) continue;
-                if (nm.startsWith("Virtual")) continue;   /* 自己的虚拟摇杆不接 */
-                /* OPPO 把耳机按键、触摸屏、电源键也标成 GAMEPAD 源，靠「有没有左右两个摇杆」筛掉 */
-                /* OPPO 把耳机按键、触摸屏、电源键也标成 GAMEPAD 源；
-                   真手柄的特征是「两个摇杆」：X/Y 加上 Z/RZ（Linux 下 DS4 右摇杆走 Z/RZ） */
-                boolean hasLX = false, hasLY = false, hasRZ = false;
-                for (android.view.InputDevice.MotionRange mr : d.getMotionRanges()) {
-                    int ax = mr.getAxis();
-                    if (ax == android.view.MotionEvent.AXIS_X) hasLX = true;
-                    else if (ax == android.view.MotionEvent.AXIS_Y) hasLY = true;
-                    else if (ax == android.view.MotionEvent.AXIS_RZ) hasRZ = true;
-                    else if (ax == android.view.MotionEvent.AXIS_RX) hasRZ = true;
-                }
-                if (!hasLX || !hasLY || !hasRZ) continue;
+                /* OPPO 把耳机按键、触摸屏、电源键也标成 GAMEPAD 源；判定在 core/PadKind：
+                   真手柄至少有「-1..1 的一根摇杆」，触摸屏的 X 轴是像素 */
+                if (!com.jamlee.ds4ipad.core.PadKind.admits(HardwarePad.shapeOf(id))) continue;
                 /* 稳定身份：这一句同时把老数据里按 int 设备号存的记录搬到稳定名下 */
                 String key = keyOf(id);
                 if (cfg.isOffId(key, nm)) continue;   /* 卡片上点过「关闭」的，别再冒出来 */
                 alive.add(id);
             }
             for (Integer id : alive) slotFor(id);
+            mergeHalves();
             java.util.ArrayList<Integer> gone = new java.util.ArrayList<Integer>();
             for (HardwarePad.Slot s : slots) {
-                if (s.occupied && !alive.contains(s.deviceId)) gone.add(s.deviceId);
+                if (!s.occupied) continue;
+                /* 合并后的槽记着两个设备号：缺了哪一半就按哪一半释放，槽本身留给留下的那半 */
+                if (!alive.contains(s.deviceId)) gone.add(s.deviceId);
+                else if (s.peer >= 0 && !alive.contains(s.peer)) gone.add(s.peer);
             }
             for (Integer id : gone) release(id);
         } catch (Throwable t) { android.util.Log.i("DSiPad", "scan err " + t); }
@@ -762,8 +750,20 @@ public class PadBus {
         }, "pad-gone").start();
     }
 
+    /** Whether the kernel still has this device: the only question that tells a merged half from a gone one. */
+    private static boolean present(int deviceId) {
+        if (deviceId < 0) return false;
+        try {
+            return android.view.InputDevice.getDevice(deviceId) != null;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private HardwarePad.Slot slotFor(int deviceId) {
-        for (HardwarePad.Slot s : slots) if (s.occupied && s.deviceId == deviceId) return s;
+        for (HardwarePad.Slot s : slots) {
+            if (s.occupied && (s.deviceId == deviceId || s.peer == deviceId)) return s;
+        }
         /* 别人名下的端口不抢：屏幕手柄已经是 P2，再让新插上的 Xbox 也去 P2，
            两张卡就会并成一张——界面上就是「手柄插着却没识别到」 */
         String key = keyOf(deviceId);
@@ -780,6 +780,8 @@ public class PadBus {
         HardwarePad.Slot s = slots[i];
         s.occupied = true;
         s.deviceId = deviceId;
+        s.peer = -1;
+        s.family = com.jamlee.ds4ipad.core.PadKind.family(HardwarePad.shapeOf(deviceId));
         s.key = key;
         s.name = HardwarePad.nameOf(deviceId);
         s.bits = 0; s.hatX = 0; s.hatY = 0;
@@ -787,8 +789,53 @@ public class PadBus {
         books[i].reset();
         s.lastMs = System.currentTimeMillis();
         android.util.Log.i("DSiPad", "padDev id=" + deviceId + " key=" + key + " name=" + s.name
-                + " slot=" + i + " ok=" + (s.name != null && s.name.length() > 0));
+                + " family=" + s.family + " slot=" + i);
         return s;
+    }
+
+    /**
+     * 把左右两只 Joy-Con 并成一支。
+     *
+     * <p>Android 把两半各报成一个独立设备，各有一根摇杆；协议里一个槽位本来就能放左右两路
+     * 摇杆，所以合并只是让右半写进左半那个槽，不新增通道。合并后的身份取左半的稳定 id：
+     * 位号与映射表本来就按这个 id 存。
+     *
+     * <p>每次设备表变化后调用一次；两半缺一就拆开，不必等下一次重连。
+     */
+    private void mergeHalves() {
+        HardwarePad.Slot left = null, right = null;
+        for (HardwarePad.Slot s : slots) {
+            if (!s.occupied) continue;
+            if (s.family == com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_L) left = s;
+            else if (s.family == com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_R) right = s;
+        }
+        /* 拆开：另一半已经不在了。判据是设备表里还有没有这个设备号，不是「槽表里有没有它
+           自己那一条」——合并之后右半本来就没有单独的槽，拿槽表去问，每一拍都会把刚并好的
+           两支拆开、再并一次，位号跟着一直重置 */
+        for (HardwarePad.Slot s : slots) {
+            if (!s.occupied || s.peer < 0) continue;
+            if (present(s.peer)) continue;
+            s.peer = -1;
+            s.family = com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_L;
+            s.name = HardwarePad.nameOf(s.deviceId);
+        }
+        if (left == null || right == null || left == right) return;
+        if (left.peer == right.deviceId) return;
+        int rp = portOf(right);
+        int rid = right.deviceId;
+        if (rp >= 0) books[rp].reset();
+        /* 右半那张卡撤掉：它的 deviceId 交给左半的 peer 记住，事件照样进左半这个槽 */
+        right.occupied = false;
+        right.deviceId = -1;
+        right.peer = -1;
+        right.key = "";
+        right.name = "";
+        right.family = com.jamlee.ds4ipad.core.PadKind.Family.OTHER;
+        left.peer = rid;
+        /* 合并后按整只手柄读轴：右半自己那一半已经由它的 plan 写在同一条槽上 */
+        left.family = com.jamlee.ds4ipad.core.PadKind.Family.SWITCH_PRO;
+        left.name = "Joy-Con (L+R)";
+        android.util.Log.i("DSiPad", "joycon merge left=" + left.key + " peer=" + rid);
     }
 
     /* ---------------- 稳定身份 ---------------- */
@@ -860,12 +907,12 @@ public class PadBus {
             if (n == null || n.length() == 0) return;
             android.view.InputDevice d = android.view.InputDevice.getDevice(deviceId);
             if (d == null) return;
-            int src = d.getSources();
-            boolean pad = (src & (android.view.InputDevice.SOURCE_GAMEPAD
-                    | android.view.InputDevice.SOURCE_JOYSTICK)) != 0;
-            if (!pad) return;
-            for (HardwarePad.Slot s : slots) if (s.occupied && s.deviceId == deviceId) return;
+            if (!com.jamlee.ds4ipad.core.PadKind.admits(HardwarePad.shapeOf(deviceId))) return;
+            for (HardwarePad.Slot s : slots) {
+                if (s.occupied && (s.deviceId == deviceId || s.peer == deviceId)) return;
+            }
             slotFor(deviceId);
+            mergeHalves();
         } catch (Exception ignored) {
         }
     }
