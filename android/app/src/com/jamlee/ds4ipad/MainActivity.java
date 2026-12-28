@@ -1173,11 +1173,12 @@ public class MainActivity extends Activity {
         }
 
         List<Entry> l = new ArrayList<>();
+        /* A spare right half is still a connected controller: hiding it made the reader think its
+           Bluetooth had not come up at all. It is listed, but as half a controller — no port chip,
+           no promotion to the drawn card — and after every real card, so it never reads as one of
+           the players above it. */
+        List<Entry> halves = new ArrayList<>();
         for (Cards.Row r : Cards.compose(owned, bus, closed)) {
-            /* A spare right half is a candidate in the pair's 选右 sheet, not a player: no card, no
-               port, no hero. Showing it as "Joy-Con (R) P2" read as a second controller and broke
-               the one-left-one-right shape of the board. */
-            if (PadBus.get().isSpareRight(r.id)) continue;
             Entry e = new Entry();
             e.id = r.id;
             e.name = r.name;
@@ -1185,8 +1186,10 @@ public class MainActivity extends Activity {
             e.off = r.off;
             e.online = !r.off;
             e.virt = r.id != null && r.id.startsWith("virt:");
-            l.add(e);
+            if (PadBus.get().isRightHalf(r.id)) halves.add(e);
+            else l.add(e);
         }
+        l.addAll(halves);
         return l;
     }
 

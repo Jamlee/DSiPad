@@ -73,6 +73,11 @@ drawn card, and it carries no port chip. It holds no port either, whether it is 
 or alone in range with no left half — a player is a left half with a right half chosen for it, or
 another pad entirely.
 
+A right half that no pair uses is still listed, under every real card, because a controller in range
+that the board does not show reads as one that failed to connect over Bluetooth. Listing it is not
+promoting it: the line cannot become the drawn card, cannot take a port, and tapping it does
+nothing.
+
 The sheet also clears the pick (清空，回到没选过). Clearing is a real unpair, not just a forgotten
 note: the right half is released, the left half stays single and marked as "nobody has picked for
 me", and the sweep leaves it alone — deleting the note alone re-paired the same hand on the next
