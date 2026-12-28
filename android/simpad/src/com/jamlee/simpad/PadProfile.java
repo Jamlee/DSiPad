@@ -35,6 +35,12 @@ public final class PadProfile {
     public static final int EV_KEY = 0x01;
     public static final int EV_ABS = 0x03;
 
+    /* evdev key numbers for the four directions, used by the models whose d-pad is buttons. */
+    public static final int KEY_UP = 103;
+    public static final int KEY_DOWN = 108;
+    public static final int KEY_LEFT = 105;
+    public static final int KEY_RIGHT = 106;
+
     public static final int STICK_MIN = -32768;
     public static final int STICK_MAX = 32767;
     public static final int TRIGGER_MIN = 0;
@@ -119,7 +125,10 @@ public final class PadProfile {
         JOYCON_R("Joy-Con (R)", 0x057e, 0x2007,
                 new int[]{0x130, 0x131, 0x133, 0x134, NONE, 0x137, NONE, 0x139,
                         NONE, 0x13e, 0x13b, NONE, 0x135},
-                ABS_Z, ABS_RZ, NONE, NONE, NONE, NONE, false);
+                /* Its one stick speaks as X/Y: a device that declares only Z/RZ is never turned into
+                   a joystick motion event, so the bench sent the half's keys but no stick and the
+                   half read as dead in the very app it exists to test. */
+                ABS_X, ABS_Y, NONE, NONE, NONE, NONE, false);
 
         public final String deviceName;
         public final int vendor;
@@ -209,9 +218,19 @@ public final class PadProfile {
     public static int[] keyCodes(Kind k) {
         int n = 0;
         for (int c : k.keys) if (c != NONE) n++;
-        int[] out = new int[n];
+        /* A model without a hat axis reports its d-pad as four buttons, so those keys have to be
+           declared here too: an undeclared key code is dropped by the kernel, and the direction
+           would never reach Android at all. */
+        int dpad = k.hat ? 0 : 4;
+        int[] out = new int[n + dpad];
         int i = 0;
         for (int c : k.keys) if (c != NONE) out[i++] = c;
+        if (!k.hat) {
+            out[i++] = KEY_UP;
+            out[i++] = KEY_DOWN;
+            out[i++] = KEY_LEFT;
+            out[i] = KEY_RIGHT;
+        }
         return out;
     }
 

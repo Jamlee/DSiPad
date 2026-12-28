@@ -2,6 +2,7 @@ package com.jamlee.simpad;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
@@ -35,6 +36,9 @@ public class MainActivity extends Activity {
     private final TextView[] rows = new TextView[4];
     private final Button[] power = new Button[4];
     private final Button[] model = new Button[4];
+    private final Button[] left = new Button[4];
+    private final Button[] right = new Button[4];
+    private final View[] box = new View[4];
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     /**
@@ -58,6 +62,29 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(build());
         refresh();
+        /* A broadcast cannot open the window: starting a service from a background uid is refused
+           since Android 8, and a test drives everything else by broadcast. This screen is
+           foreground, so it is the one place the request can be honoured. */
+        if ("on".equals(getIntent().getStringExtra("float"))) showFloating();
+    }
+
+    /** A second {@code float on} lands here, not in onCreate: the screen is only built once. */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if ("on".equals(intent.getStringExtra("float"))) showFloating();
+    }
+
+    private void showFloating() {
+        if (!android.provider.Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "先允许「显示在其他应用上层」", Toast.LENGTH_LONG).show();
+            startActivity(new android.content.Intent(
+                    android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    android.net.Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        FloatPad.show(this);
     }
 
     private int dp(int v) {
@@ -98,9 +125,21 @@ public class MainActivity extends Activity {
         });
         bar.addView(allOn);
         bar.addView(allOff);
+
+        /* Leaving this screen keeps the pads but stops them being touchable; the floating window
+           stays on top of the app under test, which is where the reaction is. */
+        Button over = new Button(this);
+        over.setText("悬浮窗");
+        over.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showFloating(); }
+        });
+        bar.addView(over);
         root.addView(bar);
 
-        for (int i = 0; i < 4; i++) root.addView(slotRow(i));
+        for (int i = 0; i < 4; i++) {
+            box[i] = slotRow(i);
+            root.addView(box[i]);
+        }
 
         footer = new TextView(this);
         footer.setTextSize(12);
@@ -145,6 +184,22 @@ public class MainActivity extends Activity {
             }
         });
         line.addView(power[i]);
+
+        /* A Joy-Con pair is two devices, and the merge happens in the product. One button per row
+           could only ever build one half, so a Joy-Con row offers the two halves separately. */
+        left[i] = new Button(this);
+        left[i].setText("建左");
+        left[i].setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { buildHalf(i, false); }
+        });
+        line.addView(left[i]);
+
+        right[i] = new Button(this);
+        right[i].setText("建右");
+        right[i].setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { buildHalf(i, true); }
+        });
+        line.addView(right[i]);
 
         Button keys = new Button(this);
         keys.setText("按键");
@@ -302,12 +357,43 @@ public class MainActivity extends Activity {
         if (json.contains("\"ok\":false")) Toast.makeText(this, Sim.get().lastError(), Toast.LENGTH_LONG).show();
     }
 
+    /** Build one half of a pair and say which slot it landed in when that is not this row. */
+    private void buildHalf(int i, boolean rightHalf) {
+        try {
+            int at = Sim.get().attachHalf(i, rightHalf);
+            refresh();
+            if (at != i) {
+                /* The half still belongs to this row — its slot is only where the device lives, and
+                   that row is hidden — so the message must not read like a second player appeared. */
+                Toast.makeText(this, (rightHalf ? "右半" : "左半") + "接上了（设备在 P" + (at + 1) + "）",
+                        Toast.LENGTH_SHORT).show();
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, String.valueOf(e.getMessage()), Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void refresh() {
         for (int i = 0; i < 4; i++) {
             if (rows[i] == null) continue;
-            rows[i].setText(Sim.get().on(i) ? Sim.get().state(i) : "未建");
-            power[i].setText(Sim.get().on(i) ? "拆" : "建");
-            model[i].setText(Sim.get().kind(i).shortName());
+            /* The second half of a pair is a device but not a player: its row would read as a
+               second P on a board the product shows as one card. */
+            if (box[i] != null) {
+                box[i].setVisibility(Sim.get().shadow(i) ? View.GONE : View.VISIBLE);
+            }
+            boolean on = Sim.get().on(i);
+            boolean half = Sim.get().kind(i).half();
+            rows[i].setText(on ? Sim.get().state(i) : "未建");
+            power[i].setText(on ? "拆" : "建");
+            model[i].setText(Sim.get().label(i).toUpperCase(java.util.Locale.ROOT));
+            /* A half needs two builds, so an empty Joy-Con row trades one button for two — and the
+               right half stays on offer after the left one is up, because it is the second build
+               of the same row, not a second row. */
+            boolean rightHalfOn = (on && Sim.get().kind(i) == PadProfile.Kind.JOYCON_R)
+                    || Sim.get().childOf(i) >= 0;
+            power[i].setVisibility(on || !half ? View.VISIBLE : View.GONE);
+            left[i].setVisibility(!on && half ? View.VISIBLE : View.GONE);
+            right[i].setVisibility(half && !rightHalfOn ? View.VISIBLE : View.GONE);
         }
         if (footer != null) footer.setText(Sim.get().describe());
     }
@@ -329,8 +415,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         /* Leaving the app leaves no phantom pads behind: a half-closed device is worse than none,
-           because the product keeps a card for it and the card never lights. */
-        Sim.get().closeAll();
+           because the product keeps a card for it and the card never lights. Unless the floating
+           window is up — then the pads are what that window is for, and they stay. */
+        if (!FloatPad.open()) Sim.get().closeAll();
+        android.util.Log.i("SimPad", "activity destroy floatOpen=" + FloatPad.open());
         super.onDestroy();
     }
 }

@@ -99,10 +99,20 @@ public final class Uinput {
         /** D-pad, in the form Android reads as four discrete keys: -1/0/1 per axis. */
         public void hat(int x, int y) {
             this.hatX = x; this.hatY = y;
-            if (!kind.hat) return;                  /* this model reports the d-pad as keys */
-            emit(fd, PadProfile.EV_ABS, PadProfile.ABS_HAT0X, x);
-            emit(fd, PadProfile.EV_ABS, PadProfile.ABS_HAT0Y, y);
-            sync(fd);
+            if (kind.hat) {
+                emit(fd, PadProfile.EV_ABS, PadProfile.ABS_HAT0X, x);
+                emit(fd, PadProfile.EV_ABS, PadProfile.ABS_HAT0Y, y);
+                sync(fd);
+                return;
+            }
+            /* Switch pads report the d-pad as four buttons, not as a hat axis: the kernel sends BTN_DPAD_*
+               and Android answers with KEYCODE_DPAD_*. Writing ABS_HAT0X/Y on such a device would be a
+               value no reader asks for, and the corner would look dead. The numbers are evdev's own
+               (KEY_UP 103, KEY_DOWN 108, KEY_LEFT 105, KEY_RIGHT 106), not Android's key codes. */
+            key(PadProfile.KEY_UP, y < 0);
+            key(PadProfile.KEY_DOWN, y > 0);
+            key(PadProfile.KEY_LEFT, x < 0);
+            key(PadProfile.KEY_RIGHT, x > 0);
         }
 
         public void reset() {
@@ -118,6 +128,18 @@ public final class Uinput {
         public String snapshot() {
             return "lx=" + lx + " ly=" + ly + " rx=" + rx + " ry=" + ry
                     + " lt=" + lt + " rt=" + rt + " hat=" + hatX + "," + hatY;
+        }
+
+        /**
+         * A half's one stick, named for the player it belongs to.
+         *
+         * <p>A Joy-Con half carries its stick on its own first pair whichever hand it is, so a pair
+         * shows the right stick on the left half's axes unless it is renamed here — and then the row
+         * reads as two sticks that both look like the left one.
+         */
+        public String stickAsRight() {
+            boolean first = kind.absLx != PadProfile.NONE;
+            return "rx=" + (first ? lx : rx) + " ry=" + (first ? ly : ry);
         }
 
         public void close() {
