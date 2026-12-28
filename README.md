@@ -35,7 +35,7 @@ case on each side).
 
 ## Requirements
 
-- iPad: iOS 12.x, jailbroken; RetroArch iOS + FBNeo, PPSSPP
+- iPad: iOS 12.x, jailbroken; RetroArch iOS 1.22.2 (build 497) with the FBNeo core, PPSSPP 1.19.3
 - Phone: Android 10+, no root. Tested on Android 10 (ColorOS V7.1, OPPO R17 Pro)
 - Pads: DualShock 4 (Bluetooth), Xbox wireless controller, Xbox 360 (USB OTG), any evdev pad
 - Network: same LAN, no internet
