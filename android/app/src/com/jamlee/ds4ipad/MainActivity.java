@@ -377,6 +377,16 @@ public class MainActivity extends Activity {
         hlp.bottomMargin = Ui.dp(this, 8);
         root.addView(hint, hlp);
 
+        /* The build, quiet and at the very bottom: the only place on the device that says which
+           version is installed, so a bug report can name one. Read from the package rather than a
+           constant, otherwise it drifts from the manifest the moment a version is bumped. */
+        TextView ver = Ui.label(this, versionText(), 11, Ui.DIM, false);
+        ver.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        vlp.topMargin = Ui.dp(this, 10);
+        root.addView(ver, vlp);
+
         pull = new PullRefresh(this, sc);
         pull.setListener(new PullRefresh.Listener() {
             public void onRefresh() { refreshPads(); }
@@ -431,6 +441,17 @@ public class MainActivity extends Activity {
 
     /** 转发一直是开着的：接上手柄就转发，没有「启动/停止」这个概念 */
     private void refreshRunBtn() { }
+
+    /** {@code v0.3.1 (14)}, read from the installed package; the bare prefix when it cannot be read. */
+    private String versionText() {
+        try {
+            android.content.pm.PackageInfo pi =
+                    getPackageManager().getPackageInfo(getPackageName(), 0);
+            return com.jamlee.ds4ipad.core.VersionTag.text(pi.versionName, pi.versionCode);
+        } catch (Exception e) {
+            return com.jamlee.ds4ipad.core.VersionTag.text("", 0);
+        }
+    }
 
     /* ===== 后台接收 =====
        Android 只有两条路能拿到手柄：
