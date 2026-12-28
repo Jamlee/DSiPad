@@ -14,6 +14,42 @@ import android.widget.TextView;
 /** 全屏子页面的壳：粉紫渐变底 + 一颗返回箭头 + 标题。设置、日志都用它。 */
 public class Page {
 
+    /**
+     * Leave the page on the next pad button press or when a pad goes away. These pages are here for
+     * one tap; a press means the player is back on the pad, and a page left open would sit in front
+     * of the board. A pad that disappears takes the page with it — the page would be describing a
+     * controller that is no longer connected, and the board is where the change is visible.
+     *
+     * <p>Sticks do not count — a drifting stick fires continuously. The grace window in
+     * {@link com.jamlee.ds4ipad.core.PadDismiss} keeps a press that is already in flight from
+     * closing the page it just opened.
+     */
+    public static PadBus.Tail leaveOnPad(final Activity a) {
+        final long opened = android.os.SystemClock.elapsedRealtime();
+        final PadBus bus = PadBus.get();
+        final PadBus.Tail tail = new PadBus.Tail() {
+            public void padKey(boolean down, boolean repeat) {
+                if (!com.jamlee.ds4ipad.core.PadDismiss.onPress(opened,
+                        android.os.SystemClock.elapsedRealtime(), down, repeat)) return;
+                leave();
+            }
+
+            public void padGone() {
+                leave();
+            }
+
+            /** Unregister before finishing, so a second signal cannot finish the page twice. */
+            private void leave() {
+                bus.clearTail(this);
+                a.runOnUiThread(new Runnable() {
+                    public void run() { a.finish(); }
+                });
+            }
+        };
+        bus.setTail(tail);
+        return tail;
+    }
+
     public static LinearLayout screen(final Activity a, String title) {
         LinearLayout page = new LinearLayout(a);
         page.setOrientation(LinearLayout.VERTICAL);

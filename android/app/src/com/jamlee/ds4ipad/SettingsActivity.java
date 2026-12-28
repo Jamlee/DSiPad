@@ -19,6 +19,7 @@ public class SettingsActivity extends Activity {
     private TextView langValue;
     private int deadzone = 0;
     private TextView dzValue;
+    private PadBus.Tail tail;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -34,6 +35,13 @@ public class SettingsActivity extends Activity {
         Ui.immersive(this);
         setContentView(build());
         Probe.track(this, "SettingsActivity");
+        tail = Page.leaveOnPad(this);
+    }
+
+    @Override
+    protected void onDestroy() {
+        PadBus.get().clearTail(tail);
+        super.onDestroy();
     }
 
     private String dzText() {

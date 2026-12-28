@@ -12,6 +12,7 @@ import android.widget.TextView;
 public class LogActivity extends Activity {
 
     private TextView tv;
+    private PadBus.Tail tail;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -24,7 +25,14 @@ public class LogActivity extends Activity {
         Ui.immersive(this);
         setContentView(build());
         Probe.track(this, "LogActivity");
+        tail = Page.leaveOnPad(this);
         load();
+    }
+
+    @Override
+    protected void onDestroy() {
+        PadBus.get().clearTail(tail);
+        super.onDestroy();
     }
 
     private View build() {

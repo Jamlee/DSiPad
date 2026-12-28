@@ -210,6 +210,33 @@ public class PadBus {
 
     /* ---------------- 事件入口 ---------------- */
 
+    /**
+     * A page that steps aside when a pad button is pressed; see {@link com.jamlee.ds4ipad.core.PadDismiss}.
+     * One at a time — the pages do not stack.
+     */
+    public interface Tail {
+        void padKey(boolean down, boolean repeat);
+        void padGone();
+    }
+
+    private volatile Tail tail;
+
+    /** Called by a page that wants to be told about pad button presses and pads going away. */
+    public void setTail(Tail t) { tail = t; }
+
+    /** Drop the tail when it is this page's own; a finished page must not keep the bus pointed at it. */
+    public void clearTail(Tail t) { if (tail == t) tail = null; }
+
+    private void tellTail(boolean down, boolean repeat) {
+        Tail t = tail;
+        if (t != null) t.padKey(down, repeat);
+    }
+
+    private void tellTailGone() {
+        Tail t = tail;
+        if (t != null) t.padGone();
+    }
+
     public boolean onKey(KeyEvent e) {
         /* PS / Xbox key (BUTTON_MODE, 110): only toggles the target chooser on the iPad. When
            the sheet is confirmed, the iPad app itself launches the chosen target; this side does
@@ -251,6 +278,7 @@ public class PadBus {
         boolean used = HardwarePad.onKey(s, e, port, comboOn, new HardwarePad.OnMacro() {
             public void macro(int port, int slot, boolean flip) { trigger(port, slot, flip); }
         }, map);
+        if (used) tellTail(e.getAction() == KeyEvent.ACTION_DOWN, e.getRepeatCount() > 0);
         return used;
     }
 
@@ -356,6 +384,7 @@ public class PadBus {
 
     /** 手柄拔了：把槽还回去 */
     public void release(int deviceId) {
+        boolean any = false;
         for (int i = 0; i < slots.length; i++) {
             HardwarePad.Slot s = slots[i];
             if (s.occupied && s.deviceId == deviceId) {
@@ -365,8 +394,12 @@ public class PadBus {
                 s.bits = 0; s.hatX = 0; s.hatY = 0;
                 s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0; s.l2 = 0; s.r2 = 0;
                 books[i].reset();
+                any = true;
             }
         }
+        /* A page describing the pad is now describing nothing: tell it to go. Outside the loop so a
+           page finishes once, not per slot a device id happened to occupy. */
+        if (any) tellTailGone();
     }
 
     public int used() {

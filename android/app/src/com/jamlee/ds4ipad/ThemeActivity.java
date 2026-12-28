@@ -23,6 +23,7 @@ public class ThemeActivity extends Activity {
 
     /* the grid is rebuilt on every pick; keep it so the scroll position survives */
     private ScrollView gridScroll;
+    private PadBus.Tail tail;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -34,6 +35,13 @@ public class ThemeActivity extends Activity {
         paintWindow();
         setContentView(build());
         Probe.track(this, "ThemeActivity");
+        tail = Page.leaveOnPad(this);
+    }
+
+    @Override
+    protected void onDestroy() {
+        PadBus.get().clearTail(tail);
+        super.onDestroy();
     }
 
     /** Window chrome in the current palette. Painting it before the rebuild keeps the

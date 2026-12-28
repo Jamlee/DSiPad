@@ -39,6 +39,7 @@ public class MapActivity extends Activity {
     private int pad;
     private int tab;                 /* 0 mapping, 1 combos: the probe reports it, BDD reads it */
     private Cfg cfg;
+    private PadBus.Tail tail;
     private final int[] cur = new int[12];
     private final Sym.Chip[] vals = new Sym.Chip[12];
 
@@ -147,6 +148,8 @@ public class MapActivity extends Activity {
 
         setContentView(page);
         Probe.track(this, "MapActivity");
+        /* 这一页是在改某支手柄的表：那只手柄一按键、或者一拔掉，页面就该让开 */
+        tail = Page.leaveOnPad(this);
         refreshMacroRows();
         report(false);
         /* 这一页的落点要等排完版才量得到：刚 setContentView 时宽度还是 0，tabXy 会是空串。
@@ -539,6 +542,12 @@ public class MapActivity extends Activity {
     protected void onPause() {
         super.onPause();
         ticker.removeCallbacks(beat);
+    }
+
+    @Override
+    protected void onDestroy() {
+        PadBus.get().clearTail(tail);
+        super.onDestroy();
     }
 
     /* 这一页也要接手柄事件，否则摇杆/扳机回显读的都是没被写过的槽，永远是 0。
