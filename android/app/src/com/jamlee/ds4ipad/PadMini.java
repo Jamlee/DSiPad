@@ -51,7 +51,13 @@ public class PadMini extends View {
 
     private final Runnable tick = new Runnable() {
         public void run() {
-            if (pad < 0) return;
+            /* The clock never stops: a runnable that returned here would wait for
+               the next bind() or attach, and a card that was drawn before its slot
+               existed then never lit a key again. */
+            if (pad < 0) {
+                postDelayed(this, 40);
+                return;
+            }
             HardwarePad.Slot s = PadBus.get().slot(pad);
             int b = s.occupied ? s.bits : 0;
             int hx = s.occupied ? s.hatX : 0;
