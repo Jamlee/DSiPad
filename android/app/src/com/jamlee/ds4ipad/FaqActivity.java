@@ -61,6 +61,9 @@ public class FaqActivity extends Activity {
         web = new WebView(this);
         web.setBackgroundColor(Ui.BG);
         web.getSettings().setJavaScriptEnabled(false);
+        /* The page is corrected by deploying, so a cached copy is the one thing that can show a
+           question that was already answered or removed. Always ask the network. */
+        web.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_NO_CACHE);
         web.setWebViewClient(new WebViewClient());
         web.loadUrl(com.jamlee.ds4ipad.core.Faq.url(L.zh()));
         body.addView(web, new LinearLayout.LayoutParams(
