@@ -67,6 +67,32 @@ python test/gate.py --level pre-release   # 再加真机套件、归档到 dist/
 + Gradle/JDK + SDK，`pre-push` 再加一台可 root 的 AVD 和 Mac 上的 Xcode，`pre-release` 再加真手机、
 真 iPad。
 
+## 手柄支持
+
+| 手柄 | 连接 | Android | 状态 |
+|---|---|---|---|
+| DualShock 4（CUH-ZCT1/ZCT2） | 蓝牙、USB | 10+ | 真机在用 |
+| Xbox 360 有线 | USB + OTG | 9+ | 真机在用 |
+| Xbox 无线控制器（One S/X、Series X\|S） | 蓝牙、USB | 9+ | 模拟测试（假手柄），等真机反馈 |
+| Switch Pro（HAC-013） | 蓝牙 | 10+ | 模拟测试（假手柄），等真机反馈 |
+| Joy-Con 一代，单只 | 蓝牙 | 9+ | 模拟测试（假手柄），等真机反馈 |
+| Joy-Con 一代，一对 | 蓝牙 | 9+ | 模拟测试（假手柄），等真机反馈 |
+| Joy-Con 2、Switch 2 Pro | 蓝牙 LE，私有协议 | 9+ | 模拟测试（假手柄），等真机反馈 |
+| Xbox 初代 One（2013） | 仅 USB + OTG | 9+ | 模拟测试（假手柄），等真机反馈 |
+| Xbox Elite 无线控制器 2 代 | 蓝牙、USB | 9+ | 模拟测试（假手柄），等真机反馈 |
+| DualSense（PS5） | 蓝牙、USB | 12+ | 模拟测试（假手柄），等真机反馈 |
+| DualSense Edge | 蓝牙、USB | 14+ | 模拟测试（假手柄），等真机反馈 |
+
+`Android` 一列是这只手柄被系统认成手柄所需的版本，不是本应用的门槛：应用本身 `minSdk 26`（Android 8.0 就能装），手机实测下限仍是上表的 Android 10。
+
+`模拟测试（假手柄）` 指用 `android/simpad` 造一只假手柄（名字、厂商号、产品号、摇杆都和真的一样），让应用以为真手柄插上了，整条路径跑通：认成哪个型号、画哪张卡、按键落在哪一位。
+
+假手柄覆盖不了二代 Joy-Con 和 Switch 2 Pro 的蓝牙握手：它们真机走私有协议，不在系统手柄列表里，模拟测试只能走系统手柄那条路，应用里的蓝牙解码只有单元测试。
+
+手上都没有真手柄，第一次插上可能还要改一个常量（摇杆方向、二代上报的类型）。
+
+Xbox 分两类。蓝牙的几代（One S/X、Series X|S、Elite 2）在 Android 上是同一套上报和同一张轴表，换外壳不改协议；Elite 2 的背键和扳机锁是额外的按钮，本项目不映射。初代 One 与 360 只有 USB，要靠 OTG 转接，部分机型认不出。Elite 1 没有蓝牙，只能 USB，与初代 One 同一条路。
+
 ## 常见问题
 
 - **要越狱吗？** iPad 要，在目标应用进程内；手机不需要 root。

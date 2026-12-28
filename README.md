@@ -69,6 +69,32 @@ A gate checks what its level needs before the first case and refuses to start (e
 missing: `pre-commit` wants python + Gradle/JDK + SDK, `pre-push` adds a rootable AVD and Xcode on
 the Mac, `pre-release` adds the phone and the iPad. Nothing is recorded as skipped.
 
+## Controllers
+
+| Pad | Connection | Android | State |
+|---|---|---|---|
+| DualShock 4 (CUH-ZCT1/ZCT2) | Bluetooth, USB | 10+ | In daily use on a real pad |
+| Xbox 360 wired | USB + OTG | 9+ | In daily use on a real pad |
+| Xbox Wireless (One S/X, Series X\|S) | Bluetooth, USB | 9+ | Simulated with a fake pad, waiting for a real one |
+| Switch Pro (HAC-013) | Bluetooth | 10+ | Simulated with a fake pad, waiting for a real one |
+| Joy-Con 1st gen, single | Bluetooth | 9+ | Simulated with a fake pad, waiting for a real one |
+| Joy-Con 1st gen, pair | Bluetooth | 9+ | Simulated with a fake pad, waiting for a real one |
+| Joy-Con 2, Switch 2 Pro | Bluetooth LE, private protocol | 9+ | Simulated with a fake pad, waiting for a real one |
+| Xbox One (2013) | USB + OTG only | 9+ | Simulated with a fake pad, waiting for a real one |
+| Xbox Elite Wireless 2 | Bluetooth, USB | 9+ | Simulated with a fake pad, waiting for a real one |
+| DualSense (PS5) | Bluetooth, USB | 12+ | Simulated with a fake pad, waiting for a real one |
+| DualSense Edge | Bluetooth, USB | 14+ | Simulated with a fake pad, waiting for a real one |
+
+The `Android` column is the version at which the system recognises that pad, not this app's floor: the app itself is `minSdk 26` (Android 8.0 installs), and the phone still needs the Android 10 from the table above.
+
+`Simulated with a fake pad` means `android/simpad` builds a pad with the same name, vendor id, product id and sticks, so the app believes a real one is plugged in and the whole path runs: which model it is taken for, which card it draws, which bit a button lands on.
+
+A fake pad cannot cover the Bluetooth handshake of a Joy-Con 2 or a Switch 2 Pro: the real ones speak a private protocol and never appear in the system's controller list, so simulation takes the system-controller path and the app's own decoder stays unit-tested.
+
+No real pad of any of these kinds has been plugged in yet, so the first one may still need one constant changed (stick direction, the report type of a second-generation pad).
+
+Xbox is two groups. The Bluetooth ones (One S/X, Series X|S, Elite 2) send the same report and use the same axis table on Android: the shell changes, the protocol does not. Elite 2's back paddles and trigger stops are extra buttons and are not mapped. The first One and the 360 are USB only and need an OTG adapter; some phones do not recognise them. Elite 1 has no Bluetooth at all and goes the same USB way as the first One.
+
 ## FAQ
 
 - **Jailbreak?** iPad yes, inside the target app. Phone: no root.
