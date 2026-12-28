@@ -32,11 +32,11 @@ that is what the app reads: the same kernel code is a different axis name on a d
 | Model | Connection | Android | State |
 |---|---|---|---|
 | DualShock 4 (CUH-ZCT1/ZCT2) | Bluetooth, USB | 9+ | In daily use: left X/Y, right Z/RZ, triggers on the axes the layout names LTRIGGER/RTRIGGER |
-| DualSense (DS5) | Bluetooth, USB | 12+ for the full report; 9+ presents as a generic HID pad | Implemented: same axes as the DS4 |
-| DualSense Edge | Bluetooth, USB | 14+ | Same as DS5. Back buttons and trigger stops are HID buttons the app does not map |
+| DualSense (DS5) | Bluetooth, USB | 12+ for the full report; 9+ presents as a generic HID pad | Implemented: same axes as the DS4, but the face buttons sit one code around — `Vendor_054c_Product_0ce6.kl` is written for `hid-playstation`, so ✕ is `0x130` and □ is `0x134` where the DS4's legacy layout has them the other way |
+| DualSense Edge | Bluetooth, USB | 14+ | Same as DS5; `Vendor_054c_Product_0df2.kl` carries the same numbers. Back buttons and trigger stops are HID buttons the app does not map |
 | Xbox Wireless (One S/X, Series X\|S) | Bluetooth, USB | 9+ | Implemented: left X/Y, right Z/RZ, triggers LTRIGGER/RTRIGGER (the layout moves the kernel's RX/RY onto the right stick) |
-| Xbox Elite Wireless 2 | Bluetooth, USB | 9+ | Same as Xbox Wireless. Back paddles are not mapped |
-| Xbox One (2013) | USB over OTG only | 9+ | Generic HID table; not verified |
+| Xbox Elite Wireless 2 | Bluetooth, USB | 9+ | Same as Xbox Wireless; AOSP ships no layout for `045e:0b00`, so it runs on `Generic.kl`, which names the same numbers. Back paddles are not mapped |
+| Xbox One (2013) | USB over OTG only | 9+ | Implemented: `Vendor_045e_Product_02d1.kl` names the same numbers as the Bluetooth pad; triggers are axes, no L2/R2 keys |
 | Xbox 360 wired | USB over OTG only | 9+ | Generic HID table; the ROM's `xpad` decides whether the pad appears at all |
 | Switch Pro Controller (HAC-013) | Bluetooth, USB | 9+ if the ROM ships `Vendor_057e_Product_2009.kl` | Implemented: left X/Y, right Z/RZ, ZL/ZR are keys, no trigger axis and no HAT |
 | Joy-Con (1st gen), single | Bluetooth | 9+ (no layout of its own: `Generic.kl`) | Implemented as a half pad: one stick, its own half of the frame |
@@ -127,7 +127,7 @@ Three layers, and only the first needs no hardware.
 | Layer | Tool | Shows | Cannot show |
 |---|---|---|---|
 | Decision | `android/test/*` on the JVM, fed a hand-written `PadShape` | Admission, family, axis per channel, merge and split decisions | Anything the kernel does |
-| Wire | `android/simpad` over `/dev/uinput` | A real `InputDevice` with a chosen name, vendor, product and axis set; the whole app path reacts to it. Five models: DS4, Xbox, Switch Pro, Joy-Con L, Joy-Con R | Needs `adb root`; a non-rooted phone cannot run it |
+| Wire | `android/simpad` over `/dev/uinput` | A real `InputDevice` with a chosen name, vendor, product and axis set; the whole app path reacts to it. Twelve models, each with the vendor and product a physical pad reports: DS4, DualSense, DualSense Edge, Xbox Wireless, the 2013 Xbox One, Elite 2, Switch Pro, Pro Controller 2, Joy-Con L/R and Joy-Con 2 L/R | Needs `adb root`; a non-rooted phone cannot run it. For a second-generation Joy-Con or Pro Controller it shows the `InputDevice` path only: the real pads speak a private Bluetooth LE protocol and never appear in the system's controller list, so the BLE client stays unit-tested |
 | Protocol | `android/test/JoyCon2Test.java` on the JVM | Byte layout of the BLE report, the command frame, the reply match, calibration parse and stick scaling | Whatever the real pad sends: a wrong offset looks exactly like a correct one until a pad says otherwise |
 
 `pad_axes` and `pad_kind` cases in `android/test` are the first layer: each family is one case with a

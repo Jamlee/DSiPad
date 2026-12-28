@@ -127,6 +127,46 @@ class PadCodesTest {
     }
 
     @Test
+    @DisplayName("the DualSense's own layout puts ✕ on the number the DS4 gives □")
+    void dualSenseFaceButtonsMoved() {
+        /* The 0ce6 layout is written for hid-playstation, which hands the face buttons out in the
+           generic Linux order. Reading the DS4's legacy layout here would swap ✕ and □. */
+        assertName(PadProfile.Kind.DS5, PadProfile.Ctl.CROSS, "BUTTON_A");
+        assertName(PadProfile.Kind.DS5, PadProfile.Ctl.CIRCLE, "BUTTON_B");
+        assertName(PadProfile.Kind.DS5, PadProfile.Ctl.TRIANGLE, "BUTTON_Y");
+        assertName(PadProfile.Kind.DS5, PadProfile.Ctl.SQUARE, "BUTTON_X");
+        assertName(PadProfile.Kind.DS5, PadProfile.Ctl.L1, "BUTTON_L1");
+        assertName(PadProfile.Kind.DS5, PadProfile.Ctl.R1, "BUTTON_R1");
+        assertName(PadProfile.Kind.DS5, PadProfile.Ctl.L2, "BUTTON_L2");
+        assertName(PadProfile.Kind.DS5, PadProfile.Ctl.R2, "BUTTON_R2");
+        assertName(PadProfile.Kind.DS5, PadProfile.Ctl.L3, "BUTTON_THUMBL");
+        assertName(PadProfile.Kind.DS5, PadProfile.Ctl.R3, "BUTTON_THUMBR");
+        assertName(PadProfile.Kind.DS5, PadProfile.Ctl.START, "BUTTON_START");
+        assertName(PadProfile.Kind.DS5, PadProfile.Ctl.SELECT, "BUTTON_SELECT");
+        assertName(PadProfile.Kind.DS5, PadProfile.Ctl.PS, "BUTTON_MODE");
+        assertEquals("LTRIGGER", NAMES.get("ds5").get(PadProfile.Kind.DS5.absLt));
+        assertEquals("RTRIGGER", NAMES.get("ds5").get(PadProfile.Kind.DS5.absRt));
+    }
+
+    @Test
+    @DisplayName("the Edge reports what the DualSense reports, under its own ids")
+    void edgeSharesTheDualSenseTable() {
+        assertEquals(PadProfile.Kind.DS5.keys, PadProfile.Kind.DS5_EDGE.keys);
+        assertEquals(PadProfile.Kind.DS5.absLt, PadProfile.Kind.DS5_EDGE.absLt);
+        assertEquals(0x0df2, PadProfile.Kind.DS5_EDGE.product);
+        assertName(PadProfile.Kind.DS5_EDGE, PadProfile.Ctl.CROSS, "BUTTON_A");
+    }
+
+    @Test
+    @DisplayName("the 2013 Xbox pad lands on the same numbers as the Bluetooth one")
+    void firstXboxOneSharesTheTable() {
+        assertEquals(PadProfile.Kind.XBOX.keys, PadProfile.Kind.XBOX_ONE.keys);
+        assertEquals(PadProfile.Kind.XBOX.absRt, PadProfile.Kind.XBOX_ONE.absRt);
+        assertName(PadProfile.Kind.XBOX_ONE, PadProfile.Ctl.CROSS, "BUTTON_A");
+        assertEquals("LTRIGGER", NAMES.get("xbox_one").get(PadProfile.Kind.XBOX_ONE.absLt));
+    }
+
+    @Test
     @DisplayName("a Switch pad's own layout puts B where the bottom button is")
     void switchProControlsCarryNintendoNames() {
         /* Vendor_057e_Product_2009.kl: the layout moves the face buttons so that the bottom one is
@@ -175,12 +215,13 @@ class PadCodesTest {
         assertNotEquals(PadProfile.NONE, PadProfile.Kind.JOYCON_R.key(PadProfile.Ctl.TRIANGLE));
         assertEquals(PadProfile.NONE, PadProfile.Kind.JOYCON_R.key(PadProfile.Ctl.L1));
         assertEquals(PadProfile.NONE, PadProfile.Kind.JOYCON_R.key(PadProfile.Ctl.SELECT));
-        /* One stick each: the left half on X/Y, the right half on Z/RZ, as the kernel reports them.
+        /* One stick each, on X/Y on both halves: a device that declares only Z/RZ is never turned into a
+           joystick motion event, so a right half on Z/RZ arrived as keys with no stick at all.
            Each half leaves the other half's channels undeclared. */
         assertEquals(PadProfile.ABS_X, PadProfile.Kind.JOYCON_L.absLx);
         assertEquals(PadProfile.NONE, PadProfile.Kind.JOYCON_L.absRx);
-        assertEquals(PadProfile.ABS_Z, PadProfile.Kind.JOYCON_R.absLx);
-        assertEquals(PadProfile.ABS_RZ, PadProfile.Kind.JOYCON_R.absLy);
+        assertEquals(PadProfile.ABS_X, PadProfile.Kind.JOYCON_R.absLx);
+        assertEquals(PadProfile.ABS_Y, PadProfile.Kind.JOYCON_R.absLy);
         assertEquals(PadProfile.NONE, PadProfile.Kind.JOYCON_R.absRx);
     }
 
@@ -255,8 +296,13 @@ class PadCodesTest {
     /** The golden section for a model, or null when Android ships no layout for it. */
     private static String model(PadProfile.Kind k) {
         if (k == PadProfile.Kind.DS4) return "ds4";
+        if (k == PadProfile.Kind.DS5) return "ds5";
+        if (k == PadProfile.Kind.DS5_EDGE) return "edge";
         if (k == PadProfile.Kind.XBOX) return "xbox";
+        if (k == PadProfile.Kind.XBOX_ONE) return "xbox_one";
         if (k == PadProfile.Kind.SWITCH_PRO) return "switch_pro";
+        /* 0x0b00, 0x2066, 0x2067 and 0x2069 have no layout in AOSP and run on Generic.kl, the same
+           way the Joy-Con halves do. */
         return null;
     }
 

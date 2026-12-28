@@ -20,11 +20,14 @@ class PadProfileTest {
     @Test
     @DisplayName("a model declares only the keys it really has")
     void declaredKeysSkipTheAxes() {
+        /* A model whose d-pad is a hat declares no direction keys; one whose d-pad is buttons
+           declares the four, on top of the controls it lists. */
         assertEquals(13, PadProfile.keyCodes(PadProfile.Kind.DS4).length);
+        assertEquals(13, PadProfile.keyCodes(PadProfile.Kind.DS5).length);
         assertEquals(11, PadProfile.keyCodes(PadProfile.Kind.XBOX).length);
-        assertEquals(13, PadProfile.keyCodes(PadProfile.Kind.SWITCH_PRO).length);
-        assertEquals(4, PadProfile.keyCodes(PadProfile.Kind.JOYCON_L).length);
-        assertEquals(9, PadProfile.keyCodes(PadProfile.Kind.JOYCON_R).length);
+        assertEquals(17, PadProfile.keyCodes(PadProfile.Kind.SWITCH_PRO).length);
+        assertEquals(8, PadProfile.keyCodes(PadProfile.Kind.JOYCON_L).length);
+        assertEquals(13, PadProfile.keyCodes(PadProfile.Kind.JOYCON_R).length);
         for (PadProfile.Kind k : PadProfile.Kind.values()) {
             for (int code : PadProfile.keyCodes(k)) assertTrue(code > 0, k.name());
         }
@@ -45,6 +48,7 @@ class PadProfileTest {
     @DisplayName("a model declares only the axes it really has")
     void axesAreWellFormed() {
         assertEquals(8, PadProfile.axisCodes(PadProfile.Kind.DS4).length);
+        assertEquals(8, PadProfile.axisCodes(PadProfile.Kind.DS5).length);
         assertEquals(8, PadProfile.axisCodes(PadProfile.Kind.XBOX).length);
         /* A Switch pad's ZL/ZR are keys, and its d-pad is keys: two sticks only. */
         assertEquals(4, PadProfile.axisCodes(PadProfile.Kind.SWITCH_PRO).length);
@@ -104,11 +108,18 @@ class PadProfileTest {
     @Test
     @DisplayName("switching the model walks every model and comes back")
     void kindCycles() {
-        assertEquals(PadProfile.Kind.XBOX, PadProfile.Kind.DS4.next());
-        assertEquals(PadProfile.Kind.SWITCH_PRO, PadProfile.Kind.XBOX.next());
-        assertEquals(PadProfile.Kind.JOYCON_L, PadProfile.Kind.SWITCH_PRO.next());
-        assertEquals(PadProfile.Kind.JOYCON_R, PadProfile.Kind.JOYCON_L.next());
-        assertEquals(PadProfile.Kind.DS4, PadProfile.Kind.JOYCON_R.next());
+        assertEquals(PadProfile.Kind.DS5, PadProfile.Kind.DS4.next());
+        assertEquals(PadProfile.Kind.DS5_EDGE, PadProfile.Kind.DS5.next());
+        assertEquals(PadProfile.Kind.XBOX, PadProfile.Kind.DS5_EDGE.next());
+        assertEquals(PadProfile.Kind.XBOX_ONE, PadProfile.Kind.XBOX.next());
+        assertEquals(PadProfile.Kind.XBOX_ELITE2, PadProfile.Kind.XBOX_ONE.next());
+        assertEquals(PadProfile.Kind.SWITCH_PRO, PadProfile.Kind.XBOX_ELITE2.next());
+        assertEquals(PadProfile.Kind.SWITCH2_PRO, PadProfile.Kind.SWITCH_PRO.next());
+        assertEquals(PadProfile.Kind.JOYCON_L, PadProfile.Kind.SWITCH2_PRO.next());
+        assertEquals(PadProfile.Kind.JOYCON2_L, PadProfile.Kind.JOYCON_L.next());
+        assertEquals(PadProfile.Kind.JOYCON_R, PadProfile.Kind.JOYCON2_L.next());
+        assertEquals(PadProfile.Kind.JOYCON2_R, PadProfile.Kind.JOYCON_R.next());
+        assertEquals(PadProfile.Kind.DS4, PadProfile.Kind.JOYCON2_R.next());
     }
 
     @Test
@@ -116,10 +127,17 @@ class PadProfileTest {
     void kindFromName() {
         assertEquals(PadProfile.Kind.SWITCH_PRO, PadProfile.kindOf("switch_pro"));
         assertEquals(PadProfile.Kind.SWITCH_PRO, PadProfile.kindOf("pro"));
+        assertEquals(PadProfile.Kind.SWITCH2_PRO, PadProfile.kindOf("pro2"));
         assertEquals(PadProfile.Kind.JOYCON_L, PadProfile.kindOf("joycon_l"));
         assertEquals(PadProfile.Kind.JOYCON_R, PadProfile.kindOf("joycon_r"));
+        assertEquals(PadProfile.Kind.JOYCON2_L, PadProfile.kindOf("j2l"));
+        assertEquals(PadProfile.Kind.JOYCON2_R, PadProfile.kindOf("j2r"));
         assertEquals(PadProfile.Kind.XBOX, PadProfile.kindOf("xbox"));
+        assertEquals(PadProfile.Kind.XBOX_ONE, PadProfile.kindOf("xbox_one"));
+        assertEquals(PadProfile.Kind.XBOX_ELITE2, PadProfile.kindOf("elite2"));
         assertEquals(PadProfile.Kind.DS4, PadProfile.kindOf("ds4"));
+        assertEquals(PadProfile.Kind.DS5, PadProfile.kindOf("ds5"));
+        assertEquals(PadProfile.Kind.DS5_EDGE, PadProfile.kindOf("edge"));
     }
 
     @Test
@@ -129,6 +147,34 @@ class PadProfileTest {
         assertEquals(0x09cc, PadProfile.Kind.DS4.product);
         assertEquals(0x045e, PadProfile.Kind.XBOX.vendor);
         assertEquals(0x0b12, PadProfile.Kind.XBOX.product);
+        /* The numbers a physical pad reports, taken from the kernel's own device tables. */
+        assertEquals(0x0ce6, PadProfile.Kind.DS5.product);
+        assertEquals(0x0df2, PadProfile.Kind.DS5_EDGE.product);
+        assertEquals(0x02d1, PadProfile.Kind.XBOX_ONE.product);
+        assertEquals(0x0b00, PadProfile.Kind.XBOX_ELITE2.product);
+        assertEquals(0x2067, PadProfile.Kind.JOYCON2_L.product);
+        assertEquals(0x2066, PadProfile.Kind.JOYCON2_R.product);
+        assertEquals(0x2069, PadProfile.Kind.SWITCH2_PRO.product);
+    }
+
+    @Test
+    @DisplayName("a DualSense keeps Sony's labels but not the DS4's numbers")
+    void ds5RenumbersTheFaceButtons() {
+        /* ✕ is the bottom button on both pads, and Sony's driver moved it from 0x131 to 0x130 when
+           hid-playstation replaced hid-sony. A shared table would swap ✕ and □ on one of them. */
+        assertEquals(0x131, PadProfile.Kind.DS4.key(PadProfile.Ctl.CROSS));
+        assertEquals(0x130, PadProfile.Kind.DS5.key(PadProfile.Ctl.CROSS));
+        assertEquals(0x130, PadProfile.Kind.DS5_EDGE.key(PadProfile.Ctl.CROSS));
+        assertEquals("✕", PadProfile.Ctl.CROSS.label(PadProfile.Kind.DS5));
+        assertEquals("✕", PadProfile.Ctl.CROSS.label(PadProfile.Kind.DS5_EDGE));
+    }
+
+    @Test
+    @DisplayName("a second-generation half is built second-generation")
+    void secondGenerationHalvesStaySecondGeneration() {
+        assertEquals(PadProfile.Kind.JOYCON2_R, PadProfile.halfOf(PadProfile.Kind.JOYCON2_L, true));
+        assertEquals(PadProfile.Kind.JOYCON2_L, PadProfile.halfOf(PadProfile.Kind.JOYCON2_R, false));
+        assertEquals(PadProfile.Kind.JOYCON_R, PadProfile.halfOf(PadProfile.Kind.JOYCON_L, true));
     }
 
     @Test

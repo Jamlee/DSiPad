@@ -76,6 +76,20 @@ public final class Sim {
      * @return 这一半落在哪个槽
      */
     public synchronized int attachHalf(int prefer, boolean right) throws IOException {
+        return attachHalf(prefer, right, null);
+    }
+
+    /**
+     * 建一只 Joy-Con 的一半。
+     *
+     * <p>一对是两台 Android 设备，合并在产品那边做，所以这里不能复用 {@link #attach(int)}：
+     * 行上的槽已经放着另一半时，这一半要落到下一个空槽，否则「建右」按下去什么也不会发生。
+     *
+     * @param want 型号，来自命令行第三参；null 时沿用行上的型号
+     * @return 这一半落在哪个槽
+     */
+    public synchronized int attachHalf(int prefer, boolean right, PadProfile.Kind want)
+            throws IOException {
         int s;
         if (right) {
             /* The right half is built behind the left one, so it takes the last free slot: the pair
@@ -87,7 +101,12 @@ public final class Sim {
         }
         if (s < 0) throw new IOException("四个槽都占满了，先拆一个");
         int owner = prefer < 0 ? s : (pairOf[prefer] >= 0 ? pairOf[prefer] : prefer);
-        kinds[s] = right ? PadProfile.Kind.JOYCON_R : PadProfile.Kind.JOYCON_L;
+        /* The generation comes from the row the half belongs to, not from the slot it lands in:
+           the right half is built into the last free slot, which holds some other model's default
+           and would turn a pair of Joy-Con 2 into a first-generation pair. */
+        PadProfile.Kind base = want != null && want.half() ? want
+                : kinds[owner].half() ? kinds[owner] : PadProfile.Kind.JOYCON_L;
+        kinds[s] = PadProfile.halfOf(base, right);
         pairOf[s] = s == owner ? -1 : owner;
         devs[s] = Uinput.Device.create(kinds[s], s);
         return s;
@@ -115,7 +134,7 @@ public final class Sim {
 
     /** 一对在界面上就是一个名字：左半连上右半之后不再自称 Joy-Con L。 */
     public synchronized String label(int slot) {
-        return childOf(slot) >= 0 ? "Joy-Con L+R" : kinds[slot].shortName();
+        return childOf(slot) >= 0 ? kinds[slot].pairName() : kinds[slot].shortName();
     }
 
     /** Does this player have the control at all — on its own pad or on its other half? */
@@ -192,6 +211,14 @@ public final class Sim {
             return;
         }
 
+        /* A bare `reset` clears every pad, which is how a scenario starts from nothing without naming
+           four slots. It has no slot argument, so it is handled before the slot is read — otherwise
+           the line dies on an empty argument list and every verb after it is skipped. */
+        if (v.equals("reset") && s.args.isEmpty()) {
+            for (int i = 0; i < 4; i++) if (devs[i] != null) devs[i].reset();
+            return;
+        }
+
         int slot = Cmd.slot(s.arg(0));
         if (slot < 0) throw new IllegalArgumentException("槽位要是 1..4");
 
@@ -200,11 +227,19 @@ public final class Sim {
             attach(slot);
             return;
         }
+        /* The model without the device, so a line can set a row up the way a person does — pick
+           Joy-Con 2 in the model button, then build one half — and a pair keeps its generation. */
+        if (v.equals("model") || v.equals("kind")) {
+            if (s.args.size() > 1) setKind(slot, PadProfile.kindOf(s.arg(1)));
+            return;
+        }
         /* One build per half: a pair is two devices, and the line needs the same way in the screen
-           has, or a test could only ever drive a single half. */
+           has, or a test could only ever drive a single half. A third argument names the model, for
+           a half built on a row whose model was never set. */
         if (v.equals("half")) {
             String which = s.args.size() > 1 ? s.arg(1) : "left";
-            attachHalf(slot, which.startsWith("r"));
+            PadProfile.Kind want = s.args.size() > 2 ? PadProfile.kindOf(s.arg(2)) : null;
+            attachHalf(slot, which.startsWith("r"), want);
             return;
         }
         if (v.equals("detach")) { detach(slot); return; }

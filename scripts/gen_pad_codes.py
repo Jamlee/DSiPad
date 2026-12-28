@@ -34,7 +34,10 @@ AOSP = ("https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/
 # about the platform, not an omission here.
 LAYOUTS = [
     ("ds4", "Vendor_054c_Product_09cc.kl"),
+    ("ds5", "Vendor_054c_Product_0ce6.kl"),
+    ("edge", "Vendor_054c_Product_0df2.kl"),
     ("xbox", "Vendor_045e_Product_0b12.kl"),
+    ("xbox_one", "Vendor_045e_Product_02d1.kl"),
     ("switch_pro", "Vendor_057e_Product_2009.kl"),
 ]
 

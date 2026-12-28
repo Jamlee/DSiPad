@@ -105,7 +105,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView note = new TextView(this);
-        note.setText("四个槽，每个槽是一只系统级手柄。DS4 与 Xbox 两副键表，触摸屏除外。\n"
+        note.setText("四个槽，每个槽是一只系统级手柄。每种型号按它自己的键表（DS4、DualSense、Xbox、Switch 各一副），触摸屏除外。\n"
                 + "需要 root 与 /dev/uinput 权限：先跑 python test\\uipad.py prep。");
         note.setTextSize(12);
         note.setTextColor(Color.GRAY);
@@ -389,7 +389,7 @@ public class MainActivity extends Activity {
             /* A half needs two builds, so an empty Joy-Con row trades one button for two — and the
                right half stays on offer after the left one is up, because it is the second build
                of the same row, not a second row. */
-            boolean rightHalfOn = (on && Sim.get().kind(i) == PadProfile.Kind.JOYCON_R)
+            boolean rightHalfOn = (on && Sim.get().kind(i).rightHalf())
                     || Sim.get().childOf(i) >= 0;
             power[i].setVisibility(on || !half ? View.VISIBLE : View.GONE);
             left[i].setVisibility(!on && half ? View.VISIBLE : View.GONE);

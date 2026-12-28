@@ -27,6 +27,52 @@ ds4   key  0x138  BUTTON_SELECT  109
 ds4   key  0x139  BUTTON_START   108
 ds4   key  0x13c  BUTTON_MODE    110
 
+# ds5 (Vendor_054c_Product_0ce6.kl)
+ds5   key  0x134  BUTTON_X       99
+ds5   key  0x130  BUTTON_A       96
+ds5   key  0x131  BUTTON_B       97
+ds5   key  0x133  BUTTON_Y       100
+ds5   key  0x136  BUTTON_L1      102
+ds5   key  0x137  BUTTON_R1      103
+ds5   key  0x138  BUTTON_L2      104
+ds5   key  0x139  BUTTON_R2      105
+ds5   axis 0x02  LTRIGGER
+ds5   axis 0x05  RTRIGGER
+ds5   axis 0x00  X
+ds5   axis 0x01  Y
+ds5   axis 0x03  Z
+ds5   axis 0x04  RZ
+ds5   key  0x13d  BUTTON_THUMBL  106
+ds5   key  0x13e  BUTTON_THUMBR  107
+ds5   axis 0x10  HAT_X
+ds5   axis 0x11  HAT_Y
+ds5   key  0x13a  BUTTON_SELECT  109
+ds5   key  0x13b  BUTTON_START   108
+ds5   key  0x13c  BUTTON_MODE    110
+
+# edge (Vendor_054c_Product_0df2.kl)
+edge  key  0x134  BUTTON_X       99
+edge  key  0x130  BUTTON_A       96
+edge  key  0x131  BUTTON_B       97
+edge  key  0x133  BUTTON_Y       100
+edge  key  0x136  BUTTON_L1      102
+edge  key  0x137  BUTTON_R1      103
+edge  key  0x138  BUTTON_L2      104
+edge  key  0x139  BUTTON_R2      105
+edge  axis 0x02  LTRIGGER
+edge  axis 0x05  RTRIGGER
+edge  axis 0x00  X
+edge  axis 0x01  Y
+edge  axis 0x03  Z
+edge  axis 0x04  RZ
+edge  key  0x13d  BUTTON_THUMBL  106
+edge  key  0x13e  BUTTON_THUMBR  107
+edge  axis 0x10  HAT_X
+edge  axis 0x11  HAT_Y
+edge  key  0x13a  BUTTON_SELECT  109
+edge  key  0x13b  BUTTON_START   108
+edge  key  0x13c  BUTTON_MODE    110
+
 # xbox (Vendor_045e_Product_0b12.kl)
 xbox  key  0x130  BUTTON_A       96
 xbox  key  0x131  BUTTON_B       97
@@ -47,6 +93,27 @@ xbox  axis 0x11  HAT_Y
 xbox  key  0x13a  BUTTON_SELECT  109
 xbox  key  0x13c  BUTTON_MODE    110
 xbox  key  0x13b  BUTTON_START   108
+
+# xbox_one (Vendor_045e_Product_02d1.kl)
+xbox_one key  0x130  BUTTON_A       96
+xbox_one key  0x131  BUTTON_B       97
+xbox_one key  0x133  BUTTON_X       99
+xbox_one key  0x134  BUTTON_Y       100
+xbox_one key  0x136  BUTTON_L1      102
+xbox_one key  0x137  BUTTON_R1      103
+xbox_one axis 0x02  LTRIGGER
+xbox_one axis 0x05  RTRIGGER
+xbox_one axis 0x00  X
+xbox_one axis 0x01  Y
+xbox_one axis 0x03  Z
+xbox_one axis 0x04  RZ
+xbox_one key  0x13d  BUTTON_THUMBL  106
+xbox_one key  0x13e  BUTTON_THUMBR  107
+xbox_one axis 0x10  HAT_X
+xbox_one axis 0x11  HAT_Y
+xbox_one key  0x13a  BUTTON_SELECT  109
+xbox_one key  0x13b  BUTTON_START   108
+xbox_one key  0x13c  BUTTON_MODE    110
 
 # switch_pro (Vendor_057e_Product_2009.kl)
 switch_pro key  0x130  BUTTON_A       96

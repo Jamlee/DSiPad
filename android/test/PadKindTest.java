@@ -104,6 +104,18 @@ class PadKindTest {
     }
 
     @Test
+    @DisplayName("Edge、初代 Xbox One、Elite 2 按产品号也认得")
+    @Description("前置：厂家号 0x054c 产品号 0x0df2（DualSense Edge），0x045e 的产品号 0x02d1"
+            + "（初代 Xbox One，2013）与 0x0b00（Elite 2）。期望：Edge 认成 DS5，两款 Xbox 认成 XBOX。"
+            + "失败说明这几只没有专属型号表的手柄会掉进 OTHER，摇杆和扳机拿不到家族轴表，"
+            + "README 手柄表里标给它们的「模拟测试」也就不成立。")
+    void idsWithoutTheirOwnTable() {
+        assertEquals(PadKind.Family.DS5, PadKind.family(pad("Gamepad", 0x054c, 0x0df2)));
+        assertEquals(PadKind.Family.XBOX, PadKind.family(pad("Gamepad", 0x045e, 0x02d1)));
+        assertEquals(PadKind.Family.XBOX, PadKind.family(pad("Gamepad", 0x045e, 0x0b00)));
+    }
+
+    @Test
     @DisplayName("二代 Joy-Con 与 Pro Controller 2 按产品号也认得")
     @Description("前置：厂家号 0x057e，产品号是二代的 0x2067（左）、0x2066（右）、0x2069（Pro 2）。"
             + "期望：认成和一代相同的三种家族，名字写成通用串也一样。"
