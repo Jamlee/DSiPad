@@ -246,7 +246,9 @@ naming it go out in one build, and a package with the binary alone leaves the pr
   report can name one. It is the only place on the phone that states the version.
 - The same line carries the FAQ link (`core/Faq`), opened in an in-app `WebView` rather than a
   browser intent: the browser shipped on the test phone puts a safety interstitial in front of any
-  site it does not know. The page lives on the site (`site/faq.html`, `site/zh/faq.html`), so an
-  answer is corrected by deploying, not by shipping a build.
+  site it does not know. The page holds the questions still open to the reader — today only the
+  accessibility switch the ROM clears — and lives on the site (`site/faq.html`, `site/zh/faq.html`),
+  so an answer is corrected by deploying, not by shipping a build. A question the code already
+  answers does not go on the page.
 - There is no start or stop. Muting a slot is labelled `P空`. Before an address is bound, not one
   packet leaves the phone.

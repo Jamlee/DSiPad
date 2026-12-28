@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FAQ — DSiPad</title>
+<meta name="description" content="The one question about DSiPad that keeps coming back: why the Accessibility switch gets cleared, and how to stop it being cleared.">
+<link rel="alternate" hreflang="en" href="./faq.html">
+<link rel="alternate" hreflang="zh-CN" href="../zh/faq.html">
+<style>
+  :root {
+    --ink: #241d3d;
+    --body: #4b4266;
+    --muted: #7d739b;
+    --lilac: #c9b8f0;
+    --line: rgba(123, 92, 214, 0.18);
+    --paper: #f7f2fd;
+    --card: rgba(255, 255, 255, 0.72);
+    --accent: #7b5cd6;
+    --accent-2: #a37ceb;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    color: var(--ink);
+    background:
+      radial-gradient(900px 500px at 85% -10%, #e9dcff 0%, rgba(233,220,255,0) 70%),
+      radial-gradient(700px 420px at 0% 20%, #fde9f6 0%, rgba(253,233,246,0) 65%),
+      var(--paper);
+    font: 16px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", Roboto, sans-serif;
+  }
+  .wrap { max-width: 780px; margin: 0 auto; padding: 0 24px; }
+
+  header { border-bottom: 1px solid var(--line); }
+  header .wrap { padding: 30px 24px 26px; }
+  .top { display: flex; align-items: center; gap: 12px; }
+  .brand { font: 800 22px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: -0.02em; color: var(--accent); text-decoration: none; }
+  a.lang {
+    margin-left: auto; font: 12px/1 var(--mono); letter-spacing: 0.06em; color: var(--accent);
+    text-decoration: none; padding: 7px 12px; border-radius: 999px;
+    border: 1px solid var(--line); background: rgba(255,255,255,0.55);
+  }
+  a.lang:hover { background: #fff; }
+  h1 { margin: 20px 0 0; font-size: 34px; line-height: 1.25; letter-spacing: -0.02em; }
+  .lede { margin: 10px 0 0; color: var(--body); font-size: 16px; }
+
+  main { padding: 8px 0 72px; }
+  article { padding: 34px 0; }
+  h2 { margin: 0 0 12px; font-size: 21px; line-height: 1.4; letter-spacing: -0.01em; }
+  p { margin: 0 0 12px; color: var(--body); }
+  p.answer { color: var(--ink); font-weight: 600; }
+  ol, ul { margin: 0 0 12px; padding-left: 22px; color: var(--body); }
+  li { margin: 0 0 6px; }
+  code {
+    font: 13px/1.5 var(--mono); color: var(--ink);
+    background: rgba(123, 92, 214, 0.08); border: 1px solid var(--line);
+    border-radius: 5px; padding: 1px 5px;
+  }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 14px; font-size: 14px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); color: var(--body); vertical-align: top; }
+  th { font: 11px/1.5 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+  a.quiet { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(123,92,214,0.28); }
+  a.quiet:hover { border-bottom-color: var(--accent); }
+  .back { margin: 30px 0 0; font-size: 14px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <div class="top">
+      <a class="brand" href="./">DSiPad</a>
+      <a class="lang" href="../zh/faq.html" hreflang="zh-CN" lang="zh-CN">中文</a>
+    </div>
+    <h1>Frequently asked</h1>
+    <p class="lede">One question, and the one asked most.</p>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <article>
+    <h2>Why do I have to turn Accessibility on again and again?</h2>
+    <p class="answer">You did not lose that switch: the whole package was force-stopped, and Android removes the accessibility service from the enabled list at that moment. A killed process or a restarted service does not clear it.</p>
+    <p>Installing is only one of the things that force-stops you:</p>
+    <table>
+      <tr><th>Source</th><th>When</th></tr>
+      <tr><td>Install over / uninstall</td><td><code>adb install -r</code>, a store update</td></tr>
+      <tr><td>Swipe away in Recents</td><td>That is a force-stop on many ROMs, not a plain finish</td></tr>
+      <tr><td>The ROM's one-tap cleaner</td><td>Background cleanup counts DSiPad as cleanable</td></tr>
+      <tr><td>App freezing / deep sleep</td><td>Long enough in the background</td></tr>
+      <tr><td>Battery saver “restrict background”</td><td>After the screen has been off a while</td></tr>
+    </table>
+    <p>An app may not turn the switch on itself, and <code>adb</code> cannot write it back either, so it has to be tapped by hand. What you can do is keep the app out of the cleanable set:</p>
+    <ol>
+      <li>Settings → Battery → app power management → DSiPad: allow background, allow auto-start</li>
+      <li>Phone manager → Privacy → auto-start: allow DSiPad</li>
+      <li>Lock the DSiPad card in Recents (pull it down)</li>
+      <li>Phone manager → app freezing / screen-off cleanup: add DSiPad as an exception</li>
+    </ol>
+    <p>Stop swiping it away in Recents. When the switch is off, a bar reading “Turn on Accessibility to receive pad input” sits under the title and opens the system page.</p>
+  </article>
+
+  <p class="back"><a class="quiet" href="./">← Back to the front page</a></p>
+
+</main>
+
+</body>
+</html>
