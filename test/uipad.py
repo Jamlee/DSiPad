@@ -42,6 +42,18 @@ def shell(cmd, want=None):
     return adb("shell", cmd, want=want)
 
 
+def cut_data():
+    """Turn mobile data off, and say what happened.
+
+    An image without telephony (`Can't find service: phone`) has no data link to cut, so the answer
+    there is "absent" rather than a failure — the LAN is already gone with Wi-Fi and airplane mode.
+    """
+    out = shell("svc data disable 2>&1; echo rc=$?")
+    if "Can't find service" in out:
+        return "no telephony on this image"
+    return out.strip().splitlines()[-1]
+
+
 def prep():
     """Give the app what an unrooted phone cannot: a writable /dev/uinput and a permissive policy
     for the shell-owned adbd on an emulator image.
@@ -61,7 +73,7 @@ def prep():
     print(shell("ls -lZ /dev/uinput").strip())
     print(shell("getenforce").strip())
     shell("svc wifi disable")
-    shell("svc data disable")
+    print("data: %s" % cut_data())
     shell("settings put global airplane_mode_on 1")
     shell("am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true >/dev/null 2>&1")
     print("offline: %s" % shell("settings get global airplane_mode_on").strip())

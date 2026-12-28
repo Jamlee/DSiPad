@@ -307,7 +307,7 @@ public class MainActivity extends Activity {
             if (rows[i] == null) continue;
             rows[i].setText(Sim.get().on(i) ? Sim.get().state(i) : "未建");
             power[i].setText(Sim.get().on(i) ? "拆" : "建");
-            model[i].setText(Sim.get().kind(i) == PadProfile.Kind.DS4 ? "DS4" : "Xbox");
+            model[i].setText(Sim.get().kind(i).shortName());
         }
         if (footer != null) footer.setText(Sim.get().describe());
     }

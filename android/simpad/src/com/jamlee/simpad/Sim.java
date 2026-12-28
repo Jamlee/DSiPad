@@ -97,10 +97,7 @@ public final class Sim {
         if (slot < 0) throw new IllegalArgumentException("槽位要是 1..4");
 
         if (v.equals("attach")) {
-            if (s.args.size() > 1) {
-                kinds[slot] = s.arg(1).toLowerCase().startsWith("x")
-                        ? PadProfile.Kind.XBOX : PadProfile.Kind.DS4;
-            }
+            if (s.args.size() > 1) kinds[slot] = PadProfile.kindOf(s.arg(1));
             attach(slot);
             return;
         }
@@ -176,7 +173,7 @@ public final class Sim {
         for (int i = 0; i < 4; i++) {
             if (i > 0) sb.append(',');
             sb.append("{\"n\":").append(i + 1)
-                    .append(",\"kind\":\"").append(kinds[i] == PadProfile.Kind.DS4 ? "ds4" : "xbox")
+                    .append(",\"kind\":\"").append(kinds[i].name().toLowerCase(java.util.Locale.ROOT))
                     .append("\",\"on\":").append(devs[i] != null)
                     .append(",\"state\":\"").append(state(i)).append("\"}");
         }
@@ -198,7 +195,7 @@ public final class Sim {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < 4; i++) {
             sb.append("P").append(i + 1).append("  ")
-                    .append(kinds[i] == PadProfile.Kind.DS4 ? "DS4" : "Xbox").append("  ")
+                    .append(kinds[i].shortName()).append("  ")
                     .append(on(i) ? state(i) : "未建").append('\n');
         }
         if (!err.isEmpty()) sb.append("错误: ").append(err);

@@ -79,22 +79,27 @@ public final class Uinput {
 
         public void stick(int lx, int ly, int rx, int ry) {
             this.lx = lx; this.ly = ly; this.rx = rx; this.ry = ry;
-            emit(fd, PadProfile.EV_ABS, kind.absLx, lx);
-            emit(fd, PadProfile.EV_ABS, kind.absLy, ly);
-            emit(fd, PadProfile.EV_ABS, kind.absRx, rx);
-            emit(fd, PadProfile.EV_ABS, kind.absRy, ry);
+            /* A half pad has one stick pair; emitting the pair it never declared would put a value
+               on an axis the device does not have. */
+            if (kind.absLx != PadProfile.NONE) emit(fd, PadProfile.EV_ABS, kind.absLx, lx);
+            if (kind.absLy != PadProfile.NONE) emit(fd, PadProfile.EV_ABS, kind.absLy, ly);
+            if (kind.absRx != PadProfile.NONE) emit(fd, PadProfile.EV_ABS, kind.absRx, rx);
+            if (kind.absRy != PadProfile.NONE) emit(fd, PadProfile.EV_ABS, kind.absRy, ry);
             sync(fd);
         }
 
         public void trigger(boolean right, int value) {
             if (right) this.rt = value; else this.lt = value;
-            emit(fd, PadProfile.EV_ABS, right ? kind.absRt : kind.absLt, value);
+            int code = right ? kind.absRt : kind.absLt;
+            if (code == PadProfile.NONE) return;    /* ZL/ZR on a Switch pad are keys, not axes */
+            emit(fd, PadProfile.EV_ABS, code, value);
             sync(fd);
         }
 
         /** D-pad, in the form Android reads as four discrete keys: -1/0/1 per axis. */
         public void hat(int x, int y) {
             this.hatX = x; this.hatY = y;
+            if (!kind.hat) return;                  /* this model reports the d-pad as keys */
             emit(fd, PadProfile.EV_ABS, PadProfile.ABS_HAT0X, x);
             emit(fd, PadProfile.EV_ABS, PadProfile.ABS_HAT0Y, y);
             sync(fd);
