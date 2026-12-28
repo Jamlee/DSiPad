@@ -7,7 +7,7 @@ All notable changes to DSiPad are listed here. The format follows
 Versions start at 0.1.0, the first public release. That section lists everything up to it; later
 sections list only what changed since the one before.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-30
 
 ### Added
 
@@ -18,6 +18,7 @@ sections list only what changed since the one before.
 - A single Joy-Con is admitted. It has one stick, and the old rule asked for two, so a half pad never appeared at all.
 - Switch Pro Controller, Xbox One S/X, Series X|S and Elite 2 are recognised by vendor and product id, with the pad name as the fallback when Bluetooth reports `0`.
 - `docs/CONTROLLERS.md`: what is read from a pad, the Android version each model needs, and the three layers of simulation.
+- Both READMEs list the supported models in one table: connection, the Android level that model needs, and how the row was checked — in hand, simulated, or waiting on a report. The site's requirements box names the RetroArch and PPSSPP builds the setup was tested against.
 - A Joy-Con half starts with △ and □ exchanged (`KeyMap.FACE_SWAP`, from `PadKind.defaultMap`). AOSP gives neither half a key layout, so the face buttons arrive on the generic layout's bits and the top button would be □. The table is a starting point: a saved map still wins, and the mapping page loads the same resolved table so the twelve cells show what the pad sends.
 - `android/simpad` simulates every model the app knows, each with the vendor and product id the physical pad reports: DS4, DualSense, DualSense Edge, Xbox Wireless, the 2013 Xbox One, Elite 2, Switch Pro, Pro Controller 2, Joy-Con L/R and Joy-Con 2 L/R. Keys come from the key layout Android ships for that id, so a DualSense's ✕ lands on `0x130` while the DS4's is on `0x131` — the same table would swap ✕ and □. A slot also shows as a floating window: the chosen model's keys, a stepping d-pad, and a knob per stick that returns to centre on release.
 - `android/simpad` keeps a pair in its generation: a Joy-Con 2 pair is built from `057e:2067` and `057e:2066`, not from the first generation's ids. `model <slot> <name>` sets a row without building it, which is what the screen's model button does, and `half <slot> <left|right> [model]` takes the model for a row that was never set.
