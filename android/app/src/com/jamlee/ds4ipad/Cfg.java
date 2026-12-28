@@ -328,7 +328,10 @@ public class Cfg {
     public int deadzoneFor(int p) {
         String o = owner(p);
         if (o.isEmpty()) return sp.getInt("dz" + p, -1);
-        return sp.getInt("dz@" + o, sp.getInt("dz" + p, -1));
+        int own = sp.getInt("dz@" + o, -1);
+        if (own >= 0) return own;
+        dropSlotTables(p);
+        return -1;
     }
 
     public void setDeadzoneFor(int p, int v) {
@@ -354,8 +357,31 @@ public class Cfg {
         String o = owner(p);
         if (o.isEmpty()) return sp.getString("map" + p, IDENTITY);
         String v = sp.getString("map@" + o, null);
-        /* 老数据是按位号存的：这台手柄这一位还没自己那张表时，先认旧键，别让升级把表丢了 */
-        return v != null ? v : sp.getString("map" + p, IDENTITY);
+        if (v != null) return v;
+        /* A table filed under the slot number belongs to whichever pad held that slot before maps
+           were filed per pad, and nothing records which pad that was. Handing it to the pad that
+           holds the slot now is how a pad nobody mapped shows a row nobody set — the visible one
+           was ✕ pointing at R1. It cannot be attributed, so it is dropped once and the pad starts
+           from identity. */
+        dropSlotTables(p);
+        return IDENTITY;
+    }
+
+    /**
+     * Drop the slot-level records that predate per-pad tables, once the slot has an owner.
+     *
+     * <p>Written to prefs by whoever held the slot back then; with an owner present the slot
+     * numbers are not a device identity any more, and keeping them only lets them leak onto the
+     * next pad. Only touches records that exist, so an upgraded pad costs one write at most.
+     */
+    private void dropSlotTables(int p) {
+        String m = sp.getString("map" + p, null);
+        int dz = sp.getInt("dz" + p, -1);
+        if (m == null && dz < 0) return;
+        Prefs.Batch e = sp.edit();
+        if (m != null) e.remove("map" + p);
+        if (dz >= 0) e.remove("dz" + p);
+        e.apply();
     }
 
     public void setMapFor(int p, String v) {
