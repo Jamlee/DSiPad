@@ -379,13 +379,35 @@ public class MainActivity extends Activity {
 
         /* The build, quiet and at the very bottom: the only place on the device that says which
            version is installed, so a bug report can name one. Read from the package rather than a
-           constant, otherwise it drifts from the manifest the moment a version is bumped. */
+           constant, otherwise it drifts from the manifest the moment a version is bumped. The FAQ
+           sits on the same line: the questions that come back most are about the phone's own
+           settings, and a page can be corrected without shipping a build. */
+        LinearLayout foot = new LinearLayout(this);
+        foot.setOrientation(LinearLayout.HORIZONTAL);
+        foot.setGravity(Gravity.CENTER);
         TextView ver = Ui.label(this, versionText(), 11, Ui.DIM, false);
-        ver.setGravity(Gravity.CENTER);
+        foot.addView(ver);
+        TextView gap = Ui.label(this, "  ·  ", 11, Ui.DIM, false);
+        foot.addView(gap);
+        TextView faq = Ui.label(this, L.s("常见问题", "FAQ"), 11, Ui.ACCENT_INK, false);
+        faq.setPadding(Ui.dp(this, 2), 0, Ui.dp(this, 2), 0);
+        faq.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(MainActivity.this, FaqActivity.class));
+                } catch (Exception e) {
+                    tip(L.s("打不开常见问题", "Cannot open the FAQ"),
+                            L.s("地址是 " + com.jamlee.ds4ipad.core.Faq.url(true),
+                                    "The address is " + com.jamlee.ds4ipad.core.Faq.url(false)),
+                            L.s("知道了", "OK"), null, null);
+                }
+            }
+        });
+        foot.addView(faq);
         LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         vlp.topMargin = Ui.dp(this, 10);
-        root.addView(ver, vlp);
+        root.addView(foot, vlp);
 
         pull = new PullRefresh(this, sc);
         pull.setListener(new PullRefresh.Listener() {

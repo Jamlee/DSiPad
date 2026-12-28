@@ -49,6 +49,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".FaqActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".VirtualPadActivity"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden"
