@@ -230,7 +230,9 @@ naming it go out in one build, and a package with the binary alone leaves the pr
 - Mapping is per controller, not per slot (`map@<owner id>`, owner as in `own<n>`, e.g.
   `phys:hw:a718a782…`), so moving a pad keeps its table; a slot without an owner falls back to
   `map<n>`. Twelve comma-separated targets are read at send time, and press and release share the
-  table — mapping only the press leaves a bit lit.
+  table — mapping only the press leaves a bit lit. A slot-level `map<n>` / `dz<n>` predates per-pad
+  tables and is dropped the moment the slot has an owner: it belongs to whichever pad held the slot
+  back then and cannot be attributed, so reading it is how a pad shows a row nobody set.
 - A pad's id is its input descriptor (`core/PadKey`), not the Android device id: that one is handed
   out again on every reconnect, which loses the port and the map and can pass them to another pad.
   Legacy `phys:hw:<number>` keys are renamed to the descriptor key the first time the pad is seen.
@@ -240,5 +242,7 @@ naming it go out in one build, and a package with the binary alone leaves the pr
   intro and opens the system page. Service off looks exactly like a dead pad, so this bar is the only
   thing that says it.
 - Android UI uses plain text buttons, no borders, no fills.
+- The board ends with the installed build (`v0.3.1 (14)`), read from the package at start, so a
+  report can name one. It is the only place on the phone that states the version.
 - There is no start or stop. Muting a slot is labelled `P空`. Before an address is bound, not one
   packet leaves the phone.

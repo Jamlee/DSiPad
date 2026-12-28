@@ -9,11 +9,17 @@ sections list only what changed since the one before.
 
 ## [0.3.1] - 2026-12-28
 
+### Added
+
+- The board ends with the installed build, `v0.3.1 (14)`, read from the package itself. Nothing else on the phone stated which version was on it.
+- The mapping, settings, theme and log pages close themselves when a pad button is pressed or a pad goes away, so the board is back in front the moment play resumes.
+
 ### Fixed
 
 - A controller keeps its port across reconnects. The phone filed a pad under the Android device id, which is handed out again on every pairing, so the slot was forgotten and had to be picked again each time.
 - A controller keeps its map across reconnects, and can no longer inherit another pad's map: the descriptor is the id now, and the old `phys:hw:<number>` records are renamed onto it the first time that pad is seen.
 - The card id sent to the iPad is built from the same stable key, so the iPad no longer rebuilds the card after a reconnect.
+- A row nobody set can no longer appear in the map table. A table filed under the slot number (`map0`) predates per-pad maps and cannot be attributed to a pad, so it is no longer handed to whichever pad holds that slot — it is dropped once instead. The reported shape was ✕ pointing at R1 on a pad that was never mapped.
 
 ## [0.3.0] - 2026-12-11
 
