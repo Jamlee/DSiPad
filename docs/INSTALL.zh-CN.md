@@ -6,7 +6,7 @@ iPad 一条命令，手机两条。
 
 - iPad：iOS 12.x，已越狱，SSH 能登 root
 - 已装 RetroArch 或 PPSSPP（RetroArch 实测 1.22.2，build 497；PPSSPP 实测 1.19.3）
-- 手机：Android 10+，开 USB 调试
+- 手机：Android 9+，开 USB 调试
 - 两台设备在同一个 Wi-Fi
 
 iPad 这一侧的系统（iPad mini 2，iOS 12）既不支持 Xbox 手柄，也不支持 DS（DualShock 4）。手柄一律配到

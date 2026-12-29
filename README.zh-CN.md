@@ -34,7 +34,7 @@ Xbox 360 (USB) ─┘                     (守护进程)            ├─▶ 90
 ## 要求
 
 - iPad：iOS 12.x，已越狱；RetroArch iOS 1.22.2（build 497）配 FBNeo 核心、PPSSPP 1.19.3
-- 手机：Android 10+，不需要 root。实测机型 OPPO R17 Pro，ColorOS V7.1（Android 10）
+- 手机：Android 9+，不需要 root。实测机型 OPPO R17 Pro，ColorOS V7.1（Android 10）
 - 手柄：DS4（蓝牙）、Xbox 无线控制器、Xbox 360（USB OTG），任意 evdev 手柄
 - 网络：同一局域网，不需要外网
 
