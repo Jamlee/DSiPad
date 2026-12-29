@@ -313,7 +313,7 @@ public final class JoyCon2Ble {
         /* 0x05 is the common report; the per-model ones (0x07/0x08/0x09) put the buttons in
            different bytes and are not decoded yet. Logged once so the first real pad tells us
            which one it actually sends. */
-        if (id != 0x05) {
+        if (!JoyCon2.acceptsReport(id)) {
             if (!sawUnknown) {
                 sawUnknown = true;
                 say(L.s("收到未知上报 0x", "Unknown report 0x") + Integer.toHexString(id)

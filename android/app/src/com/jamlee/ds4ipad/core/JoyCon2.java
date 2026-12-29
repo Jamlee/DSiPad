@@ -195,6 +195,17 @@ public final class JoyCon2 {
         return (n & B_UP) != 0 ? -1 : ((n & B_DOWN) != 0 ? 1 : 0);
     }
 
+    /** Report id of the packed input report every second-generation pad can send. */
+    public static final int REPORT_COMMON = 0x05;
+
+    /**
+     * Whether this report id is decoded. Per-model ids {@code 0x07/0x08/0x09} put the buttons in
+     * different bytes and are logged with their bytes, not decoded here.
+     */
+    public static boolean acceptsReport(int id) {
+        return id == REPORT_COMMON;
+    }
+
     /**
      * The common input report (id 0x05) that every second-generation pad can send.
      *

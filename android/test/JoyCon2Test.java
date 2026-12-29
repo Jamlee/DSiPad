@@ -29,7 +29,7 @@ class JoyCon2Test {
     /* A common report with the given button word and both sticks at centre. */
     private static byte[] report(int buttons, int lx, int ly, int rx, int ry) {
         byte[] r = new byte[0x30];
-        r[0] = 0x05;
+        r[0] = JoyCon2.REPORT_COMMON;
         r[5] = (byte) (buttons & 0xff);
         r[6] = (byte) ((buttons >> 8) & 0xff);
         r[7] = (byte) ((buttons >> 16) & 0xff);
@@ -236,6 +236,18 @@ class JoyCon2Test {
             + "失败说明短包被当成完整帧读，越界或读到垃圾，摇杆乱跳。")
     void shortReportRejected() {
         assertNull(JoyCon2.common(new byte[8], 1, JoyCon2.LANE_LEFT, null, null));
+    }
+
+    @Test
+    @DisplayName("只解 0x05 通用帧，型号专用帧拒绝")
+    @Description("前置：0x05 通用帧、0x07/0x08/0x09 型号专用帧以及其它 id。期望：只 0x05 被接受，"
+            + "其余由客户端记日志后丢弃。失败说明型号专用帧被拿去按 0x05 布局解，按键全错位。")
+    void onlyCommonReportAccepted() {
+        assertTrue(JoyCon2.acceptsReport(JoyCon2.REPORT_COMMON));
+        assertFalse(JoyCon2.acceptsReport(0x07));
+        assertFalse(JoyCon2.acceptsReport(0x08));
+        assertFalse(JoyCon2.acceptsReport(0x09));
+        assertFalse(JoyCon2.acceptsReport(0x00));
     }
 
     @Test
