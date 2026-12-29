@@ -353,6 +353,8 @@ class JoyCon2Test {
         assertEquals("Switch 2 Pro", JoyCon2.name(JoyCon2.PID_PRO2));
         assertEquals("Switch 2 GameCube", JoyCon2.name(JoyCon2.PID_GC2));
         assertEquals(PadKind.Family.SWITCH_PRO, JoyCon2.family(JoyCon2.PID_PRO2));
+        assertEquals(PadKind.Family.SWITCH_PRO, JoyCon2.family(JoyCon2.PID_GC2));
         assertEquals(JoyCon2.LANE_LEFT, JoyCon2.lanes(JoyCon2.PID_JC2_L));
+        assertEquals(JoyCon2.LANE_BOTH, JoyCon2.lanes(JoyCon2.PID_GC2));
     }
 }
