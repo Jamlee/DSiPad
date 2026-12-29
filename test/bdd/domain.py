@@ -383,6 +383,7 @@ class Phone:
             pytest.skip("手机上的 App 起不到前台（顶层页面 %r，焦点里也没有它），换肤同步无从观察"
                         % (self.page() or "读不到"))
         self.home()
+        self._dismiss_leftover_sheet()
         # The accessibility switch is off after every install (a new build clears it) and on this
         # ROM nothing on adb can put it back: ColorOS refuses `settings put secure` with
         # WRITE_SECURE_SETTINGS. An AVD does allow it, so the switch is turned on there — that is
@@ -431,6 +432,19 @@ class Phone:
             return True
         self._start()
         return self.page() == "MainActivity"
+
+    # App sheets a finished or killed run can leave on top of the home card.
+    # The probe file lags the rebuilt card and still reports MainActivity under
+    # one of these, so `home()` never notices the overlay; a fresh dump is the
+    # only read that sees it. BACK closes the sheet without touching any pad.
+    _SHEET_TITLES = ("这对用哪只右手柄", "Which right half")
+
+    def _dismiss_leftover_sheet(self):
+        """Close a sheet the previous run left open, before the next case asserts."""
+        texts = [t for t, _, _ in self._texts(self._dump())]
+        if any(t.startswith(self._SHEET_TITLES) for t in texts):
+            self.back()
+            self._settle(floor=0.3)
 
     def label(self):
         return D.phone_label(self.serial)
