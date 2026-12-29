@@ -42,6 +42,10 @@ ACTION = PKG + ".CMD"
 IDS = {
     "ds4": ("0x054c", "0x09cc"),
     "xbox": ("0x045e", "0x0b12"),
+    "joycon_l": ("0x057e", "0x2006"),
+    "joycon_r": ("0x057e", "0x2007"),
+    "joycon2_l": ("0x057e", "0x2067"),
+    "joycon2_r": ("0x057e", "0x2066"),
 }
 
 LAYOUT = {

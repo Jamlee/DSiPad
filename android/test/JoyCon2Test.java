@@ -107,6 +107,16 @@ class JoyCon2Test {
     }
 
     @Test
+    @DisplayName("侧键、C 键、截图键不进位图")
+    @Description("前置：SL/SR、C、GR/GL、CAPTURE 这些在通用帧里没有对应线位的键。期望：位图零，"
+            + "也不顶替任何面键位。失败说明这些键被塞进了十二格中的某一格，映射页会多一个找不到来源的位。")
+    void sideAndCaptureKeysAreNotBits() {
+        int side = JoyCon2.B_SL_L | JoyCon2.B_SR_L | JoyCon2.B_SL_R | JoyCon2.B_SR_R
+                | JoyCon2.B_C | JoyCon2.B_GR | JoyCon2.B_GL | JoyCon2.B_CAPTURE;
+        assertEquals(0, JoyCon2.bits(side));
+    }
+
+    @Test
     @DisplayName("方向键走 hat，不进位图")
     @Description("前置：上、右两个方向位。期望：hatY=-1、hatX=1、位图为零。"
             + "失败说明方向键被当成面键，菜单里选东西会按成取消。")
@@ -140,6 +150,20 @@ class JoyCon2Test {
         assertEquals(1f, JoyCon2.axis(3300, 2048, 900, 3300), 0.001f);
         assertEquals(-1f, JoyCon2.axis(900, 2048, 900, 3300), 0.001f);
         assertEquals(1f, JoyCon2.axis(4095, 2048, 900, 3300), 0.001f);
+    }
+
+    @Test
+    @DisplayName("竖轴按 Android/evdev 口径取反：上推为负、下推为正")
+    @Description("前置：通用帧左摇杆竖轴原始高值（上）与低值（下），中点 2048、量程 0..4095。"
+            + "期望：上推 ly=-1，下推 ly=+1，与 HID 路径读到的 AXIS_Y 同向。"
+            + "失败说明竖轴没取反，游戏里摇杆上下反了。")
+    void verticalAxisNegatedToAndroidSign() {
+        JoyCon2.Frame up = JoyCon2.common(report(0, 2048, 4095, 2048, 2048),
+                1, JoyCon2.LANE_LEFT, null, null);
+        assertEquals(-1f, up.ly, 0.01f);
+        JoyCon2.Frame down = JoyCon2.common(report(0, 2048, 0, 2048, 2048),
+                1, JoyCon2.LANE_LEFT, null, null);
+        assertEquals(1f, down.ly, 0.01f);
     }
 
     @Test
@@ -239,15 +263,118 @@ class JoyCon2Test {
     }
 
     @Test
-    @DisplayName("只解 0x05 通用帧，型号专用帧拒绝")
-    @Description("前置：0x05 通用帧、0x07/0x08/0x09 型号专用帧以及其它 id。期望：只 0x05 被接受，"
-            + "其余由客户端记日志后丢弃。失败说明型号专用帧被拿去按 0x05 布局解，按键全错位。")
-    void onlyCommonReportAccepted() {
+    @DisplayName("通用帧与三条型号帧都被接受，其余 id 拒绝")
+    @Description("前置：0x05 通用帧、0x07/0x08/0x09 型号专用帧以及其它 id。期望：四条已知帧被接受，"
+            + "其余由客户端记日志后丢弃。失败说明未知帧被拿去按已知布局解，按键全错位。")
+    void knownReportsAccepted() {
         assertTrue(JoyCon2.acceptsReport(JoyCon2.REPORT_COMMON));
-        assertFalse(JoyCon2.acceptsReport(0x07));
-        assertFalse(JoyCon2.acceptsReport(0x08));
-        assertFalse(JoyCon2.acceptsReport(0x09));
+        assertTrue(JoyCon2.acceptsReport(JoyCon2.REPORT_JC2_L));
+        assertTrue(JoyCon2.acceptsReport(JoyCon2.REPORT_JC2_R));
+        assertTrue(JoyCon2.acceptsReport(JoyCon2.REPORT_PRO2));
         assertFalse(JoyCon2.acceptsReport(0x00));
+    }
+
+    /* A model-specific report with the given button bytes; sticks at centre unless overridden. */
+    private static byte[] modelReport(int len, int b2, int b3, int b4) {
+        byte[] r = new byte[len];
+        r[2] = (byte) b2;
+        r[3] = (byte) b3;
+        if (len > 4) r[4] = (byte) b4;
+        put(r, 5, 2048, 2048);
+        return r;
+    }
+
+    @Test
+    @DisplayName("型号帧：左半的左肩、摇杆按下与方向键落位")
+    @Description("前置：JC2(L) 型号帧，左字节 L(0x10)、方向上(0x08)、L3(0x80)。期望：位图 L 与 L3，"
+            + "hatY=-1。失败说明左半型号帧的按键位抄错，肩键或方向键在游戏里错位。")
+    void modelLeftHalfBits() {
+        byte[] r = modelReport(0x08, 0x10 | 0x08 | 0x80, 0x00, 0x00);
+        JoyCon2.Frame f = JoyCon2.model(JoyCon2.PID_JC2_L, r, 0, null, null);
+        assertNotNull(f);
+        assertEquals((1 << 4) | (1 << 8), f.bits);
+        assertEquals(-1, f.hatY);
+        assertEquals(0, f.hatX);
+    }
+
+    @Test
+    @DisplayName("型号帧：右半的南侧键、R、R3 与 HOME")
+    @Description("前置：JC2(R) 型号帧，右字节 B(0x01)、R(0x10)、R3(0x80)，额外字节 HOME(0x01)。"
+            + "期望：位图 B/R/R3，HOME 单独成标志。失败说明右半型号帧面键或 HOME 错位。")
+    void modelRightHalfBits() {
+        byte[] r = modelReport(0x08, 0x01 | 0x10 | 0x80, 0x01, 0x00);
+        JoyCon2.Frame f = JoyCon2.model(JoyCon2.PID_JC2_R, r, 0, null, null);
+        assertNotNull(f);
+        assertEquals((1 << 0) | (1 << 5) | (1 << 9), f.bits);
+        assertTrue(f.home);
+    }
+
+    @Test
+    @DisplayName("型号帧：Pro 2 三字节按键与双路摇杆")
+    @Description("前置：Pro 2 型号帧，右字节 A(0x02)、左字节 MINUS(0x40)、额外字节 HOME(0x01)，"
+            + "左摇杆中点、右摇杆满值。期望：位图 A/MINUS，HOME 标志，左摇杆 0、右摇杆 +1。"
+            + "失败说明 Pro 2 型号帧第二路摇杆偏移或按键字节串位。")
+    void modelProTwoSticks() {
+        byte[] r = modelReport(0x0B, 0x02, 0x40, 0x01);
+        put(r, 8, 4095, 2048);
+        JoyCon2.Frame f = JoyCon2.model(JoyCon2.PID_PRO2, r, 0, null, null);
+        assertNotNull(f);
+        assertEquals((1 << 1) | (1 << 11), f.bits);
+        assertTrue(f.home);
+        assertEquals(0f, f.lx, 0.001f);
+        assertEquals(1f, f.rx, 0.01f);
+    }
+
+    @Test
+    @DisplayName("型号帧太短就拒绝，不猜")
+    @Description("前置：少于该型号最小长度的型号帧。期望：model 返回 null。"
+            + "失败说明短型号帧被当成完整帧读，越界读到相邻内存。")
+    void modelShortReportRejected() {
+        assertNull(JoyCon2.model(JoyCon2.PID_JC2_L, new byte[5], 0, null, null));
+        assertNull(JoyCon2.model(JoyCon2.PID_PRO2, new byte[8], 0, null, null));
+    }
+
+    @Test
+    @DisplayName("GC 握把没有型号帧解码器，输入回落通用特征")
+    @Description("前置：GC2（0x2073）按 Pro2 长度造一条型号帧。期望：model 返回 null（公开参考只把它归 "
+            + "Unknown、不给型号布局），inputUuid 等于通用输入特征，摇杆路数仍为双路。"
+            + "失败说明 GC2 被套上未经资料支持的 Pro2 型号帧偏移。")
+    void gcControllerRidesCommonCharacteristic() {
+        byte[] r = new byte[0x0B];
+        put(r, 5, 2048, 2048);
+        assertNull(JoyCon2.model(JoyCon2.PID_GC2, r, 0, null, null));
+        assertEquals(JoyCon2.UUID_INPUT, JoyCon2.inputUuid(JoyCon2.PID_GC2));
+        assertEquals(JoyCon2.LANE_BOTH, JoyCon2.lanes(JoyCon2.PID_GC2));
+    }
+
+    @Test
+    @DisplayName("GC 手柄通用帧：面键、肩键、方向键与双路摇杆对齐公开布局")
+    @Description("前置：GC2（0x2073）通用帧，同时按 B/A/X/Y、R/ZR、L/ZL，方向上+右，C 位也置上。"
+            + "期望：十二格面键与肩键全亮，hat 上+右，双路摇杆各读各的；C 位不占线位。"
+            + "失败说明通用帧按键位或第二路摇杆偏移与公开参考（SDL switch2 驱动、switch2-controllers BLE 客户端）不符。")
+    void gcCommonFrameLayout() {
+        int b = JoyCon2.B_B | JoyCon2.B_A | JoyCon2.B_X | JoyCon2.B_Y
+                | JoyCon2.B_R | JoyCon2.B_ZR | JoyCon2.B_L | JoyCon2.B_ZL
+                | JoyCon2.B_UP | JoyCon2.B_RIGHT | JoyCon2.B_C;
+        JoyCon2.Frame f = JoyCon2.common(report(b, 4095, 2048, 0, 2048),
+                1, JoyCon2.lanes(JoyCon2.PID_GC2), null, null);
+        assertEquals(0xff, f.bits, "C 位与未列的键不得混进十二格");
+        assertEquals(-1, f.hatY);
+        assertEquals(1, f.hatX);
+        assertEquals(1f, f.lx, 0.01f);
+        assertEquals(-1f, f.rx, 0.01f);
+        assertFalse(f.home);
+    }
+
+    @Test
+    @DisplayName("型号特征 UUID 按产品号取")
+    @Description("前置：三个型号产品号。期望：各自映射到对应型号特征，其余回落通用特征。"
+            + "失败说明订阅了错误特征，型号帧一条都收不到。")
+    void modelInputUuidByPid() {
+        assertEquals(JoyCon2.UUID_INPUT_JC2_L, JoyCon2.inputUuid(JoyCon2.PID_JC2_L));
+        assertEquals(JoyCon2.UUID_INPUT_JC2_R, JoyCon2.inputUuid(JoyCon2.PID_JC2_R));
+        assertEquals(JoyCon2.UUID_INPUT_PRO2, JoyCon2.inputUuid(JoyCon2.PID_PRO2));
+        assertEquals(JoyCon2.UUID_INPUT, JoyCon2.inputUuid(JoyCon2.PID_GC2));
     }
 
     @Test

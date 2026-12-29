@@ -1583,7 +1583,14 @@ def phone_no_virtual(phone):
 # as it classifies a Bluetooth one. The bench only exists on an AVD (it needs root); elsewhere the
 # step skips with that reason rather than pretending the product has no hot-plug path.
 
-BENCH_MODEL = {"ds4": "ds4", "xbox": "xbox"}
+BENCH_MODEL = {
+    "ds4": "ds4",
+    "xbox": "xbox",
+    "joycon_l": "joycon_l",
+    "joycon_r": "joycon_r",
+    "joycon2_l": "joycon2_l",
+    "joycon2_r": "joycon2_r",
+}
 
 
 @given("手柄 bench 已就绪", target_fixture="bench")
@@ -1640,7 +1647,7 @@ def _refocus(phone):
 
 def _bench_attach(phone, bench, n, kind):
     if kind not in BENCH_MODEL:
-        pytest.fail("bench 只认 ds4 / xbox 两种手柄，收到 %r" % kind)
+        pytest.fail("bench 只认 %s 几种手柄，收到 %r" % (", ".join(BENCH_MODEL), kind))
     bench.send("attach %d %s" % (n, kind))
     bench.open_slots[n] = kind
     _refocus(phone)
@@ -1704,6 +1711,16 @@ def _phys_cards(phone):
     return [t for t, _, _ in phone.screen()].count("实体手柄")
 
 
+# A spare right half renders as a quiet second line, not a drawn physical pad. The label follows
+# the app's language, so either wording counts here.
+_RIGHT_HALF_LABELS = ("右半 · 等左手柄", "Right half only")
+
+
+def _right_half_rows(phone):
+    texts = [t for t, _, _ in phone.screen()]
+    return sum(texts.count(label) for label in _RIGHT_HALF_LABELS)
+
+
 @then("首页上出现一只实体手柄的卡片")
 @then("首页上又出现实体手柄的卡片")
 def phone_shows_phys_card(phone):
@@ -1749,6 +1766,87 @@ def phone_counts_phys(phone, count):
 @then("首页上只有一只实体手柄的卡片")
 def phone_counts_one_phys(phone):
     phone_counts_phys(phone, "一")
+
+
+@then("首页上出现一张合并的 Joy-Con 整只卡")
+def phone_shows_merged_pair(phone):
+    if not phone.wait("Joy-Con (L+R)", timeout=10):
+        pytest.fail("左右半柄插上后没合成整只卡：现在有 %r"
+                    % [t for t, _, _ in phone.screen()])
+
+
+@then("首页上出现右半备用行")
+def phone_shows_right_half(phone):
+    if not phone.wait(*_RIGHT_HALF_LABELS, timeout=10):
+        pytest.fail("右半半柄没有出现为备用行：现在有 %r"
+                    % [t for t, _, _ in phone.screen()])
+
+
+@then("首页上没有右半备用行")
+def phone_hides_right_half(phone):
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        if _right_half_rows(phone) == 0:
+            return
+        time.sleep(0.4)
+    pytest.fail("屏上还挂着右半备用行：现在有 %r"
+                % [t for t, _, _ in phone.screen()])
+
+
+def _dump_texts(phone):
+    """Fresh uiautomator hierarchy, as (text, x, y). The probe snapshot can lag the rebuilt card
+    after a bench attach, so a tap read off it can miss the button by its y; the dump reflects the
+    current layout."""
+    return phone._texts(phone._dump())
+
+
+@then("成对卡片上有「选右」按钮")
+def phone_shows_pick_right(phone):
+    if not phone.wait("选右", "Right", timeout=10):
+        pytest.fail("成对卡片上没有「选右」按钮：现在有 %r"
+                    % [t for t, _, _ in phone.screen()])
+
+
+@when("点开「选右」")
+def phone_opens_pick_right(phone):
+    deadline = time.time() + 10
+    opened = False
+    while time.time() < deadline:
+        row = next(((x, y) for t, x, y in _dump_texts(phone)
+                    if t.startswith("选右") or t.startswith("Right")), None)
+        if row:
+            phone.tap_xy(*row, settle=0.8)
+        time.sleep(0.6)
+        texts = [t for t, _, _ in _dump_texts(phone)]
+        if any(t.startswith("这对用哪只右手柄") or t.startswith("Which right half")
+               for t in texts):
+            opened = True
+            break
+        time.sleep(0.4)
+    if not opened:
+        pytest.fail("点「选右」后弹层没打开：现在有 %r"
+                    % [t for t, _, _ in _dump_texts(phone)])
+
+
+@then("弹层标题是「这对用哪只右手柄」")
+def phone_shows_right_sheet(phone):
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        texts = [t for t, _, _ in _dump_texts(phone)]
+        if any(t.startswith("这对用哪只右手柄") or t.startswith("Which right half")
+               for t in texts):
+            return
+        time.sleep(0.5)
+    pytest.fail("选右弹层没打开：现在有 %r"
+                % [t for t, _, _ in _dump_texts(phone)])
+
+
+@then("弹层里有「清空，回到没选过」")
+def phone_shows_clear_right(phone):
+    texts = [t for t, _, _ in _dump_texts(phone)]
+    if not any(t.startswith("清空，回到没选过") or t.startswith("Clear the pick")
+               for t in texts):
+        pytest.fail("选右弹层里没有清空行：现在有 %r" % texts)
 
 
 @then(parsers.parse("这只手柄占着 {port}"))

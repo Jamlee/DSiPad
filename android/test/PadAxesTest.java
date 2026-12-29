@@ -131,6 +131,20 @@ class PadAxesTest {
     }
 
     @Test
+    @DisplayName("Joy-Con L 报在 Z/RZ 上也能挪到左半")
+    @Description("前置：左 Joy-Con 的单摇杆被内核报成 Z/RZ。期望：lx/ly 仍然有线，rx/ry 为 NONE。"
+            + "失败说明这种内核上左半只手柄完全不动。")
+    void joyconLeftOnRightAxes() {
+        PadShape s = PadShape.of("Joy-Con (L)", 0x057e, 0x2006, PadShape.SRC_JOYSTICK);
+        s.axisZ = s.axisRz = true;
+        int[] p = PadAxes.plan(PadKind.Family.JOYCON_L, s);
+        assertEquals(PadAxes.Z, p[PadAxes.LX]);
+        assertEquals(PadAxes.RZ, p[PadAxes.LY]);
+        assertEquals(PadAxes.NONE, p[PadAxes.RX_C]);
+        assertEquals(PadAxes.NONE, p[PadAxes.RY_C]);
+    }
+
+    @Test
     @DisplayName("没有 kl 的通用手柄：右摇杆在 RX/RY")
     @Description("前置：一支布局没被改名的 HID 手柄，只报 X/Y 与 RX/RY。期望：rx/ry 取 RX/RY。"
             + "失败说明没列过表的手柄右摇杆读的是 Z/RZ，动了没反应。")

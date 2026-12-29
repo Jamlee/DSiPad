@@ -52,6 +52,16 @@ class PadKindTest {
     }
 
     @Test
+    @DisplayName("触控板不算手柄：DS4/DS5 触摸板是独立设备")
+    @Description("前置：source 含 TOUCHPAD，且有 X/Y 轴。期望：不收。"
+            + "失败说明把手触摸板被当成第二支手柄，占掉一个玩家位号。")
+    void touchpadRejected() {
+        PadShape s = pad("Touchpad", 0, 0);
+        s.sources = PadShape.SRC_GAMEPAD | PadShape.SRC_TOUCHPAD;
+        assertFalse(PadKind.admits(s));
+    }
+
+    @Test
     @DisplayName("只有一根摇杆的手柄也认（单只 Joy-Con）")
     @Description("前置：Joy-Con (L)，只有 X/Y 一根摇杆，没有右摇杆轴。期望：收，家族判成 JOYCON_L。"
             + "失败说明单只 Joy-Con 整类不出现，插上也永远没有卡片。")
@@ -167,6 +177,17 @@ class PadKindTest {
         assertEquals(PadKind.Family.DS4, PadKind.family(pad("Gamepad", 0x054c, 0x05c4)));
         assertEquals(PadKind.Family.DS4, PadKind.family(pad("Gamepad", 0x054c, 0x09cc)));
         assertEquals(PadKind.Family.DS4, PadKind.family(pad("Gamepad", 0x054c, 0x0ba0)));
+    }
+
+    @Test
+    @DisplayName("充电握把、dualshock 名字、Sony 未知 pid 的兜底")
+    @Description("前置：握把产品号 0x200e 归 Switch Pro；名字含 dualshock 归 DS4；Sony 厂商但产品号不在表内"
+            + "也兜底 DS4。期望：三者都不掉进 OTHER。失败说明握把里的一对半机被当成陌生整只，"
+            + "或新出的 Sony 手柄拿不到 DS4 轴表。")
+    void gripDualshockAndUnknownSonyFallback() {
+        assertEquals(PadKind.Family.SWITCH_PRO, PadKind.family(pad("Pro Controller", 0x057e, 0x200e)));
+        assertEquals(PadKind.Family.DS4, PadKind.family(pad("DualShock 4 Controller", 0, 0)));
+        assertEquals(PadKind.Family.DS4, PadKind.family(pad("Gamepad", 0x054c, 0x0001)));
     }
 
     @Test
