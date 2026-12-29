@@ -155,6 +155,11 @@ class PadProfileTest {
         assertEquals(0x2067, PadProfile.Kind.JOYCON2_L.product);
         assertEquals(0x2066, PadProfile.Kind.JOYCON2_R.product);
         assertEquals(0x2069, PadProfile.Kind.SWITCH2_PRO.product);
+        /* Nintendo first generation, matched against PadKind's byId table. */
+        assertEquals(0x057e, PadProfile.Kind.JOYCON_L.vendor);
+        assertEquals(0x2006, PadProfile.Kind.JOYCON_L.product);
+        assertEquals(0x2007, PadProfile.Kind.JOYCON_R.product);
+        assertEquals(0x2009, PadProfile.Kind.SWITCH_PRO.product);
     }
 
     @Test

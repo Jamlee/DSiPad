@@ -42,6 +42,21 @@ class PadAxesTest {
     }
 
     @Test
+    @DisplayName("DualSense：右摇杆 Z/RZ，扳机 LTRIGGER/RTRIGGER，通道与 DS4 相同")
+    @Description("前置：按 Vendor_054c_Product_0ce6.kl 报轴的 DS5。期望：rx/ry 取 Z/RZ，"
+            + "l2/r2 取 LTRIGGER/RTRIGGER。失败说明 DS5 被读错家族通道，右摇杆或扳机不动。")
+    void ds5Axes() {
+        PadShape s = PadShape.of("DualSense Wireless Controller", 0x054c, 0x0ce6, PadShape.SRC_GAMEPAD);
+        s.axisX = s.axisY = s.axisZ = s.axisRz = true;
+        s.lTrigger = s.rTrigger = true;
+        int[] p = PadAxes.plan(PadKind.Family.DS5, s);
+        assertEquals(PadAxes.Z, p[PadAxes.RX_C]);
+        assertEquals(PadAxes.RZ, p[PadAxes.RY_C]);
+        assertEquals(PadAxes.LT, p[PadAxes.L2]);
+        assertEquals(PadAxes.RT, p[PadAxes.R2]);
+    }
+
+    @Test
     @DisplayName("Xbox：布局把内核 RX/RY 改名成 Z/RZ，读法与 DS4 相同")
     @Description("前置：一支按 Vendor_045e_Product_0b12.kl 报轴的 Xbox 手柄。期望：与 DS4 同一张分配。"
             + "失败说明代码按 Linux 惯例去读 RX/RY，而 Android 不报这根轴，右摇杆恒为 0。")

@@ -150,6 +150,35 @@ class PadKindTest {
     }
 
     @Test
+    @DisplayName("标签：半只带上左右，整只原样")
+    @Description("前置：L/R 家族与一个整只家族。期望：半只在名字后加 (L)/(R)，整只原样。"
+            + "失败说明卡片上分不清哪只是左半，一对两只点到错的那只上。")
+    void labelKeepsTheHalf() {
+        assertEquals("Joy-Con (L)", PadKind.label(PadKind.Family.JOYCON_L, "Joy-Con"));
+        assertEquals("Joy-Con (R)", PadKind.label(PadKind.Family.JOYCON_R, "Joy-Con"));
+        assertEquals("Pro Controller", PadKind.label(PadKind.Family.SWITCH_PRO, "Pro Controller"));
+    }
+
+    @Test
+    @DisplayName("DS4 的 USB、蓝牙、二代三个产品号都归 DS4")
+    @Description("前置：0x05c4（USB）、0x09cc（蓝牙）、0x0ba0（二代 V2），厂商 0x054c。期望：都是 DS4。"
+            + "失败说明某一代 DS4 掉进 OTHER，扳机和摇杆拿不到 PS4 的轴表。")
+    void ds4PidsAreDualshock() {
+        assertEquals(PadKind.Family.DS4, PadKind.family(pad("Gamepad", 0x054c, 0x05c4)));
+        assertEquals(PadKind.Family.DS4, PadKind.family(pad("Gamepad", 0x054c, 0x09cc)));
+        assertEquals(PadKind.Family.DS4, PadKind.family(pad("Gamepad", 0x054c, 0x0ba0)));
+    }
+
+    @Test
+    @DisplayName("英文 Left/Right 写法也认得左右")
+    @Description("前置：名字 \"Joy-Con Left\" 与 \"Joy-Con Right\"，厂商号为 0。期望：分别 L/R。"
+            + "失败说明换了措辞的半只手柄被当成整只，两只合不成一对。")
+    void englishLeftRightNames() {
+        assertEquals(PadKind.Family.JOYCON_L, PadKind.family(pad("Joy-Con Left", 0, 0)));
+        assertEquals(PadKind.Family.JOYCON_R, PadKind.family(pad("Joy-Con Right", 0, 0)));
+    }
+
+    @Test
     @DisplayName("摇杆判定看 X 轴范围，不看名字")
     @Description("前置：X 轴 -1..1（摇杆）与 0..1（部分触发杆）两种。期望：前者收、后者也收；"
             + "1 以上（像素）不收。失败说明「是不是摇杆」的判据又回到设备名上。")
@@ -160,5 +189,30 @@ class PadKindTest {
         pixel.xMin = 0f;
         pixel.xMax = 2340f;
         assertFalse(PadKind.analogStick(pixel));
+    }
+
+    @Test
+    @DisplayName("simpad 的十二个型号 id 都认出对应家族")
+    @Description("前置：android/simpad 造的十二只假手柄各自的厂商/产品号，对照 PadKind.byId 的家族表。"
+            + "期望：十二组全部落到预期家族，没有掉进 OTHER。失败说明台架型号改了 id 而识别表没跟上，"
+            + "simpad 跑通的路径在真机上认不出这只手柄。")
+    void simpadModelIdsResolveToTheirFamily() {
+        expectFamily(0x054c, 0x09cc, PadKind.Family.DS4);
+        expectFamily(0x054c, 0x0ce6, PadKind.Family.DS5);
+        expectFamily(0x054c, 0x0df2, PadKind.Family.DS5);
+        expectFamily(0x045e, 0x0b12, PadKind.Family.XBOX);
+        expectFamily(0x045e, 0x02d1, PadKind.Family.XBOX);
+        expectFamily(0x045e, 0x0b00, PadKind.Family.XBOX);
+        expectFamily(0x057e, 0x2009, PadKind.Family.SWITCH_PRO);
+        expectFamily(0x057e, 0x2069, PadKind.Family.SWITCH_PRO);
+        expectFamily(0x057e, 0x2006, PadKind.Family.JOYCON_L);
+        expectFamily(0x057e, 0x2067, PadKind.Family.JOYCON_L);
+        expectFamily(0x057e, 0x2007, PadKind.Family.JOYCON_R);
+        expectFamily(0x057e, 0x2066, PadKind.Family.JOYCON_R);
+    }
+
+    private static void expectFamily(int vendor, int product, PadKind.Family family) {
+        assertEquals(family, PadKind.family(pad("Gamepad", vendor, product)),
+                "0x" + Integer.toHexString(vendor) + ":" + Integer.toHexString(product));
     }
 }

@@ -541,4 +541,56 @@ public class CfgTest {
         cfg.setOffId("aa", null, false);
         assertFalse(cfg.isOffId("aa", null));
     }
+
+    @Test
+    @DisplayName("选右按左半记：两只左半各记各的右半，互不串")
+    @Description("前置：空设置，两只左半 leftA/leftB。期望：记完 leftA 的右半，leftB 读回空，"
+            + "空 key 也返回空。失败说明选右记成了按位号或全局，重连后配到别人的右半上。")
+    void rightHalfChoiceIsPerLeftHalf() {
+        assertEquals("", cfg.rightHalf("leftA"), "没选过的左半默认空");
+        cfg.setRightHalf("leftA", "rightA");
+        assertEquals("rightA", cfg.rightHalf("leftA"));
+        assertEquals("", cfg.rightHalf("leftB"), "另一只左半不该带上 leftA 的选择");
+        assertEquals("", cfg.rightHalf(null), "null key 返回空");
+        assertEquals("", cfg.rightHalf(""), "空 key 返回空");
+    }
+
+    @Test
+    @DisplayName("清空选右：把记的右半删掉，只清这一只")
+    @Description("前置：leftA 已记 rightA，leftB 已记 rightB。期望：setRightHalf(leftA,\"\") 后"
+            + "leftA 读回空，leftB 的选择还在。失败说明清空把别的左半的选择也删了，"
+            + "或者只删了一条显示名、键还留着，下一拍又配回同一只。")
+    void clearingRightHalfRemovesOnlyThatChoice() {
+        cfg.setRightHalf("leftA", "rightA");
+        cfg.setRightHalf("leftB", "rightB");
+        cfg.setRightHalf("leftA", "");
+        assertEquals("", cfg.rightHalf("leftA"));
+        assertEquals("rightB", cfg.rightHalf("leftB"), "另一只左半的选择不能被连带清掉");
+    }
+
+    @Test
+    @DisplayName("清空配对标记：记下哪只左半不再自动配，按左半隔离")
+    @Description("前置：空设置。期望：noPair 默认假；setNoPair(leftA,true) 读回真，leftB 仍假；"
+            + "再设回假。失败说明清空配对的标记串到别的左半，或标记没存住，下一拍自动配回同一只。")
+    void noPairFlagIsPerLeftHalf() {
+        assertFalse(cfg.noPair("leftA"), "默认不记清空");
+        cfg.setNoPair("leftA", true);
+        assertTrue(cfg.noPair("leftA"));
+        assertFalse(cfg.noPair("leftB"), "标记按左半存，不该串到另一只");
+        cfg.setNoPair("leftA", false);
+        assertFalse(cfg.noPair("leftA"));
+    }
+
+    @Test
+    @DisplayName("空 key 写选右与清空标记：不落盘、不抛")
+    @Description("前置：空设置。期望：setRightHalf 与 setNoPair 传 null/空串时不写任何键，"
+            + "读回默认值。失败说明空 key 拼出前缀键名，把设置写坏。")
+    void emptyKeyPairWritesNothing() {
+        cfg.setRightHalf(null, "rightA");
+        cfg.setRightHalf("", "rightA");
+        cfg.setNoPair(null, true);
+        cfg.setNoPair("", true);
+        assertEquals("", cfg.rightHalf(""));
+        assertFalse(cfg.noPair(""));
+    }
 }

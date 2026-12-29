@@ -182,6 +182,55 @@ class JoyCon2Test {
     }
 
     @Test
+    @DisplayName("Pro 2 两路摇杆各读各的")
+    @Description("前置：一帧里左摇杆满值、右摇杆反向满值。期望：左 +1，右 -1，两路不串。"
+            + "失败说明第二路的偏移抄错，Pro 2 的右摇杆会跟着左摇杆走。")
+    void proTwoReadsBothSticks() {
+        JoyCon2.Frame f = JoyCon2.common(report(0, 4095, 2048, 0, 2048),
+                1, JoyCon2.lanes(JoyCon2.PID_PRO2), null, null);
+        assertEquals(1f, f.lx, 0.01f);
+        assertEquals(-1f, f.rx, 0.01f);
+        assertEquals(0f, f.ly, 0.001f);
+    }
+
+    @Test
+    @DisplayName("右摇杆用自己那组校准")
+    @Description("前置：右摇杆校准中心 3000，原始读数也是 3000。期望：读出 0。"
+            + "失败说明第二路借用了左摇杆的校准，Pro 2 松手会一直往一边偏。")
+    void rightLaneUsesItsOwnCalibration() {
+        JoyCon2.Cal c2 = JoyCon2.Cal.plain();
+        c2.centerX = 3000;
+        JoyCon2.Frame f = JoyCon2.common(report(0, 2048, 2048, 3000, 2048),
+                1, JoyCon2.LANE_BOTH, JoyCon2.Cal.plain(), c2);
+        assertEquals(0f, f.rx, 0.001f);
+    }
+
+    @Test
+    @DisplayName("功能请求帧是九字节，信封同一层")
+    @Description("前置：序号 3，子命令「开启上报」。期望：九字节逐字节对得上。"
+            + "失败说明开启上报的请求写错，手柄一条输入都不发，界面停在空白。")
+    void featureFrameBytes() {
+        assertArrayEquals(new byte[]{0x03, (byte) 0x91, 0x01, 0x0c, 0x00, 0x01, 0x00, 0x00, 0x02},
+                JoyCon2.feature(3, JoyCon2.SUB_MLX_INIT));
+    }
+
+    @Test
+    @DisplayName("校准块不够九字节就拒绝")
+    @Description("前置：只有七字节的校准应答。期望：parse 返回 null。"
+            + "失败说明短应答被当成完整校准，最大值读到相邻内存的内容。")
+    void shortCalibrationRejected() {
+        assertNull(JoyCon2.Cal.parse(new byte[7], 0));
+    }
+
+    @Test
+    @DisplayName("满量程塌成一点时给 0，不除零")
+    @Description("前置：中心与最大相等。期望：0。"
+            + "失败说明校准写坏时摇杆输出 NaN，整帧被判成无效，卡片一直不动。")
+    void flatSpanNeverDivides() {
+        assertEquals(0f, JoyCon2.axis(2048, 2048, 0, 2048), 0.0001f);
+    }
+
+    @Test
     @DisplayName("上报太短就拒绝，不猜")
     @Description("前置：只有八字节的报文。期望：返回 null。"
             + "失败说明短包被当成完整帧读，越界或读到垃圾，摇杆乱跳。")
@@ -220,6 +269,24 @@ class JoyCon2Test {
     }
 
     @Test
+    @DisplayName("产品号从公司块里取，不从块首两个字节取")
+    @Description("前置：Nintendo 公司 id 0x0553 的一段数据，前两字节是 0x2067。"
+            + "期望：得到 0x2067。失败说明扫描把公司 id 当成产品号，任何二代手柄都扫不出来。")
+    void productComesFromThePayloadNotTheCompanyId() {
+        assertEquals(JoyCon2.PID_JC2_L, JoyCon2.pidOf(JoyCon2.COMPANY,
+                new byte[]{0x67, 0x20, 0x01, 0x00}));
+    }
+
+    @Test
+    @DisplayName("别的厂商的数据直接丢掉")
+    @Description("前置：公司 id 不是 Nintendo。期望：0。"
+            + "失败说明别家设备的广播被当成手柄，列表里会冒出不存在的手柄。")
+    void otherCompanyIsIgnored() {
+        assertEquals(0, JoyCon2.pidOf(0x004c, new byte[]{0x67, 0x20}));
+        assertEquals(0, JoyCon2.pidOf(JoyCon2.COMPANY, new byte[]{0x67}));
+    }
+
+    @Test
     @DisplayName("产品号决定名字、家族与摇杆路数")
     @Description("前置：三个二代产品号。期望：名字对得上，两半各归 Joy-Con 家族，Pro 是双路。"
             + "失败说明二代手柄在卡片上没有名字，或者半只手柄被当成整只。")
@@ -229,5 +296,51 @@ class JoyCon2Test {
         assertEquals(PadKind.Family.JOYCON_R, JoyCon2.family(JoyCon2.PID_JC2_R));
         assertEquals(JoyCon2.LANE_BOTH, JoyCon2.lanes(JoyCon2.PID_PRO2));
         assertNull(JoyCon2.name(0x1234));
+    }
+
+    @Test
+    @DisplayName("左手柄那一路写进左摇杆")
+    @Description("前置：Joy-Con 2 (L) 的一帧，单路摇杆满值。期望：左摇杆有值，右摇杆为零。"
+            + "失败说明左半的摇杆跑到右路，两只半只同时接上时互相打架。")
+    void leftHalfWritesLeftStick() {
+        JoyCon2.Frame f = JoyCon2.common(report(0, 4095, 2048, 2048, 2048),
+                1, JoyCon2.lanes(JoyCon2.PID_JC2_L), null, null);
+        assertEquals(1f, f.lx, 0.01f);
+        assertEquals(0f, f.rx, 0.001f);
+    }
+
+    @Test
+    @DisplayName("方向键左与下落到 hat 的对应方向")
+    @Description("前置：左、下两个方向位。期望：hatX=-1、hatY=1、位图为零。"
+            + "失败说明方向键左右或上下方向判反，菜单里选左变成选右。")
+    void dpadLeftAndDown() {
+        JoyCon2.Frame f = JoyCon2.common(report(JoyCon2.B_LEFT | JoyCon2.B_DOWN,
+                2048, 2048, 2048, 2048), 1, JoyCon2.LANE_BOTH, null, null);
+        assertEquals(-1, f.hatX);
+        assertEquals(1, f.hatY);
+        assertEquals(0, f.bits);
+    }
+
+    @Test
+    @DisplayName("应答缺失或过短一律不认")
+    @Description("前置：null 应答、单字节应答、长度不够取数据的应答。期望：replyOk 为 false、"
+            + "replyData 为 null。失败说明错位短包被当成本次应答，校准读到相邻内存。")
+    void replyRejectsMissing() {
+        assertFalse(JoyCon2.replyOk(null, 1));
+        assertFalse(JoyCon2.replyOk(new byte[1], 1));
+        assertNull(JoyCon2.replyData(null, JoyCon2.SPI_CAL1_USER, 11));
+        assertNull(JoyCon2.replyData(new byte[10], JoyCon2.SPI_CAL1_USER, 11));
+    }
+
+    @Test
+    @DisplayName("其余产品号的名字、家族与路数")
+    @Description("前置：右半、Pro 2、GameCube 适配握把三个产品号。期望：名字与家族对得上，"
+            + "左半单路。失败说明这些型号在列表上无名或落错家族。")
+    void remainingProductIds() {
+        assertEquals("Joy-Con 2 (R)", JoyCon2.name(JoyCon2.PID_JC2_R));
+        assertEquals("Switch 2 Pro", JoyCon2.name(JoyCon2.PID_PRO2));
+        assertEquals("Switch 2 GameCube", JoyCon2.name(JoyCon2.PID_GC2));
+        assertEquals(PadKind.Family.SWITCH_PRO, JoyCon2.family(JoyCon2.PID_PRO2));
+        assertEquals(JoyCon2.LANE_LEFT, JoyCon2.lanes(JoyCon2.PID_JC2_L));
     }
 }
