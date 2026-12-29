@@ -28,6 +28,9 @@ dist/
 # local-only agent notes: real addresses, passwords, drive letters, machine paths
 AGENTS.local.md
 
+# editor local config: machine paths such as the per-machine cmake source directory
+.vscode/
+
 .pytest_cache/
 
 # the dependencies live in test/requirements.txt; `uv` builds this from them
