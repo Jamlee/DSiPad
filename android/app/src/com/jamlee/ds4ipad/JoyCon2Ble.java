@@ -14,6 +14,8 @@ import android.os.Looper;
 import com.jamlee.ds4ipad.core.JoyCon2;
 import com.jamlee.ds4ipad.core.PadKind;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -40,6 +42,7 @@ public final class JoyCon2Ble {
     private static final UUID U_CMD = UUID.fromString(JoyCon2.UUID_CMD);
     private static final UUID U_RESP = UUID.fromString(JoyCon2.UUID_RESP);
     private static final UUID U_CCCD = UUID.fromString(JoyCon2.UUID_CCCD);
+    private final UUID uModel;
 
     /* what the outstanding memory read is for */
     private static final int WANT_NONE = 0;
@@ -59,13 +62,14 @@ public final class JoyCon2Ble {
     private final String name;
 
     private BluetoothGatt gatt;
-    private BluetoothGattCharacteristic cmd, resp, input;
+    private BluetoothGattCharacteristic cmd, resp, input, inputModel;
+    private final List<BluetoothGattCharacteristic> pendingListen = new ArrayList<>();
+    private int listenStep = 0;
     private HardwarePad.Slot slot;
 
     private int seq = 0;
     private int want = WANT_NONE;
     private JoyCon2.Cal cal1, cal2;
-    private boolean subscribed;
     private boolean homeWas;
     private boolean sawReport;
     private boolean sawUnknown;
@@ -76,6 +80,7 @@ public final class JoyCon2Ble {
         this.bus = PadBus.get();
         this.dev = dev;
         this.pid = pid;
+        this.uModel = UUID.fromString(JoyCon2.inputUuid(pid));
         this.name = JoyCon2.name(pid);
         this.key = "ble:" + dev.getAddress();
         this.status = status;
@@ -146,12 +151,20 @@ public final class JoyCon2Ble {
             }
             cmd = charOf(g, U_CMD);
             resp = charOf(g, U_RESP);
-            input = charOf(g, U_INPUT);
-            if (cmd == null || resp == null || input == null) {
+            if (cmd == null || resp == null) {
                 say(L.s("这不是二代手柄，或者资料对不上", "Not a second-generation pad"));
                 return;
             }
-            listen(g, resp);
+            input = charOf(g, U_INPUT);
+            inputModel = uModel.equals(U_INPUT) ? input : charOf(g, uModel);
+            pendingListen.add(resp);
+            if (input != null) pendingListen.add(input);
+            if (inputModel != null && inputModel != input) pendingListen.add(inputModel);
+            if (pendingListen.size() == 1) {
+                say(L.s("这不是二代手柄，或者资料对不上", "Not a second-generation pad"));
+                return;
+            }
+            listen(g, pendingListen.get(0));
         }
 
         @Override
@@ -160,11 +173,11 @@ public final class JoyCon2Ble {
                 say(L.s("通知开关没写进去", "Subscribe failed") + " (" + st + ")");
                 return;
             }
-            /* Two subscriptions go in one at a time: the stack allows one outstanding operation, so
-               the input subscription waits for the acknowledgement one to finish. */
-            if (input != null && !subscribed) {
-                subscribed = true;
-                listen(g, input);
+            /* Subscriptions go in one at a time: the stack allows one outstanding operation, so each
+               next characteristic waits for the acknowledgement of the previous one. */
+            listenStep++;
+            if (listenStep < pendingListen.size()) {
+                listen(g, pendingListen.get(listenStep));
                 return;
             }
             begin();
@@ -183,9 +196,12 @@ public final class JoyCon2Ble {
             if (v == null || v.length == 0) return;
             /* Compare the uuid, not the instance: a stack is free to hand back a fresh object, and
                then an identity test would silently route every report past the decoder. */
-            if (U_RESP.equals(c.getUuid())) {
+            UUID u = c.getUuid();
+            if (U_RESP.equals(u)) {
                 onReply(v);
-            } else if (U_INPUT.equals(c.getUuid())) {
+            } else if (!uModel.equals(U_INPUT) && uModel.equals(u)) {
+                onModel(v);
+            } else {
                 onReport(v);
             }
         }
@@ -310,25 +326,30 @@ public final class JoyCon2Ble {
 
     private void onReport(byte[] v) {
         int id = v[0] & 0xff;
-        /* 0x05 is the common report; the per-model ones (0x07/0x08/0x09) put the buttons in
-           different bytes and are not decoded yet. Logged once so the first real pad tells us
-           which one it actually sends. */
+        /* The common report carries its id as the first byte; model frames arrive on their own
+           characteristic and are handled by onModel. */
         if (!JoyCon2.acceptsReport(id)) {
-            if (!sawUnknown) {
-                sawUnknown = true;
-                say(L.s("收到未知上报 0x", "Unknown report 0x") + Integer.toHexString(id)
-                        + " " + hex(v, 24));
-            }
+            unknown(v, Integer.toHexString(id));
             return;
         }
         JoyCon2.Frame f = JoyCon2.common(v, 1, JoyCon2.lanes(pid), cal1, cal2);
         if (f == null) {
-            if (!sawUnknown) {
-                sawUnknown = true;
-                say(L.s("上报太短 ", "Report too short ") + v.length + " " + hex(v, 24));
-            }
+            unknown(v, "short " + v.length);
             return;
         }
+        dispatch(f);
+    }
+
+    private void onModel(byte[] v) {
+        JoyCon2.Frame f = JoyCon2.model(pid, v, 0, cal1, cal2);
+        if (f == null) {
+            unknown(v, "short " + v.length);
+            return;
+        }
+        dispatch(f);
+    }
+
+    private void dispatch(JoyCon2.Frame f) {
         if (!sawReport) {
             sawReport = true;
             say(L.s("开始接收按键", "Receiving input"));
@@ -339,6 +360,13 @@ public final class JoyCon2Ble {
            toggle the iPad's chooser sixty times a second. */
         if (f.home && !homeWas) bus.sendMode();
         homeWas = f.home;
+    }
+
+    private void unknown(byte[] v, String what) {
+        if (!sawUnknown) {
+            sawUnknown = true;
+            say(L.s("收到未知上报 ", "Unknown report ") + what + " " + hex(v, 24));
+        }
     }
 
     private static String hex(byte[] v, int n) {

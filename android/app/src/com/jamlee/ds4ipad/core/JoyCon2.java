@@ -8,11 +8,14 @@ package com.jamlee.ds4ipad.core;
  * InputManager never sees them. This class is the pure half of the alternative: bytes in, one
  * {@link Frame} out, plus the command frames needed to ask the pad for its calibration.
  *
- * <p>The layout is the one published by the {@code joy2-protocol} crate and the
- * {@code switch2-controllers} client. It has not been seen on a real pad in this project yet, so
- * {@link #common} refuses a short report instead of guessing, and the GATT client logs the raw
- * bytes next to every frame it rejects. A wrong guess here then shows up as one log line, not as
- * a pad that silently does nothing.
+ * <p>The layouts are the ones published by the {@code joy2-protocol} crate and the
+ * {@code switch2-controllers} BLE client; the packed common report's button word and 12-bit stick
+ * offsets also match the SDL {@code SDL_hidapi_switch2} driver in report-format-5. None of this
+ * has been seen on a real pad in this project yet. {@link #common} and {@link #model} return null
+ * on a short report instead of guessing, and the GATT client logs the raw bytes next to every
+ * frame it rejects. A wrong guess here then shows up as one log line, not as a pad that silently
+ * does nothing. The GC controller's C button and analog shoulder bytes have no wire destination
+ * here, and its model-specific report (if any) is not decoded.
  */
 public final class JoyCon2 {
 
@@ -31,6 +34,18 @@ public final class JoyCon2 {
 
     /** Packed input report, all second-generation pads. */
     public static final String UUID_INPUT = "ab7de9be-89fe-49ad-828f-118f09df7fd2";
+
+    /* ---- model-specific input notification characteristics ----
+     * These are separate GATT characteristics, not report ids on the common one. The byte
+     * layout below follows the joy2-protocol crate (upstream marks buttons and 12-bit sticks
+     * hardware-verified); this app has not yet run it against a real pad, so a mismatch here
+     * still shows up as a missing or swapped button, not as a crash. */
+    /** Joy-Con 2 (L) model input characteristic (report {@link #REPORT_JC2_L}). */
+    public static final String UUID_INPUT_JC2_L = "cc1bbbb5-7354-4d32-a716-a81cb241a32a";
+    /** Joy-Con 2 (R) model input characteristic (report {@link #REPORT_JC2_R}). */
+    public static final String UUID_INPUT_JC2_R = "d5a9e01e-2ffc-4cca-b20c-8b67142bf442";
+    /** Pro Controller 2 model input characteristic (report {@link #REPORT_PRO2}). */
+    public static final String UUID_INPUT_PRO2 = "7492866c-ec3e-4619-8258-32755ffcc0f8";
     /** Command write, write-without-response. */
     public static final String UUID_CMD = "649d4ac9-8eb7-4e6c-af44-1ea54fe5f005";
     /** Command acknowledgement, notify. */
@@ -149,11 +164,13 @@ public final class JoyCon2 {
     }
 
     /**
-     * One 12-bit reading as -1..1, each side of centre scaled by its own half range.
+     * One 12-bit reading as -1..1, each side of centre scaled by its own half range, in the raw
+     * controller's own sign: above centre positive, below negative.
      *
-     * <p>The vertical sign is not verified on hardware: raw above centre is returned as positive,
-     * which is the direction Android's own pads report up. If the first real pad pushes down on
-     * screen, this is the one line to flip.
+     * <p>Use this for the horizontal axis only. The vertical axis reaches the rest of the app in
+     * the Android/evdev convention (push down = positive), so it passes through {@link #stickY}
+     * and is negated there, matching the mainline {@code hid-nintendo} driver, which reports
+     * {@code ABS_Y} as {@code -map(raw_y)} while leaving {@code ABS_X} as-is.
      */
     public static float axis(int raw, int center, int min, int max) {
         float v;
@@ -197,13 +214,27 @@ public final class JoyCon2 {
 
     /** Report id of the packed input report every second-generation pad can send. */
     public static final int REPORT_COMMON = 0x05;
+    /** Joy-Con 2 (L) model report id. */
+    public static final int REPORT_JC2_L = 0x07;
+    /** Joy-Con 2 (R) model report id. */
+    public static final int REPORT_JC2_R = 0x08;
+    /** Pro Controller 2 model report id. */
+    public static final int REPORT_PRO2 = 0x09;
 
     /**
-     * Whether this report id is decoded. Per-model ids {@code 0x07/0x08/0x09} put the buttons in
-     * different bytes and are logged with their bytes, not decoded here.
+     * Whether this report id is decoded: the common {@code 0x05} frame and the three model
+     * frames {@code 0x07/0x08/0x09}. Anything else is logged with its bytes and dropped.
      */
     public static boolean acceptsReport(int id) {
-        return id == REPORT_COMMON;
+        return id == REPORT_COMMON || id == REPORT_JC2_L || id == REPORT_JC2_R || id == REPORT_PRO2;
+    }
+
+    /** Model-specific input notification characteristic for this pid, falling back to common. */
+    public static String inputUuid(int pid) {
+        if (pid == PID_JC2_L) return UUID_INPUT_JC2_L;
+        if (pid == PID_JC2_R) return UUID_INPUT_JC2_R;
+        if (pid == PID_PRO2) return UUID_INPUT_PRO2;
+        return UUID_INPUT;
     }
 
     /**
@@ -229,7 +260,7 @@ public final class JoyCon2 {
         Cal c1 = cal1 == null ? Cal.plain() : cal1;
         int[] s1 = unpack(r, off + 0x0a);
         float x1 = axis(s1[0], c1.centerX, c1.minX, c1.maxX);
-        float y1 = axis(s1[1], c1.centerY, c1.minY, c1.maxY);
+        float y1 = normY(s1[1], c1);
         if (lanes == LANE_RIGHT) {
             f.rx = x1;
             f.ry = y1;
@@ -241,9 +272,107 @@ public final class JoyCon2 {
             Cal c2 = cal2 == null ? Cal.plain() : cal2;
             int[] s2 = unpack(r, off + 0x0d);
             f.rx = axis(s2[0], c2.centerX, c2.minX, c2.maxX);
-            f.ry = axis(s2[1], c2.centerY, c2.minY, c2.maxY);
+            f.ry = normY(s2[1], c2);
         }
         return f;
+    }
+
+    /**
+     * A model-specific report (0x07 Joy-Con 2 L, 0x08 Joy-Con 2 R, 0x09 Pro Controller 2).
+     *
+     * <p>Layout relative to {@code off}: {@code [0]} packet counter, {@code [1]} power,
+     * {@code [2..3]} (and {@code [4]} on the Pro 2) button bytes, the single or left stick at
+     * {@code [5..7]}, the right stick at {@code [8..0xA]} on the Pro 2. Side buttons
+     * (SL/SR/C/GR/GL) and capture have no wire bit here, the same as the common frame.
+     *
+     * @return null when the payload is shorter than this model's minimum frame, or when the pid
+     *         has no verified model frame (the GC controller rides the common characteristic)
+     */
+    public static Frame model(int pid, byte[] r, int off, Cal cal1, Cal cal2) {
+        if (r == null || off < 0) return null;
+        if (pid == PID_JC2_L || pid == PID_JC2_R) {
+            if (r.length < off + 0x08) return null;
+        } else if (pid == PID_PRO2) {
+            if (r.length < off + 0x0B) return null;
+        } else {
+            /* The GC controller and any other pid have no verified model frame; their input
+               rides the common characteristic and is decoded by {@link #common}. */
+            return null;
+        }
+        Frame f = new Frame();
+        int a = r[off + 2] & 0xff;
+        int b = r[off + 3] & 0xff;
+        if (pid == PID_JC2_L) {
+            f.bits = leftByteBits(a);
+            f.hatX = leftByteHatX(a);
+            f.hatY = leftByteHatY(a);
+            f.lx = stickX(r, off + 5, cal1);
+            f.ly = stickY(r, off + 5, cal1);
+        } else if (pid == PID_JC2_R) {
+            f.bits = rightByteBits(a);
+            f.home = (b & 0x01) != 0;
+            f.rx = stickX(r, off + 5, cal1);
+            f.ry = stickY(r, off + 5, cal1);
+        } else {
+            f.bits = rightByteBits(a) | leftByteBits(b);
+            f.hatX = leftByteHatX(b);
+            f.hatY = leftByteHatY(b);
+            f.home = (r[off + 4] & 0x01) != 0;
+            f.lx = stickX(r, off + 5, cal1);
+            f.ly = stickY(r, off + 5, cal1);
+            f.rx = stickX(r, off + 8, cal2);
+            f.ry = stickY(r, off + 8, cal2);
+        }
+        return f;
+    }
+
+    /** Right-half face/shoulder byte to the twelve wire bits. */
+    private static int rightByteBits(int b) {
+        int w = 0;
+        if ((b & 0x01) != 0) w |= 1 << 0;   /* B south -> ✕ */
+        if ((b & 0x02) != 0) w |= 1 << 1;   /* A east  -> ○ */
+        if ((b & 0x04) != 0) w |= 1 << 3;    /* Y west  -> □ */
+        if ((b & 0x08) != 0) w |= 1 << 2;    /* X north -> △ */
+        if ((b & 0x10) != 0) w |= 1 << 5;    /* R */
+        if ((b & 0x20) != 0) w |= 1 << 7;    /* ZR */
+        if ((b & 0x40) != 0) w |= 1 << 10;   /* PLUS  -> START */
+        if ((b & 0x80) != 0) w |= 1 << 9;    /* R3 */
+        return w;
+    }
+
+    /** Left-half shoulder/select byte to the twelve wire bits (d-pad leaves for the hat). */
+    private static int leftByteBits(int b) {
+        int w = 0;
+        if ((b & 0x10) != 0) w |= 1 << 4;    /* L */
+        if ((b & 0x20) != 0) w |= 1 << 6;    /* ZL */
+        if ((b & 0x40) != 0) w |= 1 << 11;   /* MINUS -> SELECT */
+        if ((b & 0x80) != 0) w |= 1 << 8;    /* L3 */
+        return w;
+    }
+
+    private static int leftByteHatX(int b) {
+        return (b & 0x04) != 0 ? -1 : ((b & 0x02) != 0 ? 1 : 0);
+    }
+
+    private static int leftByteHatY(int b) {
+        return (b & 0x01) != 0 ? 1 : ((b & 0x08) != 0 ? -1 : 0);
+    }
+
+    private static float stickX(byte[] r, int off, Cal cal) {
+        Cal c = cal == null ? Cal.plain() : cal;
+        int[] s = unpack(r, off);
+        return axis(s[0], c.centerX, c.minX, c.maxX);
+    }
+
+    private static float stickY(byte[] r, int off, Cal cal) {
+        Cal c = cal == null ? Cal.plain() : cal;
+        int[] s = unpack(r, off);
+        return normY(s[1], c);
+    }
+
+    /** Vertical reading in the app's Android/evdev sign: push up = negative, push down = positive. */
+    private static float normY(int rawY, Cal c) {
+        return -axis(rawY, c.centerY, c.minY, c.maxY);
     }
 
     /** A memory read: {@code [seq, 0x91, 0x01, 0x02, 0, 8, 0, 0, len, 0x7e, 0, 0, addr(4 LE)]}. */
