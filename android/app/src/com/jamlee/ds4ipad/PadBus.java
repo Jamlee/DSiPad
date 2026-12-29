@@ -841,7 +841,8 @@ public class PadBus {
     public void frameBle(HardwarePad.Slot s, int rawBits, int hatX, int hatY,
                          float lx, float ly, float rx, float ry) {
         if (s == null || !s.occupied) return;
-        String csv = mapOf(shownPort(indexOf(s), s));
+        int port = shownPort(indexOf(s), s);
+        String csv = mapOf(port);
         int mapped = 0;
         for (int bit = 0; bit < 12; bit++) {
             if ((rawBits & (1 << bit)) == 0) continue;
@@ -851,7 +852,14 @@ public class PadBus {
         s.bits = mapped;
         s.hatX = hatX;
         s.hatY = hatY;
-        s.lx = lx; s.ly = ly; s.rx = rx; s.ry = ry;
+        /* The same band the MotionEvent path applies (see onMotion): a pad read over BLE must not
+           drift where a pad read through the input stack sits still, and the band belongs to the
+           port, so the two paths have to agree on it. */
+        float band = cfg() == null ? 0f : cfg().deadzoneBand(port);
+        s.lx = com.jamlee.ds4ipad.core.StickMath.deadzone(lx, band);
+        s.ly = com.jamlee.ds4ipad.core.StickMath.deadzone(ly, band);
+        s.rx = com.jamlee.ds4ipad.core.StickMath.deadzone(rx, band);
+        s.ry = com.jamlee.ds4ipad.core.StickMath.deadzone(ry, band);
         s.lastMs = System.currentTimeMillis();
     }
 

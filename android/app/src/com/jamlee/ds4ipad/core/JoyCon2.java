@@ -291,6 +291,18 @@ public final class JoyCon2 {
         return d;
     }
 
+    /**
+     * Product id out of one manufacturer-data block, or 0 when the block is not Nintendo's.
+     *
+     * <p>The company id is the block's key, not its first two bytes: reading the payload as if it
+     * began with the id returns {@code 0x0553} for every Nintendo advert, which names no product and
+     * makes the scan find nothing at all.
+     */
+    public static int pidOf(int company, byte[] d) {
+        if (company != COMPANY || d == null || d.length < 2) return 0;
+        return (d[0] & 0xff) | ((d[1] & 0xff) << 8);
+    }
+
     /** Which stick lanes a product id reports. */
     public static int lanes(int pid) {
         if (pid == PID_JC2_R) return LANE_RIGHT;

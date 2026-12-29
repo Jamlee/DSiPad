@@ -156,6 +156,10 @@ public final class JoyCon2Ble {
 
         @Override
         public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int st) {
+            if (st != BluetoothGatt.GATT_SUCCESS) {
+                say(L.s("通知开关没写进去", "Subscribe failed") + " (" + st + ")");
+                return;
+            }
             /* Two subscriptions go in one at a time: the stack allows one outstanding operation, so
                the input subscription waits for the acknowledgement one to finish. */
             if (input != null && !subscribed) {
@@ -163,8 +167,7 @@ public final class JoyCon2Ble {
                 listen(g, input);
                 return;
             }
-            say(L.s("已订阅，读校准", "Subscribed, reading calibration"));
-            askCal1();
+            begin();
         }
 
         @Override
@@ -178,9 +181,11 @@ public final class JoyCon2Ble {
         public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) {
             byte[] v = c.getValue();
             if (v == null || v.length == 0) return;
-            if (c == resp) {
+            /* Compare the uuid, not the instance: a stack is free to hand back a fresh object, and
+               then an identity test would silently route every report past the decoder. */
+            if (U_RESP.equals(c.getUuid())) {
                 onReply(v);
-            } else if (c == input) {
+            } else if (U_INPUT.equals(c.getUuid())) {
                 onReport(v);
             }
         }
@@ -209,11 +214,8 @@ public final class JoyCon2Ble {
 
     /* ---------------- calibration ---------------- */
 
-    private void ask(int address, int length, int what) {
+    private void write(byte[] f) {
         if (gatt == null || cmd == null) return;
-        want = what;
-        seq = (seq + 1) & 0xff;
-        byte[] f = JoyCon2.readMemory(seq, address, length);
         if (Build.VERSION.SDK_INT >= 33) {
             gatt.writeCharacteristic(cmd, f, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
         } else {
@@ -221,6 +223,37 @@ public final class JoyCon2Ble {
             cmd.setValue(f);
             gatt.writeCharacteristic(cmd);
         }
+    }
+
+    private void ask(int address, int length, int what) {
+        if (gatt == null || cmd == null) return;
+        want = what;
+        seq = (seq + 1) & 0xff;
+        write(JoyCon2.readMemory(seq, address, length));
+    }
+
+    /**
+     * A feature request, sent and forgotten.
+     *
+     * <p>Only a calibration read keeps a {@code want}, so a reply to one of these is dropped by
+     * sequence — it carries no data a decode could use.
+     */
+    private void feature(int sub) {
+        if (gatt == null || cmd == null) return;
+        seq = (seq + 1) & 0xff;
+        write(JoyCon2.feature(seq, sub));
+    }
+
+    /**
+     * Both subscriptions are in. Ask the pad to start reporting before reading the sticks: the
+     * report mode is what turns a subscribed characteristic into a stream of 0x05 frames, and
+     * without it a silent pad looks exactly like a broken one.
+     */
+    private void begin() {
+        say(L.s("已订阅，开启上报", "Subscribed, enabling reports"));
+        feature(JoyCon2.SUB_MLX_INIT);
+        feature(JoyCon2.SUB_MLX_ENABLE);
+        askCal1();
     }
 
     private void askCal1() {
@@ -232,6 +265,9 @@ public final class JoyCon2Ble {
     }
 
     private void onReply(byte[] v) {
+        /* A reply nobody is waiting for must not be decoded against the last address: that would
+           clear a calibration already read. */
+        if (want == WANT_NONE) return;
         if (!JoyCon2.replyOk(v, seq)) return;
         int addr = want == WANT_CAL1_USER || want == WANT_CAL1_FACTORY
                 ? (want == WANT_CAL1_USER ? JoyCon2.SPI_CAL1_USER : JoyCon2.SPI_CAL1_FACTORY)

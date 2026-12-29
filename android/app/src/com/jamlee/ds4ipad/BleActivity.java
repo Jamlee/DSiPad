@@ -182,9 +182,8 @@ public class BleActivity extends Activity {
             android.util.SparseArray<byte[]> data = rec.getManufacturerSpecificData();
             if (data == null || data.size() == 0) return;
             for (int i = 0; i < data.size(); i++) {
-                byte[] d = data.valueAt(i);
-                if (d == null || d.length < 2) continue;
-                int pid = (d[0] & 0xff) | ((d[1] & 0xff) << 8);
+                int pid = JoyCon2.pidOf(data.keyAt(i), data.valueAt(i));
+                if (pid == 0) continue;
                 String name = JoyCon2.name(pid);
                 if (name == null) continue;
                 add(r.getDevice(), pid, name);
