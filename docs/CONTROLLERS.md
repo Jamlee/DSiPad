@@ -31,14 +31,14 @@ that is what the app reads: the same kernel code is a different axis name on a d
 
 | Model | Connection | Android | State |
 |---|---|---|---|
-| DualShock 4 (CUH-ZCT1/ZCT2) | Bluetooth, USB | 9+ | In daily use: left X/Y, right Z/RZ, triggers on the axes the layout names LTRIGGER/RTRIGGER |
+| DualShock 4 (CUH-ZCT1/ZCT2) | Bluetooth, USB | 10+ | In daily use: left X/Y, right Z/RZ, triggers on the axes the layout names LTRIGGER/RTRIGGER |
 | DualSense (DS5) | Bluetooth, USB | 12+ for the full report; 9+ presents as a generic HID pad | Implemented: same axes as the DS4, but the face buttons sit one code around — `Vendor_054c_Product_0ce6.kl` is written for `hid-playstation`, so ✕ is `0x130` and □ is `0x134` where the DS4's legacy layout has them the other way |
 | DualSense Edge | Bluetooth, USB | 14+ | Same as DS5; `Vendor_054c_Product_0df2.kl` carries the same numbers. Back buttons and trigger stops are HID buttons the app does not map |
 | Xbox Wireless (One S/X, Series X\|S) | Bluetooth, USB | 9+ | Implemented: left X/Y, right Z/RZ, triggers LTRIGGER/RTRIGGER (the layout moves the kernel's RX/RY onto the right stick) |
 | Xbox Elite Wireless 2 | Bluetooth, USB | 9+ | Same as Xbox Wireless; AOSP ships no layout for `045e:0b00`, so it runs on `Generic.kl`, which names the same numbers. Back paddles are not mapped |
 | Xbox One (2013) | USB over OTG only | 9+ | Implemented: `Vendor_045e_Product_02d1.kl` names the same numbers as the Bluetooth pad; triggers are axes, no L2/R2 keys |
 | Xbox 360 wired | USB over OTG only | 9+ | Generic HID table; the ROM's `xpad` decides whether the pad appears at all |
-| Switch Pro Controller (HAC-013) | Bluetooth, USB | 9+ if the ROM ships `Vendor_057e_Product_2009.kl` | Implemented: left X/Y, right Z/RZ, ZL/ZR are keys, no trigger axis and no HAT |
+| Switch Pro Controller (HAC-013) | Bluetooth, USB | 10+ if the ROM ships `Vendor_057e_Product_2009.kl` | Implemented: left X/Y, right Z/RZ, ZL/ZR are keys, no trigger axis and no HAT |
 | Joy-Con (1st gen), single | Bluetooth | 9+ (no layout of its own: `Generic.kl`) | Implemented as a half pad: one stick, its own half of the frame |
 | Joy-Con (1st gen), pair | Bluetooth | as above | Implemented: both halves into one slot, one port, one map |
 | Joy-Con 2, Switch 2 Pro | Bluetooth LE, private protocol | 9+ | Implemented as an in-app BLE client (设置 → 蓝牙手柄); not verified on a real pad. Also works when something already exposed the pad as a HID device (charging grip, or a ROM that knows it) |
@@ -113,9 +113,11 @@ packing are taken from the public reverse engineering (`joy2-protocol`, `switch2
 from a pad in this project. Only the common report `0x05` is decoded: the per-model reports
 `0x07`/`0x08`/`0x09` put the same keys in different bytes and are rejected with their report id and
 first bytes in the log, so the first real pad says which one it actually sends. The same log carries
-the calibration reads and any refused frame. Two guesses to correct first if the pad misbehaves: the
-vertical sign of a stick (reported positive upward, like Android's own pads) and whether the pad needs
-the multicast feature enabled before it stops sending the model-specific report.
+the calibration reads and any refused frame. Once both subscriptions are in, the client sends the
+multicast feature's init and enable (`0x0c 0x02`, `0x0c 0x04`) before reading the stick calibration: a
+pad that has never been told to report may simply stay quiet, and a silent pad reads exactly like a
+broken one. One guess is left to correct first if the pad misbehaves: the vertical sign of a stick
+(reported positive upward, like Android's own pads).
 
 The decoder is pure, so its unit cases need no pad: every face button, both stick lanes, the 12-bit
 unpacking, calibration parse, and the command and reply bytes are pinned in `android/test/JoyCon2Test.java`.

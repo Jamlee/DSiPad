@@ -1,6 +1,6 @@
 # Key layouts
 
-Verbatim copies of two files AOSP ships in `frameworks/base/data/keyboards/`. They are what
+Verbatim copies of the key layouts AOSP ships in `frameworks/base/data/keyboards/`. They are what
 `scripts/gen_pad_codes.py` reads; `test/golden/pad_codes.txt` is generated from them and is what
 `PadCodesTest` asserts against. Do not edit them — they are evidence, not configuration.
 

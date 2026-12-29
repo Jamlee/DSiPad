@@ -6,7 +6,7 @@ tested without plugging anything in. Not part of the product: separate package
 
 Each slot is a real `/dev/uinput` device. Android classifies it by vendor and product, picks the key
 layout that belongs to that model, and reports it to apps as `SOURCE_GAMEPAD | SOURCE_JOYSTICK` —
-the same object a Bluetooth pad becomes. Five models:
+the same object a Bluetooth pad becomes. The representative models:
 
 | slot model | ids | key layout Android applies | stick(s) | triggers |
 |---|---|---|---|---|
@@ -14,14 +14,14 @@ the same object a Bluetooth pad becomes. Five models:
 | `xbox` | `045e:0b12` | `Vendor_045e_Product_0b12.kl` | left `X`,`Y`; right `RX`,`RY` | `Z`, `RZ` |
 | `switch_pro` | `057e:2009` | `Vendor_057e_Product_2009.kl` | left `X`,`Y`; right `Z`,`RZ` | keys only (`0x138`/`0x139`), no axis |
 | `joycon_l` | `057e:2006` | `Generic.kl` (AOSP ships none) | `X`,`Y` | ZL is a key |
-| `joycon_r` | `057e:2007` | `Generic.kl` (AOSP ships none) | `Z`,`RZ` — no X axis at all | ZR is a key |
+| `joycon_r` | `057e:2007` | `Generic.kl` (AOSP ships none) | `X`,`Y` | ZR is a key |
 
 The ids are what make the tool useful: claiming to be a DS4 means Sony's layout is applied, and that
 layout numbers the face buttons differently from the generic one. Keys pressed through this app
 therefore reach an app as the codes a real pad produces, not as a convenient imitation.
 
-A half pad declares only what that half has, which is the point: `joycon_r` has no X axis, and an
-app that insists on one never sees the right half. Attach both halves to stand in for a pair —
+A half pad declares only what that half has: the right half has its own stick, no second stick and
+no left shoulder. Attach both halves to stand in for a pair —
 DSiPad merges them into one slot.
 
 A slot also sets the device's `phys` to `simpad/slot<n>` (Android shows it as `Location`). That is
@@ -98,7 +98,7 @@ with lab.slot("ds4", 1) as pad:        # attach on entry, detach in finally
 
 ## Where the numbers come from
 
-`test/golden/keylayout/` holds verbatim copies of the two layout files AOSP ships;
+`test/golden/keylayout/` holds verbatim copies of the layout files AOSP ships;
 `scripts/gen_pad_codes.py` turns them into `test/golden/pad_codes.txt`, and
 `PadCodesTest` holds these tables against it. Nothing here is a number typed from memory — the
 layouts are the same files an Android system applies, and they were diffed against
