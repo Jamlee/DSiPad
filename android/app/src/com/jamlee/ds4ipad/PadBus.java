@@ -975,12 +975,14 @@ public class PadBus {
             if (rights.isEmpty()) break;
             /* the pair was cleared on this hand: leave it single until someone picks a hand */
             if (cf != null && cf.noPair(left.key)) continue;
-            HardwarePad.Slot pick = null;
             String want = cf == null ? "" : cf.rightHalf(left.key);
+            java.util.ArrayList<String> rightKeys = new java.util.ArrayList<String>();
+            for (HardwarePad.Slot r : rights) rightKeys.add(r.key);
+            String picked = com.jamlee.ds4ipad.core.JoyPair.pickRight(rightKeys, want);
+            HardwarePad.Slot pick = null;
             for (HardwarePad.Slot r : rights) {
-                if (!want.isEmpty() && want.equals(r.key)) { pick = r; break; }
+                if (picked.equals(r.key)) { pick = r; break; }
             }
-            if (pick == null) pick = rights.get(0);
             rights.remove(pick);
             mergeInto(left, pick);
         }
@@ -1019,10 +1021,16 @@ public class PadBus {
                 + " right=" + rkey);
     }
 
+    /** Snapshot the pairing-relevant fields of a slot for the pure {@link com.jamlee.ds4ipad.core.JoyPair}. */
+    private static com.jamlee.ds4ipad.core.JoyPair.View viewOf(HardwarePad.Slot s) {
+        return new com.jamlee.ds4ipad.core.JoyPair.View(
+                s.family, s.key, s.peer, s.occupied, s.ble, s.joyPair);
+    }
+
     /** This slot is a merged Joy-Con pair — the only kind that can pick which right half it uses. */
     public boolean isJoyPair(int port) {
         if (port < 0 || port >= slots.length) return false;
-        return slots[port].occupied && slots[port].joyPair && slots[port].peer >= 0;
+        return com.jamlee.ds4ipad.core.JoyPair.isJoyPair(viewOf(slots[port]));
     }
 
     /** Right halves that are present and free to be paired, as device ids. */
@@ -1052,8 +1060,8 @@ public class PadBus {
             if (s.joyPair || s.family == com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_L) hasLeft = true;
             if (key.equals(s.key)) target = s;
         }
-        return hasLeft && target != null && !target.joyPair && target.peer < 0
-                && target.family == com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_R;
+        return target != null
+                && com.jamlee.ds4ipad.core.JoyPair.isSpareRight(viewOf(target), hasLeft);
     }
 
     /**
@@ -1065,8 +1073,7 @@ public class PadBus {
         if (key == null || key.length() == 0) return false;
         for (HardwarePad.Slot s : slots) {
             if (!s.occupied || !key.equals(s.key)) continue;
-            return !s.joyPair && s.peer < 0
-                    && s.family == com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_R;
+            return com.jamlee.ds4ipad.core.JoyPair.isRightHalf(viewOf(s));
         }
         return false;
     }
@@ -1083,9 +1090,7 @@ public class PadBus {
     /** A left half with no right half merged into it: a player, but only half a controller. */
     public boolean isLeftHalf(int port) {
         if (port < 0 || port >= slots.length) return false;
-        HardwarePad.Slot s = slots[port];
-        return s.occupied && !s.ble && !s.joyPair && s.peer < 0
-                && s.family == com.jamlee.ds4ipad.core.PadKind.Family.JOYCON_L;
+        return com.jamlee.ds4ipad.core.JoyPair.isLeftHalf(viewOf(slots[port]));
     }
 
     /** The right half this pair is using, as a device id, or -1. */
