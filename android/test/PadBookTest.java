@@ -144,4 +144,32 @@ class PadBookTest {
         assertEquals(PadFrame.packet(2, 3, S), reuse.get(0),
                 "同一个位号自己马上要用，发 GONE 等于把自己放掉");
     }
+
+    @Test
+    @DisplayName("重置清掉已送达的位号与正文，但还没放掉的旧位号留下")
+    @Description("前提：从 P3 发过帧，又有一句 GONE 3 没送出去。重置之后换新手柄。期望：已送达位号与"
+            + "状态正文清空，pendingGone 仍是 3，下一拍第一条还是补发 GONE 3。失败意味着重置把旧位号的债"
+            + "一起抹掉，iPad 那边那张假手柄一直留在场上。")
+    void resetKeepsTheStillOwedGone() {
+        PadBook b = fromP3();
+        b.abandon(2);
+        b.reset();
+
+        assertEquals(PortMove.NONE, b.wire(), "重置后已送达位号不该带进新手柄");
+        assertEquals("", b.sentState(), "重置后状态正文不该残留");
+        assertEquals(2, b.pendingGone(), "还没放掉的旧位号是欠对面的债，重置不能清掉");
+
+        List<String> next = b.plan(0, S, 1300, 3);
+        assertEquals(PadFrame.gone(2), next.get(0), "下一拍仍先补发那句没送出去的 GONE");
+    }
+
+    @Test
+    @DisplayName("放弃一个负号位号：不算欠债，不记进 pendingGone")
+    @Description("前提：调用方把 -1 这种占位下标传给 abandon。期望：pendingGone 保持 NONE，不写成一个"
+            + "非法位号。失败说明负号位号被当成真手柄位号记账，下一拍会补发一条位号错乱的 GONE。")
+    void abandonIgnoresNegativePort() {
+        PadBook b = new PadBook();
+        b.abandon(-1);
+        assertEquals(PortMove.NONE, b.pendingGone(), "负号位号不该被记成待放的 GONE");
+    }
 }
