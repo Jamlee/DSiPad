@@ -36,7 +36,7 @@ case on each side).
 ## Requirements
 
 - iPad: iOS 12.x, jailbroken; RetroArch iOS 1.22.2 (build 497) with the FBNeo core, PPSSPP 1.19.3
-- Phone: Android 9+, no root. Tested on Android 10 (ColorOS V7.1, OPPO R17 Pro)
+- Phone: Android 8.0 or newer (minSdk 26), no root. Tested on Android 10 (ColorOS V7.1, OPPO R17 Pro)
 - Pads: DualShock 4 (Bluetooth), Xbox wireless controller, Xbox 360 (USB OTG), any evdev pad
 - Network: same LAN, no internet
 
@@ -79,13 +79,13 @@ the Mac, `pre-release` adds the phone and the iPad. Nothing is recorded as skipp
 | Switch Pro (HAC-013) | Bluetooth | 10+ | Simulated with a fake pad, waiting for a real one |
 | Joy-Con 1st gen, single | Bluetooth | 9+ | Simulated with a fake pad, waiting for a real one |
 | Joy-Con 1st gen, pair | Bluetooth | 9+ | Simulated with a fake pad, waiting for a real one |
-| Joy-Con 2, Switch 2 Pro | Bluetooth LE, private protocol | 9+ | Simulated with a fake pad, waiting for a real one |
+| Joy-Con 2, Switch 2 Pro, NSO GameCube Controller | Bluetooth LE, private protocol | 9+ | In-app BLE client, not verified on a real pad |
 | Xbox One (2013) | USB + OTG only | 9+ | Simulated with a fake pad, waiting for a real one |
 | Xbox Elite Wireless 2 | Bluetooth, USB | 9+ | Simulated with a fake pad, waiting for a real one |
 | DualSense (PS5) | Bluetooth, USB | 12+ | Simulated with a fake pad, waiting for a real one |
 | DualSense Edge | Bluetooth, USB | 14+ | Simulated with a fake pad, waiting for a real one |
 
-The `Android` column is the version at which the system recognises that pad, not this app's floor: the app is `minSdk 26` (Android 8.0 installs). `Simulated with a fake pad` means `android/simpad` builds a pad with the same ids and sticks and drives the whole path through the app; a Joy-Con 2 or a Switch 2 Pro speaks a private protocol that cannot be simulated, so the first real one may still need a constant changed. The USB-only Xbox pads (first One, 360, Elite 1) need an OTG adapter and some phones do not recognise them.
+The `Android` column is the version at which the system recognises that pad, not this app's floor: the app is `minSdk 26` (Android 8.0 installs). `Simulated with a fake pad` means `android/simpad` builds a pad with the same ids and sticks and drives the whole path through the app. The BLE pads (second-generation Joy-Con, Switch 2 Pro, NSO GameCube Controller) speak a private protocol no fake pad can simulate; they are decoded by an in-app client and are not verified on a real pad, so the first real one may still need a constant changed. The USB-only Xbox pads (first One, 360, Elite 1) need an OTG adapter and some phones do not recognise them.
 
 ## FAQ
 

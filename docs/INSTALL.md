@@ -6,7 +6,7 @@ One command on the iPad, two on the phone.
 
 - iPad: iOS 12.x, jailbroken, root over SSH
 - RetroArch or PPSSPP installed (RetroArch 1.22.2, build 497; PPSSPP 1.19.3)
-- Phone: Android 9+, USB debugging on
+- Phone: Android 8.0 or newer (minSdk 26), USB debugging on
 - Both on the same Wi-Fi
 
 The iPad's system (iPad mini 2, iOS 12) supports neither an Xbox pad nor a DualShock 4. Pair the pad

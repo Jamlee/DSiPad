@@ -34,7 +34,7 @@ Xbox 360 (USB) ─┘                     (守护进程)            ├─▶ 90
 ## 要求
 
 - iPad：iOS 12.x，已越狱；RetroArch iOS 1.22.2（build 497）配 FBNeo 核心、PPSSPP 1.19.3
-- 手机：Android 9+，不需要 root。实测机型 OPPO R17 Pro，ColorOS V7.1（Android 10）
+- 手机：Android 8.0 及以上（minSdk 26），不需要 root。实测机型 OPPO R17 Pro，ColorOS V7.1（Android 10）
 - 手柄：DS4（蓝牙）、Xbox 无线控制器、Xbox 360（USB OTG），任意 evdev 手柄
 - 网络：同一局域网，不需要外网
 
@@ -77,13 +77,13 @@ python test/gate.py --level pre-release   # 再加真机套件、归档到 dist/
 | Switch Pro（HAC-013） | 蓝牙 | 10+ | 模拟测试（假手柄），等真机反馈 |
 | Joy-Con 一代，单只 | 蓝牙 | 9+ | 模拟测试（假手柄），等真机反馈 |
 | Joy-Con 一代，一对 | 蓝牙 | 9+ | 模拟测试（假手柄），等真机反馈 |
-| Joy-Con 2、Switch 2 Pro | 蓝牙 LE，私有协议 | 9+ | 模拟测试（假手柄），等真机反馈 |
+| Joy-Con 2、Switch 2 Pro、NSO GameCube 手柄 | 蓝牙 LE，私有协议 | 9+ | 应用内 BLE 直连，未真机验证 |
 | Xbox 初代 One（2013） | 仅 USB + OTG | 9+ | 模拟测试（假手柄），等真机反馈 |
 | Xbox Elite 无线控制器 2 代 | 蓝牙、USB | 9+ | 模拟测试（假手柄），等真机反馈 |
 | DualSense（PS5） | 蓝牙、USB | 12+ | 模拟测试（假手柄），等真机反馈 |
 | DualSense Edge | 蓝牙、USB | 14+ | 模拟测试（假手柄），等真机反馈 |
 
-`Android` 是系统认这只手柄所需的版本，不是本应用的门槛（应用本身 `minSdk 26`，Android 8.0 就能装）。`模拟测试（假手柄）` 指用 `android/simpad` 造一只同型号的假手柄，把整条路径跑通；Joy-Con 2 和 Switch 2 Pro 走蓝牙私有协议，假手柄模拟不了，第一次插真机可能要改一个常量。Xbox 只有 USB 的那几代（初代 One、360、Elite 1）要 OTG 转接，部分机型认不出。
+`Android` 是系统认这只手柄所需的版本，不是本应用的门槛（应用本身 `minSdk 26`，Android 8.0 就能装）。`模拟测试（假手柄）` 指用 `android/simpad` 造一只同型号的假手柄，把整条路径跑通。BLE 手柄（二代 Joy-Con、Switch 2 Pro、NSO GameCube 手柄）走私有协议，假手柄模拟不了，由应用内客户端解码，未在真机上验证，第一次插真机可能要改一个常量。Xbox 只有 USB 的那几代（初代 One、360、Elite 1）要 OTG 转接，部分机型认不出。
 
 ## 常见问题
 

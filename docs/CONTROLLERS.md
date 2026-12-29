@@ -41,7 +41,7 @@ that is what the app reads: the same kernel code is a different axis name on a d
 | Switch Pro Controller (HAC-013) | Bluetooth, USB | 10+ if the ROM ships `Vendor_057e_Product_2009.kl` | Implemented: left X/Y, right Z/RZ, ZL/ZR are keys, no trigger axis and no HAT |
 | Joy-Con (1st gen), single | Bluetooth | 9+ (no layout of its own: `Generic.kl`) | Implemented as a half pad: one stick, its own half of the frame |
 | Joy-Con (1st gen), pair | Bluetooth | as above | Implemented: both halves into one slot, one port, one map |
-| Joy-Con 2, Switch 2 Pro | Bluetooth LE, private protocol | 9+ | Implemented as an in-app BLE client (设置 → 蓝牙手柄); not verified on a real pad. Also works when something already exposed the pad as a HID device (charging grip, or a ROM that knows it) |
+| Joy-Con 2, Switch 2 Pro, NSO GameCube Controller | Bluetooth LE, private protocol | 9+ | Implemented as an in-app BLE client (设置 → 蓝牙手柄). The Pro 2 and two Joy-Con halves decode their model frames; the GC controller has no documented model frame and rides the common input report. None of these three is verified on a real pad. Also works when something already exposed the pad as a HID device (charging grip, or a ROM that knows it) |
 
 AOSP ships no key layout for the two Joy-Con halves (`Vendor_057e_Product_2006.kl` and `_2007.kl` do
 not exist), so they arrive on `Generic.kl`. There the face buttons keep the kernel's own numbers —
@@ -109,18 +109,23 @@ cannot see as a pad that has gone. Ports, mapping tables and the HUD then work a
 other pad.
 
 **Not verified on hardware.** The UUIDs, command envelope, SPI addresses, button bits and 12-bit stick
-packing are taken from the public reverse engineering (`joy2-protocol`, `switch2-controllers`), not
-from a pad in this project. Only the common report `0x05` is decoded: the per-model reports
-`0x07`/`0x08`/`0x09` put the same keys in different bytes and are rejected with their report id and
-first bytes in the log, so the first real pad says which one it actually sends. The same log carries
-the calibration reads and any refused frame. Once both subscriptions are in, the client sends the
-multicast feature's init and enable (`0x0c 0x02`, `0x0c 0x04`) before reading the stick calibration: a
-pad that has never been told to report may simply stay quiet, and a silent pad reads exactly like a
-broken one. One guess is left to correct first if the pad misbehaves: the vertical sign of a stick
-(reported positive upward, like Android's own pads).
+packing are taken from the public reverse engineering (`joy2-protocol`, `switch2-controllers`,
+and the SDL `SDL_hidapi_switch2` driver), not from a pad in this project. The common report `0x05`
+and the three per-model reports `0x07`/`0x08`/`0x09` are decoded; the model frames arrive on their
+own input characteristic. The NSO GameCube controller (`0x2073`) has no documented model frame and
+rides the common report; its C button and analog shoulder bytes have no wire destination in this
+app. Anything else is logged with its id and first bytes, alongside the calibration reads and any
+refused frame.
+Once both subscriptions are in, the client sends the multicast feature's init and enable
+(`0x0c 0x02`, `0x0c 0x04`) before reading the stick calibration: a pad that has never been told to
+report may simply stay quiet, and a silent pad reads exactly like a broken one. The vertical stick
+sign follows the mainline `hid-nintendo` driver: it is negated to the app's Android/evdev sign
+(push down positive), while the horizontal axis is passed through unchanged. The stick offsets and
+per-model frame layout are still the parts to check on a real pad first.
 
-The decoder is pure, so its unit cases need no pad: every face button, both stick lanes, the 12-bit
-unpacking, calibration parse, and the command and reply bytes are pinned in `android/test/JoyCon2Test.java`.
+The decoder is pure, so its unit cases need no pad: every face button, both stick lanes, the common
+and model report layouts, the 12-bit unpacking, calibration parse, and the command and reply bytes are
+pinned in `android/test/JoyCon2Test.java`.
 
 ## 4. What simulation can and cannot show
 
