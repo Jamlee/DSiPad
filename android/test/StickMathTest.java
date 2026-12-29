@@ -56,4 +56,20 @@ class StickMathTest {
         assertEquals(0.30f, StickMath.deadzone(0.30f, 0.15f), EPS);
         assertEquals(-0.30f, StickMath.deadzone(-0.30f, 0.15f), EPS);
     }
+
+    @Test
+    @DisplayName("负数死区带视同关闭，不滤任何值")
+    @Description("band 为负是写坏的设置，按关闭处理：残留原样送出，不能因为 band<0 走到带内清零分支。")
+    void negativeBandDisablesDeadzone() {
+        assertEquals(0.137f, StickMath.deadzone(0.137f, -0.1f), EPS);
+        assertEquals(-0.122f, StickMath.deadzone(-0.122f, -0.1f), EPS);
+    }
+
+    @Test
+    @DisplayName("±1 边界本身保持不变")
+    @Description("满量程边界不该被二次夹动；1.0 与 -1.0 原样返回。")
+    void clampKeepsBoundaries() {
+        assertEquals(1f, StickMath.clampUnit(1f), EPS);
+        assertEquals(-1f, StickMath.clampUnit(-1f), EPS);
+    }
 }
