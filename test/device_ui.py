@@ -31,7 +31,7 @@ exits 2 with a message rather than hanging on screens it does not know. docs/bui
 to run the cases by hand on another phone.
 
 Why a separate script instead of a gate step: the UI cases need a real phone, CI has none,
-so wiring them into pre-commit would keep the gate red. They belong to pre-release.
+so wiring them into pre-commit would keep the gate red. They belong to `--level device`.
 
 Returns 2 ("environment absent") when there is no usable device, so the caller can treat
 that as neither a pass nor a failure.
@@ -91,6 +91,28 @@ def is_avd(sdk, dev):
     """
     return (_getprop(sdk, dev, "ro.kernel.qemu") == "1"
             or _getprop(sdk, dev, "ro.build.characteristics").lower() == "emulator")
+
+
+def local_avd(serial):
+    """Whether this serial is an emulator started on this machine.
+
+    `emulator-5556` and the like; the lab AVD arrives as `host:port`, so the prefix is enough to tell
+    the two apart without asking the device twice.
+    """
+    return (serial or "").startswith("emulator-")
+
+
+def local_avd_refusal(serial):
+    """Why this serial may not be driven, or None when it may.
+
+    An emulator started here is never a target. It shares a userdata image with the lab's `Android10`
+    and paints a different status bar, so a green on it is a verdict about neither the lab nor the
+    phone. There is no override: the rule is in `AGENTS.local.md`, and the AVD these levels drive is
+    the lab's `Android10`, named through `ANDROID_SERIAL`.
+    """
+    if local_avd(serial):
+        return ("%s 是本机 AVD，不进测试（AGENTS.local.md）：AVD 用实验室的 Android10" % serial)
+    return None
 
 
 def local_cfg():
@@ -196,15 +218,17 @@ def _getprop(sdk, dev, key):
 def pick_target(sdk):
     """Choose the machine among however many transports adb has.
 
-    Order: an explicit `ANDROID_SERIAL`, then the phone. An AVD on this machine is not picked up on
-    its own: it shares one userdata with the lab's Android10 and its image has a different status
-    bar, so its green says nothing about the test environment. The AVD suites name their device
-    through `ANDROID_SERIAL`, which is the only way an emulator reaches here.
-    Two real phones is an ask for a human, not a guess.
+    `ANDROID_SERIAL` wins whenever it names an online device. Otherwise exactly one phone is taken:
+    an AVD is only ever used when it is named, because this machine keeps one for hand work and the
+    lab keeps `Android10` behind EmulatorTray — driving whichever answered first would report on a
+    machine nobody chose. Two real phones is an ask for a human, not a guess.
     """
     want = (os.environ.get("ANDROID_SERIAL") or "").strip()
     have = devices(sdk)
     if want and want in have:
+        why = local_avd_refusal(want)
+        if why:
+            return why
         TARGET["serial"] = want
         return ""
     phones = [d for d in have
