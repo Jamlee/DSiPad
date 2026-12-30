@@ -15,7 +15,7 @@ with the phone, never with the iPad.
 ## iPad
 
 ```sh
-dpkg -i dsipad_0.3.1_iphoneos-arm.deb
+dpkg -i dsipad_0.4.0_iphoneos-arm.deb
 ```
 
 This installs the daemon, the tweak and the UI app, then signs and starts them. Sileo and Filza

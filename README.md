@@ -8,7 +8,7 @@ English | [简体中文](README.zh-CN.md)
 
 > Written by AI, unreviewed.
 
-**Current build: `v0.3.1`** — features are in and the core paths work; known issues are in [CHANGELOG.md](CHANGELOG.md).
+**Current build: `v0.4.0`** — features are in and the core paths work; known issues are in [CHANGELOG.md](CHANGELOG.md).
 
 Video: [YouTube](https://www.youtube.com/watch?v=hHJ2rTVEriU&t=21s) · [Bilibili](https://www.bilibili.com/video/BV1cD1aztEXS/)
 
@@ -27,7 +27,7 @@ Pad → Android phone (UDP) → iPad daemon → tweak fakes an MFi controller in
 DS4 (Bluetooth)  ─┐
                   ├─▶ Android: DSiPad ──UDP 9000──▶ iPad: dsipadd ─┬─▶ 9003 rdmfi ─▶ RetroArch
 Xbox 360 (USB)   ─┘                         (daemon)               ├─▶ 9004 rdmfi ─▶ PPSSPP
-                                                                  └─▶ 9009 DsiPad UI
+                                                                   └─▶ 9009 DsiPad UI
 ```
 
 Packet formats: `protocol.json` (tokens and ports), `test/golden/pad_frame.txt` (bytes, parsed by a
@@ -45,7 +45,7 @@ case on each side).
 Guide: [docs/INSTALL.md](docs/INSTALL.md) · [中文](docs/INSTALL.zh-CN.md). Binaries: [Releases](https://github.com/Jamlee/DSiPad/releases).
 
 ```sh
-dpkg -i dsipad_0.3.1_iphoneos-arm.deb   # iPad, SSH as root
+dpkg -i dsipad_0.4.0_iphoneos-arm.deb   # iPad, SSH as root
 adb install -r DSiPad.apk               # Android
 ```
 

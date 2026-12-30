@@ -6,7 +6,7 @@
 
 > 代码由 AI 编写，未经逐行审阅。
 
-**当前版本：`v0.3.1`** —— 功能已齐、核心路径能走通，已知问题见 [CHANGELOG.md](CHANGELOG.md)。
+**当前版本：`v0.4.0`** —— 功能已齐、核心路径能走通，已知问题见 [CHANGELOG.md](CHANGELOG.md)。
 
 视频：[B 站](https://www.bilibili.com/video/BV1cD1aztEXS/)
 
@@ -24,8 +24,8 @@
 ```
 DS4 (蓝牙)     ─┐
                 ├─▶ 安卓 DSiPad ──UDP 9000──▶ iPad dsipadd ─┬─▶ 9003 rdmfi ─▶ RetroArch
-Xbox 360 (USB) ─┘                     (守护进程)            ├─▶ 9004 rdmfi ─▶ PPSSPP
-                                                           └─▶ 9009 DsiPad 界面
+Xbox 360 (USB) ─┘                     (守护进程)              ├─▶ 9004 rdmfi ─▶ PPSSPP
+                                                          └─▶ 9009 DsiPad 界面
 ```
 
 报文格式：`protocol.json`（协议字与端口）、`test/golden/pad_frame.txt`（逐字节样本，两端各有一条
@@ -43,7 +43,7 @@ Xbox 360 (USB) ─┘                     (守护进程)            ├─▶ 90
 完整步骤：[docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md) · [English](docs/INSTALL.md)。安装包：[Releases](https://github.com/Jamlee/DSiPad/releases)。
 
 ```sh
-dpkg -i dsipad_0.3.1_iphoneos-arm.deb   # iPad，SSH 以 root 执行
+dpkg -i dsipad_0.4.0_iphoneos-arm.deb   # iPad，SSH 以 root 执行
 adb install -r DSiPad.apk                 # 安卓
 ```
 

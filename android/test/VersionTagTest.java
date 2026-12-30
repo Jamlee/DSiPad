@@ -22,9 +22,9 @@ class VersionTagTest {
 
     @Test
     @DisplayName("只显示版本名")
-    @Description("前置：装的是 0.3.1。期望：v0.3.1。失败说明界面上分不清装的是哪一版。")
+    @Description("前置：装的是 0.4.0。期望：v0.4.0。失败说明界面上分不清装的是哪一版。")
     void nameOnly() {
-        assertEquals("v0.3.1", VersionTag.text("0.3.1"));
+        assertEquals("v0.4.0", VersionTag.text("0.4.0"));
     }
 
     @Test
@@ -46,6 +46,6 @@ class VersionTagTest {
     @DisplayName("名字两端的空白不进入显示")
     @Description("前置：versionName 带首尾空白。期望：与不带空白时同一行字。失败说明底部会多出看不见的缩进。")
     void trimmed() {
-        assertEquals(VersionTag.text("0.3.1"), VersionTag.text(" 0.3.1 "));
+        assertEquals(VersionTag.text("0.4.0"), VersionTag.text(" 0.4.0 "));
     }
 }
