@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include "proto.h"
 
 #define RD_MAX_PORTS   4
 #define RD_STALL_SEC   15
@@ -50,6 +51,38 @@ static inline BOOL RDStickPressed(int dir, float x, float y) {
     if (dir == 1) return y > 0;
     if (dir == 2) return x < 0;
     return x > 0;
+}
+
+/* ---------------- target app, mode and announce ---------------- */
+
+/// The injected app's loopback frame port. PPSSPP keeps its own port so a stuck background app
+/// cannot hold the RetroArch input port; RetroArch takes the other.
+static inline int RDPortForBundle(NSString *bid) {
+    return [bid isEqualToString:@"org.ppsspp.ppsspp"] ? PORT_RDMFI_PSP : PORT_RDMFI;
+}
+
+/// PPSSPP binds only its built-in P1; every incoming slot collapses onto that one.
+static inline int RDCollapsePort(BOOL isPsp, int port) {
+    return isPsp ? 0 : port;
+}
+
+typedef enum { RDModeOff = 0, RDModeFake, RDModeProbe } RDMode;
+
+/// Saved mode text: trimmed; missing, empty or unknown reads as the default fake pad.
+static inline RDMode RDModeFromText(NSString *text) {
+    NSString *s = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if ([s isEqualToString:@"off"]) return RDModeOff;
+    if ([s isEqualToString:@"probe"]) return RDModeProbe;
+    return RDModeFake;
+}
+
+/// Whether a second announce attempt may go out. The list is re-queried between tries: if the app
+/// already re-asked, the first announce was seen and a second one would rebuild its input device
+/// list for nothing.
+static inline BOOL RDAnnounceShouldRetry(int tries, int queries, int queriesAtLast) {
+    if (tries >= 2) return NO;
+    if (tries > 0 && queries != queriesAtLast) return NO;
+    return YES;
 }
 
 /* ---------------- macro replay ---------------- */

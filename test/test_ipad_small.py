@@ -35,7 +35,7 @@ EXPECTED = {
     "lang": 9,
     "ips": 4,
     "offline": 9,
-    "pad": 25,
+    "pad": 39,
     "macro": 18,
     "hud": 14,
     "theme": 12,
@@ -163,6 +163,7 @@ def build_on_mac():
         raise AssertionError("Mac 上建不了目录：%s" % _clean(out)[-300:])
     for local, name in ((SRC_DIR / "dslogic.h", "dslogic.h"),
                         (ROOT / "ios" / "rdlogic.h", "rdlogic.h"),
+                        (ROOT / "ios" / "proto.h", "proto.h"),
                         (TEST_SRC, "LogicTest.m"),
                         (GOLDEN, "pad_frame.txt")):
         rc, out = mac_push(str(local), "%s/%s" % (MAC_DIR, name))

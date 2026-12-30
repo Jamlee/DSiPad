@@ -67,6 +67,24 @@ int main(int argc, char **argv) {
                d_target_alive(1000, 2000, 5000), d_target_alive(1000, 8000, 5000),
                d_target_alive(0, 2000, 5000));
         printf("RTT_FIRST %.1f RTT_SMOOTH %.1f\n", d_rtt_update(0, 10), d_rtt_update(10, 20));
+        /* Front-target and mode-key decisions the loopback socket cannot reach. */
+        printf("RESOLVE %s %s %s %s\n",
+               d_resolve_target("retroarch"), d_resolve_target("ppsspp"),
+               d_resolve_target("dsipad"), d_resolve_target("org.unknown.app"));
+        printf("BUNDLE_VALID %d %d\n",
+               d_bundle_valid("com.libretro.dist.RetroArch"), d_bundle_valid("retroarch"));
+        printf("ALREADY_FRONT %d %d %d\n",
+               d_open_already_front("com.x.game", "com.x.game"),
+               d_open_already_front("com.x.game", "com.y.game"),
+               d_open_already_front("", "com.x.game"));
+        printf("MODE_ACTION %d %d\n", d_mode_action(1), d_mode_action(0));
+        printf("STALE %d %d %d\n",
+               d_pad_stale(2000, 1000), d_pad_stale(2000, 0), d_pad_stale(5000, 1000));
+        printf("UP_INDEX %d %d %d\n",
+               d_up_target_index(9003), d_up_target_index(9004), d_up_target_index(9009));
+        printf("IPADOS %d %d %d\n",
+               d_is_ipados("iPad7,5", 13), d_is_ipados("iPad7,5", 12),
+               d_is_ipados("iPhone12,1", 13));
         return 0;
     }
     if (argc != 3) {

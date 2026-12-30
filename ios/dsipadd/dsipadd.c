@@ -59,7 +59,7 @@ static void device_name(char *out, size_t cap)
     os_version(ver, sizeof ver);
     /* iPads from 13 on call it iPadOS, and the phone shows this string verbatim as the bind
        identity, so naming it iOS there would be a lie on screen. */
-    int ipados = !strncmp(model, "iPad", 4) && atoi(ver) >= 13;
+    int ipados = d_is_ipados(model, atoi(ver));
     if (ver[0]) snprintf(out, cap, "%s · %s %s", model, ipados ? "iPadOS" : "iOS", ver);
     else        snprintf(out, cap, "%s", model);
 }
@@ -108,25 +108,13 @@ static void L(const char *fmt, ...) {
     if ((++gLogLines % 2000) == 0) rotate_if_needed();
 }
 
-/* Known apps' bundle ids. Friendly names resolve in open_app; anything not in the
-   table passes through as a raw bundle id. */
-static const char *RA_BUNDLE = "com.libretro.dist.RetroArch";
-static const char *PPSSPP_BUNDLE = "org.ppsspp.ppsspp";
+/* The board app's bundle id; an OPEN that lands on the already-front target falls back to it. */
 static const char *UI_BUNDLE = "com.example.dsipad";
 
 /* The app we last brought to the front; "" means board/UI. Front state must not be
    queried through SpringBoardServices: SBFrontmostApplicationDisplayIdentifier faults the
    root daemon with EXC_BAD_ACCESS and loses this OPEN. We only track what we opened. */
 static const char *gFront = "";
-
-/* Friendly name -> bundle id; unknown names come back as a raw bundle id. */
-static const char *resolve_target(const char *name)
-{
-    if (strcmp(name, "retroarch") == 0) return RA_BUNDLE;
-    if (strcmp(name, "ppsspp") == 0) return PPSSPP_BUNDLE;
-    if (strcmp(name, "dsipad") == 0) return UI_BUNDLE;
-    return name;
-}
 
 /* Bring an app to the front. The daemon is root, so LSApplicationWorkspace works here
    directly; the phone sends a friendly name and the real bundle id resolves on this side.
@@ -143,12 +131,11 @@ static BOOL open_app(const char *what, size_t len)
     }
     name[k] = 0;
     if (!name[0]) { L("OPEN: nothing named"); return NO; }
-    const char *bundle = resolve_target(name);
-    if (!strchr(bundle, '.')) { L("OPEN %s: neither an app name nor a bundle id", name); return NO; }
-    if (strcmp(bundle, gFront) == 0) {
-        L("OPEN %s: already in front -> back to the app", bundle);
-        bundle = UI_BUNDLE;
-    }
+    const char *target = d_resolve_target(name);
+    if (!d_bundle_valid(target)) { L("OPEN %s: neither an app name nor a bundle id", name); return NO; }
+    int already = d_open_already_front(gFront, target);
+    const char *bundle = already ? UI_BUNDLE : target;
+    if (already) L("OPEN %s: already in front -> back to the app", target);
     if (!dlopen("/System/Library/PrivateFrameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_LAZY)
         && !dlopen("/System/Library/Frameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_LAZY)) {
         L("OPEN %s: MobileCoreServices will not load", bundle);
@@ -167,7 +154,7 @@ static BOOL open_app(const char *what, size_t len)
     L("OPEN %s -> %s", bundle, ok ? "ok" : "fail");
     /* Only a successful open updates the front state; on failure the next press still
        reads as "open target from the UI". */
-    if (ok) gFront = bundle;
+    gFront = d_front_after_open(gFront, bundle, ok);
     return ok;
 }
 
@@ -209,7 +196,7 @@ static void *rtt_thread(void *arg)
                P1 17 ms, P2 7 ms, as if the two pads had different links. */
             for (int pass = 0; pass < 2; pass++)
             for (int p = 0; p < 4; p++) {
-                if (now - gPadSeen[p] > 3000) {
+                if (d_pad_stale(now, gPadSeen[p])) {
                     if (pass == 1 && gRtt[p] != 0) {
                         gRtt[p] = 0;
                         char b[64];
@@ -303,7 +290,7 @@ int main(void) {
             continue;   /* control packet: goes neither to rdmfi nor to the app */
         }
         if (m.kind == D_MODE) {
-            if (gFront[0]) {
+            if (d_mode_action(gFront[0] ? 1 : 0) == D_MODE_OPEN_BOARD) {
                 /* A target app is in front: the guide key returns to the board. Only a successful
                    open clears the front state, so the next MODE toggles the chooser again. */
                 if (open_app("dsipad", strlen("dsipad"))) gFront = "";
@@ -315,7 +302,7 @@ int main(void) {
         }
         if (m.kind == D_UP) {
             int p = d_parse_up_port(buf, (size_t)n);
-            int idx = p == PORT_RDMFI ? 0 : p == PORT_RDMFI_PSP ? 1 : -1;
+            int idx = d_up_target_index(p);
             if (idx >= 0) gTargetSeen[idx] = now_ms();
             continue;   /* heartbeat: state only, neither forwarded nor mirrored */
         }
