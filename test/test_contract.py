@@ -252,22 +252,23 @@ def test_每条用例都写了说明():
 @pytest.mark.description(
     "test_每条步骤都有定义 只查一个方向：feature 里写了、定义里没有。反过来那个方向一直没人查——"
     "map_switch_tab 与 map_tab_is 就是这么安静死掉的：函数在，装饰器早没了，谁也没再调用它，"
-    "而「切换标签」这条场景照样绿，因为真正被点的是别的东西。这里补上反向：conftest.py 的每个"
-    "顶层函数，要么挂着 step/fixture 装饰器（被注册了），要么被别处调用（是辅助函数）；两样都不是，"
+    "而「切换标签」这条场景照样绿，因为真正被点的是别的东西。这里补上反向：每个步骤文件里的顶层函数，"
+    "要么挂着 step/fixture 装饰器（被注册了），要么被别处调用（是辅助函数）；两样都不是，"
     "就是一行永远不执行的代码。")
 def test_步骤函数没有死代码():
     import ast
-    tree = ast.parse((HERE / "bdd" / "conftest.py").read_text(encoding="utf-8"))
-    defs = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
-    used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
     dead = []
-    for fn in defs:
-        deco = " ".join(ast.unparse(d) for d in fn.decorator_list)
-        if any(k in deco for k in ("when(", "then(", "given(", "step(", "fixture")):
-            continue
-        if fn.name.startswith("_") or fn.name in used or fn.name.startswith("pytest_"):
-            continue
-        dead.append(fn.name)
+    for src in STEP_SOURCES:
+        tree = ast.parse(src.read_text(encoding="utf-8"))
+        defs = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
+        used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+        for fn in defs:
+            deco = " ".join(ast.unparse(d) for d in fn.decorator_list)
+            if any(k in deco for k in ("when(", "then(", "given(", "step(", "fixture")):
+                continue
+            if fn.name.startswith("_") or fn.name in used or fn.name.startswith("pytest_"):
+                continue
+            dead.append("%s: %s" % (src.name, fn.name))
     assert not dead, ("这些函数既没挂步骤装饰器、也没人调用，等于永远不执行——"
                       "挂在它们名下的场景其实什么都没验：\n" + "\n".join(dead))
 
@@ -282,10 +283,10 @@ def test_步骤函数没有死代码():
     "定义没跟上」可以一直绿到发布前的 pre-release。这里静态对一遍：feature 里的每个步骤行，"
     "都要能被 conftest.py 的某个 pattern 匹配上。改了文案却没改定义，代价是一秒钟的失败。")
 def test_每条步骤都有定义():
-    conftest = (HERE / "bdd" / "conftest.py").read_text(encoding="utf-8")
+    text = "\n".join(src.read_text(encoding="utf-8") for src in STEP_SOURCES)
     patterns = re.findall(r"@(?:given|when|then)\(\s*(?:parsers\.parse\(\s*)?r?[\"']([^\"']+)[\"']",
-                          conftest)
-    assert patterns, "conftest.py 里一个步骤定义都没找到，这条检查自己失效了"
+                          text)
+    assert patterns, "步骤文件里一个定义都没找到，这条检查自己失效了"
 
     import parse
 
@@ -325,24 +326,26 @@ def test_每条步骤都有定义():
     "而它可能正是唯一按坐标点的那条——这台 ROM 的 uiautomator dump 会返回过期层级，坐标分支不是装饰。"
     "同一函数上叠 @when 与 @then 是正常写法（一个句子既能当动作也能当断言），不算重复。")
 def test_步骤定义不重复():
-    src = (HERE / "bdd" / "conftest.py").read_text(encoding="utf-8").splitlines()
     seen, dup = {}, []
-    for i, line in enumerate(src):
-        m = re.match(r"\s*@(?:when|then|given)\((.*)\)\s*$", line)
-        if not m:
-            continue
-        pattern, name = m.group(1), None
-        for j in range(i + 1, min(i + 5, len(src))):
-            d = re.match(r"def\s+(\w+)\(", src[j])
-            if d:
-                name = d.group(1)
-                break
-        if not name:
-            continue
-        first = seen.get(pattern)
-        if first and first[0] != name:
-            dup.append("%s：L%d 的 %s 被 L%d 的 %s 覆盖" % (pattern, first[1], first[0], i + 1, name))
-        seen[pattern] = (name, i + 1)
+    for src in STEP_SOURCES:
+        lines = src.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines, 1):
+            m = re.match(r"\s*@(?:when|then|given)\((.*)\)\s*$", line)
+            if not m:
+                continue
+            pattern, name = m.group(1), None
+            for j in range(i, min(i + 4, len(lines))):
+                d = re.match(r"\s*def\s+(\w+)\(", lines[j])
+                if d:
+                    name = d.group(1)
+                    break
+            if not name:
+                continue
+            first = seen.get(pattern)
+            if first and first[0] != name:
+                dup.append("%s：%s:L%d 的 %s 被 %s:L%d 的 %s 覆盖"
+                           % (pattern, first[2], first[1], first[0], src.name, i, name))
+            seen[pattern] = (name, i, src.name)
     assert not dup, "同一步骤定义了两遍，前一份是死代码：\n" + "\n".join(dup)
 
 @pytest.mark.epic("交付质量")
@@ -584,3 +587,34 @@ def test_仓库里没有密钥库与明文口令():
         if KEY_PASSWORD_LITERAL.search(text):
             offenders.append(rel)
     assert not offenders, "这些文件写死了签名口令，改成读环境变量：%s" % ", ".join(offenders)
+
+
+FLOORS = ROOT / "test" / "floors.json"
+# Every file that registers a step: the conftest that owns the fixtures, plus one module per page or
+# machine. They are read as one set — a step registered in `steps/mapping.py` counts exactly like one
+# written inline, and a duplicate between two files is the same silent override as within one.
+STEP_SOURCES = ([HERE / "bdd" / "conftest.py"]
+                + sorted((HERE / "bdd" / "steps").glob("*.py")))
+KNOWN_LEVELS = ("pre-commit", "pre-push", "pre-release", "device")
+KNOWN_LAYERS = ("unit", "contract", "loopback", "bdd-module", "bdd-single", "bdd-cross",
+                "build", "device-emulator", "device-real", "ui", "ui-ipad", "release-smoke")
+
+
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("用例下限登记表是可读的 JSON，名字都是真的")
+@pytest.mark.description(
+    "门禁按 test/floors.json 里的数守用例：少一条就红。文件读不出来时门禁会静默地不守任何人，"
+    "所以这里先把它当契约检查一遍——键必须是真档位、真层名，值必须是正数。")
+def test_用例下限表可读():
+    body = json.loads(FLOORS.read_text(encoding="utf-8"))
+    assert isinstance(body, dict) and body, "floors.json 是空的或不是对象"
+    unknown = [k for k in body if k not in KNOWN_LEVELS]
+    assert not unknown, "这些键不是档位：%s" % ", ".join(unknown)
+    for level, layers in body.items():
+        assert isinstance(layers, dict), "%s 下面不是对象" % level
+        bad = [l for l in layers if l not in KNOWN_LAYERS]
+        assert not bad, "%s 里有不认识的层：%s" % (level, ", ".join(bad))
+        for layer, n in layers.items():
+            assert isinstance(n, int) and n > 0, "%s / %s 的下限不是正整数：%r" % (level, layer, n)

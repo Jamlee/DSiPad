@@ -83,16 +83,34 @@ def _is_emulator(serial):
     return qemu == "1" or chars == "emulator"
 
 
+def _is_local_avd(serial):
+    """An emulator started on this machine: `emulator-5556`. A lab AVD arrives as `host:port`."""
+    return serial.startswith("emulator-")
+
+
+def _may_drive(serial):
+    """Whether the bench may be driven on this serial.
+
+    A local AVD is out, with no override: it shares a userdata image with the lab's Android10 and its
+    status bar is a different thickness, so a green there would be read as a verdict about a machine
+    nobody chose. The rule lives in `AGENTS.local.md`.
+    """
+    return not _is_local_avd(serial)
+
+
 def absent_reason():
     """Why a case cannot run, or None when it can."""
     if not (os.environ.get("ADB") or shutil.which("adb")):
         return "adb 不在 PATH"
     emu = [s for s in _device_serials() if _is_emulator(s)]
+    usable = [s for s in emu if _may_drive(s)]
     pinned = _pinned_serial()
-    if pinned in emu:
+    if pinned in usable:
         serial = pinned
+    elif usable:
+        serial = usable[0]
     elif emu:
-        serial = emu[0]
+        return "%s 是本机 AVD，不进测试（AGENTS.local.md）：AVD 用实验室的 Android10" % emu[0]
     else:
         return "adb 上没有运行中的模拟器（本工具要 root 与 /dev/uinput，零售机不适用）"
     caps = _run([adb(), "-s", serial, "shell", "ls -l /dev/uinput"])
@@ -134,11 +152,15 @@ class Lab:
     @staticmethod
     def _pick():
         emu = [s for s in _device_serials() if _is_emulator(s)]
+        usable = [s for s in emu if _may_drive(s)]
         pinned = _pinned_serial()
-        if pinned in emu:
+        if pinned in usable:
             return pinned
+        if usable:
+            return usable[0]
         if emu:
-            return emu[0]
+            raise Absent("%s 是本机 AVD，不进测试（AGENTS.local.md）：AVD 用实验室的 Android10"
+                         % emu[0])
         raise Absent("adb 上没有运行中的模拟器")
 
     def _prep(self):

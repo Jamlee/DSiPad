@@ -29,6 +29,7 @@ RUN_FILE = OUT / ("pytest-%s.jsonl" % (os.environ.get("DSIPAD_RUN") or "manual")
 BUCKETS = {
     "test_device": "设备 · 真机检查（large）",
     "test_apk": "构建产物 · 包检查（medium）",
+    "test_deb": "构建产物 · iPad 包（medium）",
     "test_contract": "契约 · 跨端一致性（small）",
     "test_hook": "测试工具 · 自点口子（small）",
     "test_junit_xml": "测试工具 · 报告（small）",
@@ -52,6 +53,7 @@ LAYER_OF = {
     "模拟手柄 · uinput（medium）": "device-emulator",
     "设备 · 真机检查（large）": "device-real",
     "构建产物 · 包检查（medium）": "build",
+    "构建产物 · iPad 包（medium）": "build",
 }
 
 
@@ -79,6 +81,9 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "avd: an emulator settles this as well as a handset")
     config.addinivalue_line("markers", "bench: needs `android/simpad`, so a rootable AVD")
     config.addinivalue_line("markers", "real: needs a handset on the LAN; an emulator cannot")
+    # A case about the package people download, as opposed to any package that builds. CI assembles
+    # the debug APK and says so (`-m "not shipped"`), because that job has no keystore to sign with.
+    config.addinivalue_line("markers", "shipped: judges out/DSiPad.apk as the release artefact")
 
 
 def _values(item, name):

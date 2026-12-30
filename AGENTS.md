@@ -45,7 +45,7 @@ uv pip install -r test/requirements.txt
 python test\gate.py --level pre-commit     # static checks, compile, JVM cases, no device
 python test\gate.py --level pre-push       # + APK/androidTest builds, AVD, iPad UI on the simulator; no phone, no Mac means the iPad sections are skipped
 python test\gate.py --level pre-release    # + product checks and archive to dist/; no real device
-python test\gate.py --level device         # the phone and the iPad only, run when the devices are free
+python test\gate.py --level device         # the phone and the iPad only, run when the owner asks
 python scripts\build_ios.py                 # cross-compile the three iPad binaries on the Mac
 python scripts\install.py                  # the release onto both real devices
 ```
@@ -69,11 +69,18 @@ script cannot do it, the script is what gets fixed.
 - The gate stamps `DSIPAD_RUN`; each suite writes `pytest-<run>.jsonl`. A pytest started by hand
   writes `pytest-manual.jsonl`, which `merge()` skips and names on the console.
 - `require_env()` runs before the first case and exits 2 with no results: `pre-commit` wants python,
-  Gradle/JDK, SDK and clang (the loopback suite compiles `fakeipad` for Windows); `pre-push` adds a
-  rootable AVD and never a physical phone; `pre-release` adds the Mac with Xcode; `device` wants the
+  Gradle/JDK, SDK and clang (the loopback suite compiles `fakeipad` for Windows); `pre-push` adds the
+  AVD named by `ANDROID_SERIAL` and never a physical phone; `pre-release` adds the Mac with Xcode and
+  the four `DSIPAD_*` signing variables (`--skip-archive` drops the signing demand); `device` wants the
   phone and the iPad and compiles nothing. No Mac is the one exemption: `pre-push` names the two iPad
-  sections as skipped and runs the rest. The `unit` floor counts the JVM cases only, so it does not
-  move.
+  sections as skipped and runs the rest.
+- **One artefact.** `out/DSiPad.apk` is the package this level is about: `pre-release` stages
+  `app-release.apk` there and judges and archives that file, every other level stages
+  `app-debug.apk`. Nothing is copied into `dist/` by hand.
+- **The .deb is judged too.** `test_deb.py` opens `dist/v<version>/dsipad_<version>_iphoneos-arm.deb`
+  and asserts the three binaries, every theme image, the install scripts and the control version. A
+  version bumped without a Mac building the package is red at `pre-release` — deliberately, because
+  nothing else notices a `.deb` that ships the binaries alone and leaves the old art on the device.
 
 ## Tests
 
@@ -89,17 +96,31 @@ Sizes follow *Software Engineering at Google* ch. 11–14. `layer` says what a c
 | `bdd-cross` | medium | two devices, real packets: `*_cross.feature` |
 | `device-emulator` | medium | `test_uipad.py`: the simpad `uinput` pad the kernel sees |
 | `device-real` | large | the attached phone and iPad answer |
-| `build` | medium | APK package and version |
+| `build` | medium | `test_apk.py`: package, version, key; `test_deb.py`: what the .deb carries |
 | `ui` | large | 35 instrumented cases: texts and layout |
 | `ui-ipad` | medium | `ios/DsiPadUITests` on the simulator via `test/ipad_ui.py` |
+| `release-smoke` | large | `test/release_smoke.py`: the artefact installed on an AVD, read off its screen |
 
 - **No SKIP.** A missing dependency is exit 2 before the first case or a red step; `pytest.skip` is
   written as a failure. `--skip-build` / `--skip-ipad-ui` / `--skip-archive` drop a section and say so
   on the console.
+- **Floors are recorded, not typed.** `test/floors.json` holds one count per level and layer; a level
+  writes its own entry with `--update-floors` on a green run, and every later run of that level is
+  red below the recorded number. Deleting a case means updating the file in the same commit.
+  `test_contract.py` checks the file parses and names real levels and layers.
+- **A case that hangs fails under its own name.** `pytest-timeout` gets `--timeout` per case
+  (`CASE_TIMEOUT` 90 s, device suites the same); the suite timeout is only a backstop for pytest
+  itself never starting.
 - **The real devices are their own level.** `--level device` is the only run that touches the phone or
   the iPad; `pre-release` never asks for them and names the four layers it cannot cover. Run it when
   the devices are free, not as part of cutting an artefact. `out/test-results/run.json` records
   `layers_not_run` on every other level, and the release note says what was never exercised.
+- **The artefact gets a run, on an AVD.** Every probe reads `files/page.json` through `run-as`, so only
+  a debuggable package can be inspected: `release-smoke` installs the release APK and reads the screen
+  instead. It runs at `pre-release` right after the bench suite, on the AVD that level already asks
+  for — an AVD is disposable, so it replaces whatever it had without asking. On a real phone the app's
+  data is not disposable, and there `--replace` is what says it may go: uninstalling clears the
+  accessibility switch, the bound address and every saved map.
 - **A broken environment fails fast.** `offline`, `unauthorized`, a service that is down or a binary
   that is missing is a red step or exit 2 within seconds. Do not wait it out, retry it, reload it or
   relax the case to get past it — fix the machine. A retry that turns red into green is the one change
@@ -124,7 +145,12 @@ list is `TEST-PLAN.zh-CN.md` §1.3.
 
 **BDD.** Every interactive feature gets a scenario in `test/bdd/features/`. Steps speak in verbs
 (`pad.pick`, `phone.applied`) defined in `test/bdd/domain.py`; log wording lives there as constants,
-never grepped in a step. `test_contract.py` checks every step line has a definition.
+never grepped in a step. Definitions live in `test/bdd/conftest.py` (fixtures, hooks, the vocabulary
+both halves share) and in `test/bdd/steps/`, one module per page or machine — `mapping.py` for the two
+drawn pages, `bench.py` for the pad bench. They register through the same decorators, so a step in
+`steps/` counts exactly like one inline. `test_contract.py` checks every step line has a definition,
+that no definition is registered twice across all of those files, and that no top-level function is
+dead.
 
 **iPad UI.** The case list lives twice on purpose — the method in `DsiPadUITests.m` and a row in
 `ipad_ui.py` — so a disappearing case fails instead of shortening the run. A tap goes through the
@@ -146,9 +172,11 @@ xcodebuild test -project ios/DsiPad.xcodeproj -scheme DsiPad \
 - iPad: unlocked, *Auto-Lock → Never*. A locked iPad suspends the app and every theme case fails.
 - `lang` is `auto` or `zh` in `shared_prefs/ds4ipad.xml`; `en` fails the cases that assert the app's
   own Chinese wording.
-- **No local emulator in the gate.** The AVD `pre-push` drives is pinned through `ANDROID_SERIAL`.
-  A local emulator on this machine shares one userdata image with the bench AVD and its image has a
-  different status bar; a green there says nothing about either, so the gate never picks it up on its own.
+- **The AVD is the lab's, named, never guessed.** `ANDROID_SERIAL` names the machine the AVD sections
+  drive; unset means exit 2, not whatever `adb devices` lists first. An emulator started on this
+  machine (`emulator-…`) is refused even when named, with no override: it shares a userdata image with
+  the lab's `Android10` and paints a different status bar, so its green is a verdict about neither the
+  lab nor the phone. `AGENTS.local.md` names the machine.
 - **An AVD stays off the LAN**: it carries the saved iPad address, so `test\uipad.py prep` turns Wi-Fi,
   data and airplane mode off. A scenario needing the network carries `pytest.mark.real`.
 - A fresh AVD needs `persist.sys.locale` `zh-CN`. A red pixel case on an AVD is not a product defect;
@@ -171,7 +199,7 @@ manifest and `build.gradle` are checked against it, and every artefact takes its
 |---|---|---|
 | alpha | my machine only | `--level pre-commit`; starts, does not crash |
 | beta | handed to other people | `--level pre-push`; feature-complete, known issues listed |
-| rc | code frozen | `--level pre-release`, then `--level device` when the devices are free; blockers only |
+| rc | code frozen | `--level pre-release`; then `--level device` when the owner asks for the real devices; blockers only |
 | release | the rc artefact | promote it, do not rebuild |
 
 alpha and beta go up as GitHub Pre-releases, so `releases/latest` keeps pointing at the last stable.

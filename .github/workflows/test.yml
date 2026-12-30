@@ -90,8 +90,12 @@ jobs:
           cp android/app/build/outputs/apk/debug/app-debug.apk out/DSiPad.apk
           test -s out/DSiPad.apk
 
+      # `-m "not shipped"`: this job assembles the debug APK and has no keystore, so the two cases
+      # that judge the release artefact (not debuggable, not the debug key) belong to pre-release.
+      # `--fail-on-skip` keeps a skipped case from reading as a pass here: the gate reads its own
+      # result rows, a bare pytest step does not.
       - name: Check the package name, version and signature
-        run: python -m pytest test/test_apk.py -q
+        run: python -m pytest test/test_apk.py -q --fail-on-skip -m "not shipped"
 
       # KVM is what makes an x86_64 image boot in seconds instead of half an hour.
       - name: Enable KVM

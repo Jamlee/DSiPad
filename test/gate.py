@@ -75,6 +75,10 @@ t_start = time.time()
 # ceiling on waiting, not a budget: the slowest real run is 198 s (thirteen BDD scenarios on an AVD).
 SUITE_TIMEOUT = 180
 BDD_TIMEOUT = 600
+# Per case, handed to pytest-timeout. A case that hangs (a modal nobody dismissed, a socket that
+# never answers) fails under its own name with its stack, instead of killing the suite at the
+# level timeout and leaving the reader to guess which of forty scenarios it was.
+CASE_TIMEOUT = 90
 
 # How many `unit` cases the Mac contributes: `test_ipad_small.py` compiles `ios/DsiPad/dslogic.h`
 # with clang and runs the decisions on the Mac. Without a Mac they are not there to count, so the
@@ -82,24 +86,34 @@ BDD_TIMEOUT = 600
 IPAD_LOGIC_CASES = 10
 mac_ready = None            # None until the level that needs a Mac asks; True/False after
 
-# A case that disappears has to be a deliberate act. The gate compares each layer's count with the
-# floor below, so deleting one turns the run red until the floor is edited in the same commit.
-# Adding cases needs no edit here.
-# Per-level case floors. A layer that shrinks below its floor is red: deleting a scenario without
-# updating the count should not pass on green. Floors differ by level because pre-push only runs the
-# AVD bench scenarios, while pre-release also runs the real-device mapping/combo ones.
-MIN_CASES = {
-    "pre-commit": {"unit": 334, "contract": 30, "loopback": 25, "bdd-module": 32},
-    "pre-push": {"unit": 334, "contract": 30, "loopback": 25, "bdd-module": 32,
-                 "bdd-single": 2, "ui-ipad": 2},
-    "pre-release": {"unit": 334, "contract": 30, "loopback": 25, "bdd-module": 32,
-                    "bdd-single": 5, "build": 3, "ui-ipad": 2},
-    "device": {"bdd-single": 13, "bdd-cross": 14, "ui": 35, "device-real": 6},
-}
+# A case that disappears has to be a deliberate act. The floors live in `test/floors.json`, one
+# count per level and layer, written by a run of that level with `--update-floors` and compared on
+# every later run: a layer that shrinks below its recorded count is red until the file is updated in
+# the same commit. Handwritten constants used to sit here and drifted -- `unit` was pinned at 334
+# while 484 cases were running, so 150 of them could have been deleted without a red line.
+FLOORS_FILE = ROOT / "test" / "floors.json"
+UPDATE_FLOORS = "--update-floors" in args
+
+
+def load_floors():
+    """Recorded counts per level, or {} before the first `--update-floors`."""
+    try:
+        body = json.loads(FLOORS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def save_floors(floors):
+    FLOORS_FILE.write_text(json.dumps(floors, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+                           encoding="utf-8")
+
 
 # `--level device` is the phone-and-iPad run on its own. It is not part of pre-release: the real devices
 # are one machine someone unplugs when they need it, so the run that ships an artefact and the run that
 # puts a pad in a game are two decisions, taken at two different times.
+# `release-smoke` is not one of them: it installs the artefact and reads the screen, and an AVD answers
+# both questions, so it rides along with the level that already has an AVD in front of it.
 DEVICE_LAYERS = ("bdd-single", "bdd-cross", "ui", "device-real")
 
 # Which layers each level owes. A layer with no records at all is as red as one that shrank:
@@ -107,7 +121,8 @@ DEVICE_LAYERS = ("bdd-single", "bdd-cross", "ui", "device-real")
 EXPECT_LAYERS = {
     "pre-commit": ("unit", "contract", "loopback", "bdd-module"),
     "pre-push": ("unit", "contract", "loopback", "bdd-module", "bdd-single", "ui-ipad"),
-    "pre-release": ("unit", "contract", "loopback", "bdd-module", "bdd-single", "build", "ui-ipad"),
+    "pre-release": ("unit", "contract", "loopback", "bdd-module", "bdd-single", "build", "ui-ipad",
+                    "release-smoke"),
     "device": DEVICE_LAYERS,
 }
 
@@ -215,13 +230,23 @@ def gradle(*tasks):
         raise RuntimeError("gradle %s exited with %d" % (" ".join(tasks), r.returncode))
 
 
-def copy_apk():
-    """assembleDebug writes a signed APK; the gate and test_apk.py expect out/DSiPad.apk."""
-    src = ROOT / "android" / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
+def stage_apk(release=False):
+    """Copy the package this level is about into out/DSiPad.apk.
+
+    pre-release judges and archives the file people download, so it stages the release build; every
+    other level stages the debug one, which is also the only one the probe suites can read (`run-as`
+    wants a debuggable package). Before this, the gate always staged the debug build and a release
+    handed out by hand was a package no run had ever looked at — the device level then went red on a
+    phone holding the shipped build, for reasons that were about packaging, not about the pad.
+    """
+    kind, name = ("release", "app-release.apk") if release else ("debug", "app-debug.apk")
+    src = ROOT / "android" / "app" / "build" / "outputs" / "apk" / kind / name
     if not src.exists():
         raise RuntimeError("no APK at %s" % src)
     OUT.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(src, OUT / "DSiPad.apk")
+    print("          产物：%s -> out/DSiPad.apk" % name)
+
 
 
 def need_pytest():
@@ -232,7 +257,7 @@ def need_pytest():
     require_env() asks this before the first case, so it normally answers yes.
     """
     import importlib.util
-    missing = [m for m in ("pytest", "pytest_bdd")
+    missing = [m for m in ("pytest", "pytest_bdd", "pytest_timeout")
                if importlib.util.find_spec(m) is None]
     if missing:
         raise Absent("this Python (%s) lacks %s — run: %s" % (PY, ", ".join(missing), VENV_FIX))
@@ -245,10 +270,21 @@ def probe(kind):
     """(what is missing, how to fix it) for one dependency, or None when it is there."""
     if kind == "python":
         import importlib.util
-        missing = [m for m in ("pytest", "pytest_bdd")
+        missing = [m for m in ("pytest", "pytest_bdd", "pytest_timeout")
                    if importlib.util.find_spec(m) is None]
         if missing:
             return ("这个 Python 缺 %s（%s）" % (", ".join(missing), PY), VENV_FIX)
+        return None
+    if kind == "signing":
+        # What pre-release needs to hand out a package: the keystore and the three secrets around it.
+        # Without them both build types fall back to the debug key, which installs and cannot ship.
+        missing = [v for v in ("DSIPAD_KEYSTORE", "DSIPAD_STORE_PASSWORD",
+                               "DSIPAD_KEY_ALIAS", "DSIPAD_KEY_PASSWORD")
+                   if not (os.environ.get(v) or "").strip()]
+        if missing:
+            return ("没有签名环境变量 %s：release 包会退回 debug 签名，发不得" % ", ".join(missing),
+                    "按 AGENTS.local.md 的设置导出 DSIPAD_KEYSTORE / DSIPAD_STORE_PASSWORD / "
+                    "DSIPAD_KEY_ALIAS / DSIPAD_KEY_PASSWORD 再跑；只查产物不要签名时用 --skip-archive")
         return None
     if kind in ("gradle", "sdk"):
         import device_ui
@@ -266,14 +302,21 @@ def probe(kind):
         return None
     if kind == "avd":
         dev = handset_for(avd_only=True)
-        if not dev:
-            return ("adb 里没有在线的 AVD（gate 不接真机）",
-                    "在本机起一台可 root 的 AVD，并把它的 serial 给到 `ANDROID_SERIAL`")
+        if dev:
+            return None
         import device_ui
-        if not device_ui.is_avd(device_ui.sdk_dir(), dev):
-            return ("手机侧行为要一台可 root 的 AVD，现在只有 %s" % dev,
-                    "起一台本机 AVD，不要拿插着的手机顶替")
-        return None
+        sdk = device_ui.sdk_dir()
+        want = (os.environ.get("ANDROID_SERIAL") or "").strip()
+        # Three refusals, each saying which mistake was made: nothing was named, what was named is a
+        # phone, or what was named is an AVD started on this machine.
+        if want and sdk and want in device_ui.devices(sdk):
+            why = device_ui.local_avd_refusal(want)
+            if why:
+                return (why, "把 `ANDROID_SERIAL` 指到实验室的 Android10")
+            return ("手机侧行为要一台 AVD，`ANDROID_SERIAL` 指的是 %s（手机）" % want,
+                    "把 `ANDROID_SERIAL` 指到实验室的 Android10")
+        return ("没有可用的 AVD：`ANDROID_SERIAL` 没设，或它指向的设备不在 adb 里",
+                "把这一档要用的 AVD 给到 `ANDROID_SERIAL`（实验室的 Android10）；gate 不会自己挑")
     if kind in ("mac", "xcode"):
         import machost
         try:
@@ -338,6 +381,11 @@ def require_env():
     # the same mistake as recording a skip.
     if not skip_build and level != "pre-commit":
         need += ["avd"]
+    # pre-release archives the package people download, so it has to be signed with the project key,
+    # not the debug one. `--skip-archive` asks for the artefact check without the archive, and then
+    # the debug-key fallback is fine.
+    if level == "pre-release" and not skip_archive:
+        need += ["signing"]
     # No Mac is not a missing dependency: ask once, up front, and take the two iPad sections out of
     # this run if the answer is no. This happens even under --skip-build, because the layers this
     # level owes are decided here and not by a later step.
@@ -360,7 +408,7 @@ def require_env():
     print("   依赖：%d 项都在场（%s）" % (len(set(need)), " / ".join(dict.fromkeys(need))))
 
 
-def suite(*target, env=None, timeout=SUITE_TIMEOUT):
+def suite(*target, env=None, timeout=SUITE_TIMEOUT, case_timeout=CASE_TIMEOUT):
     """一个 pytest 套件，结果由 conftest 写成 `pytest-<run>.jsonl`。
 
     `--rootdir` 必须显式指到 test/：这个仓库根上有 .git，pytest 会把 rootdir 定到仓库根，
@@ -368,6 +416,9 @@ def suite(*target, env=None, timeout=SUITE_TIMEOUT):
 
     `env` 加在进程环境上，用来把 `ANDROID_SERIAL` 钉到这一档该跑的那台机器：同一个 `-m` 选择器
     在不同档位指向不同的设备（映射跑 AVD，扫描跑真机），而子进程只认环境变量。
+
+    `case_timeout` 交给 pytest-timeout：卡住的那一条按自己的名字红，并带上它停在哪一行；`timeout`
+    仍然是整场的天花板，只在解释器本身没起来时才用得上。
 
     A pytest run exits 0 even when every case inside skipped, so the gate has to read the counts
     itself. A skip fails the step at every level (`-rs` prints the reason each one gave): a case
@@ -378,6 +429,7 @@ def suite(*target, env=None, timeout=SUITE_TIMEOUT):
     run_env.update(env or {})
     try:
         r = subprocess.run([PY, "-X", "utf8", "-m", "pytest", "-q", "--no-header", "-rs",
+                            "--timeout", str(case_timeout), "--timeout-method", "thread",
                             "--rootdir", str(ROOT / "test")] + list(target),
                            cwd=str(ROOT / "test"), capture_output=True, text=True,
                            encoding="utf-8", errors="replace", env=run_env, timeout=timeout)
@@ -402,35 +454,32 @@ def suite(*target, env=None, timeout=SUITE_TIMEOUT):
 def handset_for(real=False, avd_only=False):
     """Serial of the machine the phone-side cases should drive, or "" when adb has none.
 
-    Order: `ANDROID_SERIAL`, then the handset. A local AVD is never picked up on its own: it shares
-    one userdata with the lab's Android10, and its image has a different status bar, so a green there
-    says nothing about either the lab or the phone. The AVD gate names its device through
-    `ANDROID_SERIAL`, which is the only way an emulator reaches here.
+    `ANDROID_SERIAL` decides. Nothing is inferred from whatever adb happens to list: a gate that
+    silently drove whichever answered first would hand back a verdict about a machine nobody chose.
 
-    `real=True` drops every emulator. The scan and the cross-machine scenarios fire UDP on the
-    phone's own interface; an emulator sits behind a NAT that carries unicast to the LAN but drops
-    the broadcast a freshly started end depends on, so a red there blames the code for the network.
+    A local AVD is refused even when named. `AGENTS.local.md` keeps the AVD on the lab's `Android10`;
+    a local one shares a userdata image with it and paints a different status bar, so its green would
+    be read as a verdict about the lab. There is no override.
+
+    `real=True` drops every emulator, even a pinned and permitted one. The scan and the cross-machine
+    scenarios fire UDP on the phone's own interface; an emulator sits behind a NAT that carries
+    unicast to the LAN but drops the broadcast a freshly started end depends on, so a red there
+    blames the code for the network.
 
     `avd_only=True` is the reverse: the local gate never touches a plugged phone, so a phone is not
-    a substitute for the AVD this level asked for.
+    a substitute for the AVD this level asked for, pinned or not.
     """
     try:
         import device_ui
         sdk = device_ui.sdk_dir()
         if not sdk:
             return ""
-        devs = device_ui.devices(sdk)
         want = (os.environ.get("ANDROID_SERIAL") or "").strip()
-        if want in devs and not (real and device_ui.is_avd(sdk, want)):
-            return want
-        if avd_only:
-            for d in devs:
-                if device_ui.is_avd(sdk, d):
-                    return d
+        if not want or want not in device_ui.devices(sdk):
             return ""
-        for d in devs:
-            if not device_ui.is_avd(sdk, d):
-                return d
+        if device_ui.is_avd(sdk, want):
+            return "" if real or device_ui.local_avd(want) else want
+        return want if not avd_only else ""
     except (OSError, subprocess.SubprocessError, ImportError):
         return ""
     return ""
@@ -477,7 +526,10 @@ def android_label():
 # 必须插着手机或点亮 iPad 才跑得动的层。用来把「这台机器上就能跑」和「设备在场才跑」两个分母分开。
 # ui-ipad rides on a simulator, but it is still a screen: it needs the Mac and Xcode, and nothing
 # about it runs on the machine that types the commit.
-NEEDS_DEVICE = ("bdd-single", "bdd-cross", "device-emulator", "device-real", "ui", "ui-ipad")
+# Which layers need a device or a Mac at all, as opposed to the ones a plain checkout can run. Used
+# for the "offline / needs to be there" split in the summary, and to name what a level never touched.
+NEEDS_DEVICE = ("bdd-single", "bdd-cross", "device-emulator", "device-real", "ui", "ui-ipad",
+                "release-smoke")
 
 
 def layer_rows():
@@ -508,9 +560,10 @@ def print_layers():
         "bdd-module": "BDD · 模块", "bdd-cross": "BDD · 跨端",
         "device-emulator": "设备 · 模拟器", "device-real": "设备 · 真机",
         "build": "构建产物", "ui": "UI · 屏幕", "ui-ipad": "UI · iPad 屏幕",
+        "release-smoke": "发行包 · 上机",
     }
     order = ("unit", "contract", "loopback", "bdd-module", "bdd-single", "bdd-cross",
-             "build", "device-emulator", "device-real", "ui", "ui-ipad")
+             "build", "device-emulator", "device-real", "ui", "ui-ipad", "release-smoke")
     keys = sorted(agg, key=lambda k: (order.index(k) if k in order else len(order), k))
     total = {"n": 0, "ok": 0, "bad": 0, "s": 0.0}
     print("\n== 按层 ==")
@@ -529,14 +582,15 @@ def print_layers():
     print("   可离线 | %d 条（提交前跑得动）" % off)
     print("   需在场 | %d 条（手机 / iPad / 模拟器在场才跑得动）" % need)
     if level != "device":
-        # The real devices are a level of their own, so every non-device run names the four layers it
-        # cannot cover: a green here never means a pad was put in a game.
-        print("   真机四层（手机界面 / 跨端 BDD / 真机 E2E / 单机真机场景）这一轮没有跑："
-              "它们在 --level device 上单独跑。")
-    if level != "pre-release":
+        # The real devices are a level of their own, so every non-device run names what it cannot
+        # cover: a green here never means a pad was put in a game. The list is derived, not typed —
+        # a layer that moves levels must not leave a sentence behind claiming the old arrangement.
+        print("   要真机的那几层（%s）这一轮没有跑：它们在 --level device 上单独跑。"
+              % " / ".join(DEVICE_LAYERS))
+    if level not in ("pre-release", "device"):
         # Name only what this level really did not run. The iPad UI layer moved into pre-push, so a
         # fixed sentence that still lists it would tell the reader the opposite of what happened.
-        absent = ["手机界面（instrumented）", "真机 E2E"]
+        absent = ["手机界面（instrumented）", "真机 E2E", "发行包上机"]
         if level == "pre-commit" or mac_ready is False:
             absent.insert(0, "iPad 界面")
         print("   本阶段未执行：%s —— 更高档位才跑，所以「0 失败」只代表上面这几层"
@@ -567,7 +621,7 @@ def environment():
         "android": android_label(),
         # A run that never touched a phone or an iPad says so in its own record: the release note
         # and anyone reading the archive later has to know which layers were not exercised.
-        "layers_not_run": [] if level == "device" else list(DEVICE_LAYERS),
+        "layers_not_run": [l for l in NEEDS_DEVICE if l not in expected_layers(level)],
         "scope": {"groups": len(agg), "cases": sum(r["n"] for r in agg.values())},
     }
     RESULTS.mkdir(parents=True, exist_ok=True)
@@ -635,6 +689,10 @@ if not skip_build:
     tasks = [":app:testDebugUnitTest"]
     if level != "pre-commit":
         tasks += [":app:assembleDebug", ":app:assembleDebugAndroidTest"]
+    # pre-release hands out the release package, so it compiles that one too. Both are built: the
+    # debug APK is what the probe suites read, the release APK is what people install.
+    if level == "pre-release":
+        tasks += [":app:assembleRelease"]
 
     def _unit_cases():
         gradle(*tasks)
@@ -645,7 +703,7 @@ if not skip_build:
             raise RuntimeError("JUnit 5 wrote no rows (%s): the test task did not run, or the "
                                "listener did not load" % p.name)
         if level != "pre-commit":
-            copy_apk()
+            stage_apk(release=level == "pre-release")
 
     if level == "pre-commit":
         run("单元 · 纯计算（small）：Gradle 编译 + JUnit 5", _unit_cases)
@@ -689,6 +747,26 @@ if level != "pre-commit" and not skip_build:
         lambda s=dev: suite("-m", "bench", "bdd", timeout=BDD_TIMEOUT,
                             env={"ANDROID_SERIAL": s}))
 
+    if level == "pre-release":
+        # The artefact, on the AVD. Every other suite here reads `files/page.json` through `run-as`,
+        # which only a debuggable package answers, so the build people install would otherwise leave
+        # with two static checks and no run. It goes after the bench suite because installing it
+        # replaces the debug package, and an AVD is disposable — unlike the phone.
+        def shipped(s=dev):
+            r = subprocess.run([PY, "-X", "utf8", str(ROOT / "test" / "release_smoke.py"),
+                                "--serial", s, "--replace"],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace")
+            out = (r.stdout or "") + (r.stderr or "")
+            for line in out.strip().splitlines()[-10:]:
+                print("          " + line)
+            if r.returncode == 2:
+                raise Absent(out.strip().splitlines()[-1] if out.strip() else
+                             "the shipped package could not be installed")
+            if r.returncode != 0:
+                raise RuntimeError("not every shipped-package case passed")
+
+        run("发行包上机（large）：装得上 / 不是调试包 / 起得来 / 版本行 / 地址行", shipped)
+
     head("iPad 界面")
     # XCUITest is the only suite that taps a control on the iPad build: the self-tap hook answers a
     # verdict, it does not press anything. The project is compiled and driven on the Mac; exit 2
@@ -717,6 +795,11 @@ if level != "pre-commit" and not skip_build:
 if level == "pre-release":
     head("产物校验")
     run("apk 包名 / 版本 / 签名", lambda: suite("test_apk.py"))
+    # The .deb is the only thing that reaches the iPad, and nothing used to look inside it: a package
+    # with the binaries alone still left the previous theme art on the device. Offline, and the file
+    # is already on disk, so this costs nothing.
+    run("ipad 包：三个二进制 / 主题图 / control 版本 / 安装脚本",
+        lambda: suite("test_deb.py"))
 
     def archive():
         cfg = json.loads((ROOT / "test" / "contract.json").read_text(encoding="utf-8"))
@@ -781,10 +864,37 @@ try:
     seen = {}
     for rec in payload.get("records", []):
         seen[rec["layer"]] = seen.get(rec["layer"], 0) + 1
-    floors = MIN_CASES.get(level, {})
-    for layer, min_n in floors.items():
-        if layer in seen and seen[layer] < min_n:
-            short_layers.append("%s：%d 条，下限 %d" % (layer, seen[layer], min_n))
+    floors = load_floors()
+    if UPDATE_FLOORS:
+        # Only a green run may set a floor. A level half-run (a suite that skipped, a device that
+        # walked off) would otherwise bake "whatever happened to execute" in as the new minimum, and
+        # the next red run would look normal because it matches the wreckage.
+        bad = sum(1 for rec in payload.get("records", []) if rec.get("status") != "passed")
+        if fail or bad:
+            fail += 1
+            print("\n[FAIL] 这一轮有 %d 条没通过、%d 个步骤失败：不写下限。先让它全绿。" % (bad, fail - 1))
+        else:
+            # One level at a time: a level's floors are the counts that level actually produced, so
+            # `--level device --update-floors` writes what the phone and the iPad ran and leaves the
+            # offline levels alone.
+            recorded = floors.setdefault(level, {})
+            recorded.update(seen)
+            save_floors(floors)
+            print("   下限已写入 %s [%s]：%s" % (FLOORS_FILE.name, level,
+                                                " / ".join("%s %d" % kv for kv in sorted(seen.items()))))
+    else:
+        for layer, min_n in sorted(floors.get(level, {}).items()):
+            if layer in seen and seen[layer] < min_n:
+                short_layers.append("%s：%d 条，下限 %d" % (layer, seen[layer], min_n))
+        # A floor only catches shrinkage. If the run has grown well past it, the guard has less to
+        # stand on than it looks: say so instead of letting the number rot for another month.
+        grown = ["%s %d→%d" % (layer, floors[level][layer], seen[layer])
+                 for layer in sorted(floors.get(level, {}))
+                 if layer in seen and seen[layer] > floors[level][layer]]
+        if grown:
+            print("   下限比实际低（%s）：跑一次 `--update-floors` 把登记数跟上。" % "，".join(grown))
+        if level not in floors:
+            print("   这一档还没有登记过下限：跑一次 `--update-floors` 才会开始守它。")
     for layer in expected_layers(level):
         if layer not in seen:
             short_layers.append("%s：一条记录都没有" % layer)
@@ -815,7 +925,7 @@ print_layers()
 
 if short_layers:
     fail += 1
-    print("\n[FAIL] 本轮用例比登记的少（删用例要在同一次提交里改 MIN_CASES）：")
+    print("\n[FAIL] 本轮用例比登记的少（删用例要在同一次提交里跑 --update-floors）：")
     for s in short_layers:
         print("   - " + s)
 

@@ -21,9 +21,11 @@
 |---|---|---|---|
 | 本机 | Windows | 跑门禁、编 Android、跑环回与契约 | — |
 | Mac 虚拟机 | macOS · Xcode · x86_64 | 编 iPad 纯逻辑（`ios/test/LogicTest.m`）、跑 iPad 界面 XCUITest | `mac.host` / `mac.port` / `mac.user`，写在 `AGENTS.local.md` |
-| 可 root 的 AVD | 本机起一台，`google_apis` x86_64 镜像 | 手机侧行为、simpad 台架假手柄热插拔（要 `/dev/uinput`） | `ANDROID_SERIAL` 指到它，脚本 `test/uipad.py` |
+| AVD | 实验室 192.168.1.11 上的 `Android10`（API 29） | 手机侧行为、simpad 台架假手柄热插拔（要 `/dev/uinput`）、发行包上机 | `ANDROID_SERIAL` 指到它，脚本 `test/uipad.py` |
 | 手机 | OPPO R17 Pro `PBDM00` · Android 10 · ColorOS V7.1 | 手机界面、跨端两条腿之一 | 无线 `adb`，序列见 `phone.serial` |
 | iPad | mini 2 · iOS 12.5.8 · 越狱 | 守护进程、`rdmfi`、界面自点 | `plink`，地址与口令见 `ipad.*` |
+
+本机模拟器（`emulator-…`）不进测试：它和实验室那台共用一份 userdata，状态栏厚度也不一样，红绿既不代表实验室也不代表手机。被 `ANDROID_SERIAL` 指名也拒绝，没有开关可放开。AVD 拿不到时是 `exit 2`，不是换成手机顶上。
 
 iPad 上三件产物（`DsiPad`、`rdmfi.dylib`、`dsipadd`）一律在 Mac 上交叉编译，设备上不编任何东西；模拟器只跑界面用例。模拟器和 iOS 12 真机不是同一个世界，模拟器只证明「控件找得到、点得中」，不当产品判据；Mac 连上后第一件事是 Xcode 许可是否已同意，没同意连 `clang` 都拒绝编译。
 
@@ -45,7 +47,7 @@ iPad 上三件产物（`DsiPad`、`rdmfi.dylib`、`dsipadd`）一律在 Mac 上�
 ### 1.4 本地配置与前置检查
 
 - 唯一配置文件是 `AGENTS.local.md`（gitignore），`test/localenv.py` 按 `key = value` 读。地址、序列、密钥都写死在这里，不靠发现；仓库里不放模板。
-- 跑真机前先 `python test\preflight.py`：手机 `mWakefulness`、`stay_on_while_plugged_in`、无障碍开关、语言档，iPad 的 `WHOAMI` 应答与日志心跳。哪项不满足，`pre-release` 就在第一条用例之前拒绝运行并点名。
+- 跑真机前先 `python test\preflight.py`：手机 `mWakefulness`、`stay_on_while_plugged_in`、无障碍开关、语言档，iPad 的 `WHOAMI` 应答与日志心跳。哪项不满足，`--level device` 就在第一条用例之前拒绝运行并点名。
 - 只能由人做的三件：手机常亮、iPad 解锁且自动锁设为永不、`lang` 不是 `en`（`en` 会让按中文文案找控件的用例假红）。
 
 ## 2 测试矩阵
@@ -60,29 +62,30 @@ L1–L4 是本文的规模分组，不是报告里的字段；报告按工具链
 | L1 单元与契约 | 不碰网络，不碰设备 | JVM、逐字节比对、引用扫描；iPad 纯 C 逻辑要 Mac 上的 clang，归 `pre-push` | 判断对不对、生成物一致 |
 | L2 环回 | 本机两个进程，真 socket，包不出网卡 | `fakeipad` 编成 Windows 程序后真发 UDP，中间可夹代理 | 这串字节进来怎么处理、注入链路本身 |
 | L3 单端界面 | 1 台机器 | 手机按文字与 `page.json` 断言；iPad 用 `tap.json` 自点 | 模型变了屏幕跟没跟 |
-| L4 真机 | 2 台机器 + RetroArch | `test_device.py` 6 条 + 跨端 14 个场景，条件轮询 | 整条链路通、两端状态对得上 |
+| L4 真机 | 2 台机器 + RetroArch | `test_device.py` 加跨端场景，条件轮询 | 整条链路通、两端状态对得上 |
 
 - L2 的代理固定种子，可丢包、延迟、乱序、重复，同一颗种子每次同样的序列；它验的是分类与端口校验，不是真实网络。
-- L3 手机侧 13 个场景：位号弹窗、熄屏黑幕、皮肤页、虚拟手柄、映射页、卡片收起与置前。iPad 侧三组：皮肤切换与重绘（13 套）、设置页齿轮与语言档、清空与关闭。
+- L3 手机侧：位号弹窗、熄屏黑幕、皮肤页、虚拟手柄、映射页、卡片收起与置前。iPad 侧三组：皮肤切换与重绘（每套一格）、设置页齿轮与语言档、清空与关闭。
 - L4 只问「两台真机器连得上、按键到得了、两端状态对得上」，判定逻辑的语义在 L1 / L2 已经问过。
-- 条数不写进本文，门禁每次现算。
+- 条数不写进本文：`test/floors.json` 记着每一档每层跑绿时的条数，少一条就红。
 
 ### 2.2 质量门禁
 
-低档是高档的子集，只加不换。
+四档按顺序往严里排：`pre-commit` ⊂ `pre-push` ⊂ `pre-release`，逐级只加不换。`device` 不在这条链上：它只测真手机与真 iPad，不与 `pre-release` 挂钩，只有人明确说「真机测试」时才跑。
 
 | 档 | 跑什么 | 耗时 |
 |---|---|---|
 | `--level pre-commit` | L1 的 JVM 与契约部分 + L2（iPad 纯 C 要 Mac 的 clang，不在这档） | 冷约 40–60 s，增量约 10 s |
-| `--level pre-push` | 加 APK 构建、androidTest 编译、iPad 纯 C 逻辑（10 条，Mac 上编）、手机侧行为（映射与连招、热插拔，在 AVD 上）、iPad 界面 XCUITest（在 Mac 的模拟器上）；不接真机，没有 macOS 时后两段略过 | 热约 7 min，冷约 16 min |
-| `--level pre-release` | 加模拟器、真机 6 条、手机界面 35 条（instrumented）、iPad 单机与跨端场景、产物校验、归档 | 约 25 min |
+| `--level pre-push` | 加 APK 构建、androidTest 编译、iPad 纯 C 逻辑（Mac 上编）、手机侧行为（映射与连招、热插拔，在 AVD 上）、iPad 界面 XCUITest（在 Mac 的模拟器上）；不接真机，没有 macOS 时后两段略过 | 热约 7 min，冷约 16 min |
+| `--level pre-release` | 加 AVD 上的实体手柄热插拔与发行包上机、iPad 界面 XCUITest（有 macOS 时）、产物校验（APK 与 `.deb`）、归档；不碰真机 | 约 3 min（无 macOS 时） |
+| `--level device` | 真机 6 条、手机界面 35 条（手机）、iPad 单机与跨端场景；设备空出来才跑 | 约 25 min |
 
 五条规矩：
 
-- 门禁开跑前先查依赖（`require_env()`）：`pre-commit` 要 python + Gradle/JDK + SDK + clang（环回套件要把 `fakeipad` 编成 Windows 程序），`pre-push` 再加可 root 的 AVD（不接真机），`pre-release` 再加 Mac 上的 Xcode（有 macOS 时）、真手机、真 iPad。缺一样就 `exit 2`，一条用例都不跑，也不写结果。要少跑某一段用 `--skip-build` / `--skip-device` / `--skip-ipad-ui` / `--skip-archive` 明说，那几段不进清单。没有 macOS 是唯一不 `exit 2` 的缺项：iPad 纯逻辑与 XCUITest 两段点名略过，其余照跑（`unit` 的下限只算 JVM 那批，不缺这两段）。
+- 门禁开跑前先查依赖（`require_env()`）：`pre-commit` 要 python + Gradle/JDK + SDK + clang（环回套件要把 `fakeipad` 编成 Windows 程序），`pre-push` 再加 AVD（`ANDROID_SERIAL` 指到实验室的 `Android10`；不接真机、本机模拟器不算），`pre-release` 再加 Mac 上的 Xcode（有 macOS 时）与签名变量，`device` 要真手机与真 iPad。缺一样就 `exit 2`，一条用例都不跑，也不写结果。要少跑某一段用 `--skip-build` / `--skip-ipad-ui` / `--skip-archive` 明说，那几段不进清单；真机不靠旗标，它自成一档。没有 macOS 是唯一不 `exit 2` 的缺项：iPad 纯逻辑与 XCUITest 两段点名略过，其余照跑（`unit` 的下限只算 JVM 那批，不缺这两段）。发版时先跑 `pre-release` 出包，人点名再跑 `device` 上真机。
 - 同一时间只跑一个门禁：抢 `out/gate.lock`，抢不到就报占用者 pid 并 `exit 3`，不排队也不覆盖。
 - 每个套件有等待上限（一般 180 s，BDD 600 s）。超时杀掉并记失败，写明「N 秒没有返回」，不挂住整轮。
-- 每层有用例数下限（`test/gate.py` 的 `MIN_CASES`），每档还有一份「该出现的层」清单（`EXPECT_LAYERS`）：条数低于下限、或整层一条记录都没有，都红。`--skip-*` 拿掉的层从这份清单里一并去掉。
+- 每层有用例数下限，登记在 `test/floors.json`：某一档跑绿之后 `--update-floors` 把这一档每层的条数写进去，平时只比对，红的 run 不写下限。每档还有一份「该出现的层」清单（`EXPECT_LAYERS`）：条数低于下限、或整层一条记录都没有，都红。`--skip-*` 拿掉的层从这份清单里一并去掉。
 - 不纳入的三件事：界面截图比对、给 Activity 和绘制类补单测、只跑改动相关的用例。覆盖率也不接（`build.gradle` 里已去掉 JaCoCo）。
 
 ### 2.3 CI
@@ -99,7 +102,7 @@ L1–L4 是本文的规模分组，不是报告里的字段；报告按工具链
 - AVD 的屏幕固定 320x640，全屏画布拿不到窗口焦点，而且 API 34+ 首次启动会弹「为旧版 Android 构建」的系统框。按这些点判不动的用例标 `@RealScreen`，CI 用 `notAnnotation` 排除，真机上照跑。
 - 各 job 同时解析同一批依赖会撞 Maven Central 的 429，所以都挂 `gradle/actions/setup-gradle@v4` 复用 `~/.gradle`；`DSIPAD_NO_MIRROR=1` 让 Gradle 只走 `google()` 与 `mavenCentral()`。
 - `ipad-ui` 默认不动：这个账号拿不到 macOS runner（探针 job 排队一秒即 `cancelled`），绑定支付方式或挂自托管 Mac 后把仓库变量置 1。
-- 真机套件不在 CI 里：`pre-release` 要手机、iPad，只在本地跑。本地 `pre-push` 与 CI 同口径 —— 只用一台可 root 的 AVD 与 macOS，不碰插着的真机；没有 macOS 时 iPad 那两段被点名略过。这台 AVD 由 `ANDROID_SERIAL` 指定，gate 不会自己挑本机模拟器。
+- 真机套件不在 CI 里：`--level device` 要手机、iPad，只在本地跑。本地 `pre-push` 与 CI 同口径 —— 只用一台 AVD 与 macOS，不碰插着的真机；没有 macOS 时 iPad 那两段被点名略过。这台 AVD 由 `ANDROID_SERIAL` 指定；不指定就 `exit 2`，gate 不自己挑。
 
 ### 2.4 本地与 CI 的分工
 
@@ -114,17 +117,19 @@ L1–L4 是本文的规模分组，不是报告里的字段；报告按工具链
 | 环回与弱网 `test_fakeipad.py` | loopback | clang | 三档 | `gate` |
 | APK 构建 + `test_apk.py` | build | SDK | `pre-push`、`pre-release` | `gate`（每次 push） |
 | iPad 纯逻辑 `test_ipad_small.py` | unit | macOS + clang | `pre-push`、`pre-release` | 不跑 |
-| 手机侧行为：映射与连招（AVD） | bdd-single | 可 root 的 AVD | `pre-push`、`pre-release` | 不跑 |
+| 手机侧行为：映射与连招（AVD） | bdd-single | 实验室 AVD | `pre-push`、`pre-release` | 不跑 |
 | 实体手柄热插拔（AVD） | bdd-single | AVD 上的 `/dev/uinput` + 已装 `:simpad` | `pre-push`、`pre-release` | 不跑 |
 | iPad 界面 XCUITest | ui-ipad | macOS + Xcode + 模拟器 | `pre-push`、`pre-release` | `ipad-ui`（默认关） |
-| 手机界面 35 条（instrumented） | ui | 手机或 AVD | `pre-release`（手机） | `gate`（API 29）、`emulator`（30–36），减 `@RealScreen` |
-| 真机链路 `test_device.py` | device-real | 手机 + iPad | `pre-release` | 不跑 |
-| BDD 单机：iPad 换肤 / 设置页齿轮 / 语言档 / 包内插画 | bdd-single | 手机 + iPad | `pre-release` | 不跑 |
-| BDD 跨端：手机跟随 / 后台追平 / 冷启动被重新认领 | bdd-cross | 手机 + iPad + 局域网 | `pre-release` | 不跑 |
+| 手机界面 35 条（instrumented） | ui | 手机或 AVD | `device`（手机） | `gate`（API 29）、`emulator`（30–36），减 `@RealScreen` |
+| 发行包上机 `test/release_smoke.py` | release-smoke | 实验室 AVD（真机也行，本机模拟器不行） | `pre-release` | 不跑 |
+| 真机链路 `test_device.py` | device-real | 手机 + iPad | `device` | 不跑 |
+| BDD 单机：iPad 换肤 / 设置页齿轮 / 语言档 / 包内插画 | bdd-single | 手机 + iPad | `device` | 不跑 |
+| BDD 跨端：手机跟随 / 后台追平 / 冷启动被重新认领 | bdd-cross | 手机 + iPad + 局域网 | `device` | 不跑 |
+| `.deb` 内容 `test_deb.py` | build | 无（读 Mac 打好的包） | `pre-release` | 不跑 |
 | 归档到 `dist/` | — | 已构建的 APK | `pre-release` | 不跑 |
 
 - CI 的 `gate` 跑的是 `--level pre-commit`，所以那四层照旧按门禁的规矩判定；APK 与 Android 10 上的 instrumented 是它自己加的旁路步骤，不进 `merged.json`，红了照样退出非零。
-- 本地 `pre-push` 只用一台 AVD 与 macOS，不接插着的真机：`gate.py` 的 `handset_for(avd_only=True)` 只认 AVD，没有 AVD 就 `exit 2` 让你起一台，不会拿手机顶上。这台 AVD 由 `ANDROID_SERIAL` 指定，gate 不会自己挑本机模拟器。AVD 要先 `python test\uipad.py prep`（root、`/dev/uinput` 可写、断网），`:simpad` 要装一次（`python test\uipad.py install <apk>`）；CI 在 Android 10 那一步自己做这几件事。
+- 本地 `pre-push` 只用一台 AVD 与 macOS，不接插着的真机：`gate.py` 的 `handset_for(avd_only=True)` 只认 `ANDROID_SERIAL` 指过去的 AVD，不指定就 `exit 2` 点名，既不拿手机顶上、也不挑 adb 里第一台。本机 AVD（`emulator-…`）就算被指名也拒绝，没有开关；AVD 用实验室的 `Android10`。AVD 要先 `python test\uipad.py prep`（root、`/dev/uinput` 可写、断网），`:simpad` 要装一次（`python test\uipad.py install <apk>`）；CI 在 Android 10 那一步自己做这几件事。
 - production 构建（抽屉里的手机）`adb root` 被拒，`/dev/uinput` 改不了权限，所以热插拔那一组在它上面过不了；能跑的是 `google_apis` 镜像起的 AVD。反过来，`adb root` 开着的时候 `uiautomator dump` 返回空串，整套读屏都会失败，所以跑之前要 `adb unroot`。
 - 控制器用例暂时只在本地跑。CI 试过一版：装 NDK、编 `:simpad`、按 `prep` 的步骤改权限、装包、起 App，最后卡在「拉一下找设备」这一步没有虚拟手柄应答，而且 320x640 的屏与手机布局不同——和 `@RealScreen` 排除的那批是同一个原因。
 - CI 那列写着「不跑」的，就是只有本地能给的结论：真机链路、跨端场景、手机界面、iPad 界面。CI 全绿不代表能发版，只代表代码在这台机器和八台 AVD 上站得住。
@@ -143,7 +148,7 @@ L1–L4 是本文的规模分组，不是报告里的字段；报告按工具链
 |---|---|
 | `id` / `case_id` | `id` 一次执行唯一，`case_id` 跨运行稳定 |
 | `status` | 门禁写出的只有 `passed` / `failed`；`skipped` / `pending` 留在格式里是因为 JUnit XML 有这两个标签，写结果时 `skipped` 一律翻成 `failed` |
-| `layer` | `unit` / `contract` / `loopback` / `bdd-single` / `bdd-module` / `bdd-cross` / `device-emulator` / `device-real` / `build` / `ui` / `ui-ipad` |
+| `layer` | `unit` / `contract` / `loopback` / `bdd-single` / `bdd-module` / `bdd-cross` / `device-emulator` / `device-real` / `build` / `ui` / `ui-ipad` / `release-smoke` |
 | `duration_ms`、`mounts`、`scenarios` | 耗时、用例挂在哪些标记上、场景清单 |
 | `description` | 前提、期望、失败会怎样；空的一条让门禁直接失败 |
 | `error` / `source` | 红在哪、哪个 runner 写的 |

@@ -263,9 +263,11 @@ def report(cfg=None):
     blockers = ["%s：%s" % (n, d) for s, n, d in items if s in (TODO, ABSENT)]
     manual = [n for s, n, _ in items if s == MANUAL]
     if blockers:
+        # One numbered list someone can work through in order, with the menu path in the line itself.
+        # It is printed by require_env() too, so a refused run says what to do instead of what broke.
         print("\n  先做完这些，真机用例才有意义：")
-        for b in blockers:
-            print("    - %s" % b)
+        for i, b in enumerate(blockers, 1):
+            print("    %d. %s" % (i, b))
     if manual:
         print("  无法远程判断，请本人确认：%s" % "、".join(manual))
     return blockers
