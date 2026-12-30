@@ -1778,6 +1778,9 @@ public class MainActivity extends Activity {
         if ("虚拟手柄".equals(name)) { removeVirtual(port); return; }   /* 屏幕手柄没有"关闭名单"，直接收摊 */
         cfg.freePortOf(port);
         cfg.setOffId(id != null ? id : name, name, true);
+        /* 关闭不等于拔线：设备还连着，内核照送按键，槽不撤的话 iPad 上照样能玩。
+           先把它从总线上摘掉并说 GONE，别等下一轮扫描 */
+        PadBus.get().dropKey(id != null ? id : name);
         Toast.makeText(this, L.zh() ? "已关闭「" + name + "」" : "Closed " + name, Toast.LENGTH_SHORT).show();
         render();
     }

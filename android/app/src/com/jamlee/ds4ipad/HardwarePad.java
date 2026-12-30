@@ -57,6 +57,14 @@ public class HardwarePad {
          */
         public boolean ble;
         public int bits, hatX, hatY;
+        /**
+         * Physical L1/R1 held, as {@link com.jamlee.ds4ipad.core.Combo#L1} bits.
+         *
+         * <p>Kept apart from {@code bits} because a saved map rewrites that bitmap: the combo
+         * modifier has to survive the map, or moving the shoulder elsewhere on the page turns
+         * every combo on this pad off with nothing on screen to show it.
+         */
+        public int mod;
         public float lx, ly, rx, ry, l2, r2;
         /* 触摸板：归一化到 0..1 的触点，单独一个设备报上来，写回同一槽 */
         public float tx, ty;
@@ -96,10 +104,16 @@ public class HardwarePad {
         /* 按住会持续来 ACTION_DOWN，repeatCount 递增；那是同一个按下，不是新的按下 */
         if (com.jamlee.ds4ipad.core.KeyRepeat.held(down, e.getRepeatCount())) return true;
 
-        /* L1 当组合键：按住 L1 再按面键 = 打那一格连招，面键本身不发给游戏。
-           连招总开关关掉时，整条拦截跳过，面键和肩键都原样进位图 */
-        if (comboOn && bit >= 0 && bit <= 3 && down && (s.bits & (1 << 4)) != 0) {
-            if (cb != null) cb.macro(port, bit, (s.bits & (1 << 5)) != 0);
+        /* L1 / R1 arm a combo: hold one and press a face button to fire that slot, R1 firing to the
+           right. Read from the physical button (phys) rather than from the mapped bitmap, so a saved
+           map that moves the shoulder cannot disarm the combo. A face press inside the combo never
+           reaches the wire — that is the point of the macro — so nothing else is written here. */
+        if (phys == 4 || phys == 5) {
+            int m = 1 << phys;
+            s.mod = down ? (s.mod | m) : (s.mod & ~m);
+        }
+        if (com.jamlee.ds4ipad.core.Combo.fires(comboOn, s.mod, bit, down)) {
+            if (cb != null) cb.macro(port, bit, com.jamlee.ds4ipad.core.Combo.flip(s.mod));
             return true;
         }
 

@@ -255,7 +255,8 @@ public class PadBus {
             return true;
         }
         if (HardwarePad.isTouchpad(e.getDeviceId())) return false;
-        if (!isPadDevice(e.getDeviceId())) return false;
+        /* 关掉的手柄还连着：内核照送按键与摇杆，槽却是空的，再来一条就会重新建槽、继续发包 */
+        if (!com.jamlee.ds4ipad.core.PadGate.allow(isPadDevice(e.getDeviceId()), closedPad(e.getDeviceId()))) return false;
         /* 同一次按键会从两条路各来一遍：无障碍服务 onKeyEvent + 窗口 dispatchKeyEvent。
            两份都往下发，RetroArch 收到的就是 down/up/down/up 的抖动双击，
            菜单里"确定"点不开（选中瞬间又被取消），连招也会打两遍。
@@ -292,7 +293,8 @@ public class PadBus {
                 || tool == android.view.MotionEvent.TOOL_TYPE_STYLUS
                 || tool == android.view.MotionEvent.TOOL_TYPE_MOUSE) return false;
         if (HardwarePad.isTouchpad(e.getDeviceId())) return false;
-        if (!isPadDevice(e.getDeviceId())) return false;
+        /* 关掉的手柄还连着：内核照送按键与摇杆，槽却是空的，再来一条就会重新建槽、继续发包 */
+        if (!com.jamlee.ds4ipad.core.PadGate.allow(isPadDevice(e.getDeviceId()), closedPad(e.getDeviceId()))) return false;
         HardwarePad.Slot s = slotFor(e.getDeviceId());
         if (s == null) return false;
         int port = portOf(s);
@@ -303,6 +305,7 @@ public class PadBus {
     /** 触摸板按下/拖动：DS4 的触摸板是独立设备，坐标归一化后写进对应手柄的槽 */
     public boolean onTouch(MotionEvent e) {
         if (!HardwarePad.isTouchpad(e.getDeviceId())) return false;
+        if (closedPad(e.getDeviceId())) return false;
         HardwarePad.Slot s = slotForTouchpad(e.getDeviceId());
         if (s == null) return false;
         int a = e.getActionMasked();
@@ -389,7 +392,7 @@ public class PadBus {
             s.defMap = com.jamlee.ds4ipad.core.KeyMap.IDENTITY;
             s.key = "";
             s.name = "";
-            s.bits = 0; s.hatX = 0; s.hatY = 0;
+            s.bits = 0; s.mod = 0; s.hatX = 0; s.hatY = 0;
             s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0; s.l2 = 0; s.r2 = 0;
             books[i].reset();
             any = true;
@@ -756,6 +759,33 @@ public class PadBus {
         }, "pad-gone").start();
     }
 
+    /**
+     * 关掉卡片上的这只手柄，把它的槽还回去（连 GONE 一起说）。
+     *
+     * 关闭不等于拔线：内核还照常送它的按键与摇杆，扫设备表也不会把它从表里拿掉，
+     * 所以只靠扫描那一侧跳过是不够的——按键路径会自己把槽再建出来，iPad 上就继续能玩。
+     * 这里按稳定 id 找到槽，走和拔线同一条释放路。
+     */
+    public void dropKey(String key) {
+        if (key == null || key.length() == 0) return;
+        for (HardwarePad.Slot s : slots) {
+            if (!s.occupied || s.ble) continue;
+            /* 稳定 id 认这一只；老调用点只给名字时按名字兜底，不然关掉的那只手柄槽还在 */
+            if (com.jamlee.ds4ipad.core.PadClose.matches(key, s.key, s.name)) release(s.deviceId);
+        }
+    }
+
+    /**
+     * 卡片上点过「关闭」的设备：按键、摇杆、触摸板一律不进槽。
+     *
+     * @param deviceId Android 的设备号；它的稳定 id 由 keyOf 算，与关闭名单里存的是同一把
+     */
+    private boolean closedPad(int deviceId) {
+        Cfg c = cfg();
+        if (c == null) return false;
+        return c.isOffId(keyOf(deviceId), HardwarePad.nameOf(deviceId));
+    }
+
     /** Whether the kernel still has this device: the only question that tells a merged half from a gone one. */
     private static boolean present(int deviceId) {
         if (deviceId < 0) return false;
@@ -815,7 +845,7 @@ public class PadBus {
         s.defMap = com.jamlee.ds4ipad.core.KeyMap.IDENTITY;
         s.key = key;
         s.name = name;
-        s.bits = 0; s.hatX = 0; s.hatY = 0;
+        s.bits = 0; s.mod = 0; s.hatX = 0; s.hatY = 0;
         s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0; s.l2 = 0; s.r2 = 0;
         books[i].reset();
         s.lastMs = System.currentTimeMillis();
@@ -879,7 +909,7 @@ public class PadBus {
             s.defMap = com.jamlee.ds4ipad.core.KeyMap.IDENTITY;
             s.key = "";
             s.name = "";
-            s.bits = 0; s.hatX = 0; s.hatY = 0;
+            s.bits = 0; s.mod = 0; s.hatX = 0; s.hatY = 0;
             s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0;
             books[k].reset();
             any = true;
@@ -918,7 +948,7 @@ public class PadBus {
         s.defMap = com.jamlee.ds4ipad.core.PadKind.defaultMap(s.family);
         s.key = key;
         s.name = HardwarePad.nameOf(deviceId);
-        s.bits = 0; s.hatX = 0; s.hatY = 0;
+        s.bits = 0; s.mod = 0; s.hatX = 0; s.hatY = 0;
         s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0; s.l2 = 0; s.r2 = 0;
         books[i].reset();
         s.lastMs = System.currentTimeMillis();

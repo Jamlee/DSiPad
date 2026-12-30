@@ -221,10 +221,13 @@ naming it go out in one build, and a package with the binary alone leaves the pr
 
 - Sticks send analog values (-1..1) as the device reports them, clamped to range. An optional
   fixed-origin dead-zone band zeroes idle samples near 0; it does not learn a per-handle rest
-  baseline. A global band (default 0, off) is the default; each pad can set its own band, which
-  overrides the global when set. Values outside the band pass through unchanged. No centering or
-  8-way snapping.
-- Combos are L1 plus the four face buttons; holding R1 changes direction (left by default); L2 unused.
+  baseline. The global band is 0.10 out of the box (`Cfg.DEFAULT_BAND`), because a resting pad
+  reports a few thousandths and a band of 0 lets that walk the character; 0 turns it off. Each pad
+  can set its own band, which overrides the global when set. Values outside the band pass through
+  unchanged. No centering or 8-way snapping.
+- Combos are L1 or R1 plus the four face buttons; R1 fires to the right, L1 to the left, both held
+  fires right; L2 unused. The modifier is read from the physical shoulder, not from the mapped
+  bitmap, so a saved map cannot disarm the combo. Off, every shoulder forwards as a plain button.
 - HUD latency: under 10 ms green, up to 16 ms yellow, above red. The phone does not read `PONG`.
 - Themes sync both ways; switching one changes the font colours too.
 - Mapping is per controller, not per slot (`map@<owner id>`, owner as in `own<n>`, e.g.
@@ -250,5 +253,7 @@ naming it go out in one build, and a package with the binary alone leaves the pr
   accessibility switch the ROM clears — and lives on the site (`site/faq.html`, `site/zh/faq.html`),
   so an answer is corrected by deploying, not by shipping a build. A question the code already
   answers does not go on the page.
-- There is no start or stop. Muting a slot is labelled `P空`. Before an address is bound, not one
-  packet leaves the phone.
+- There is no start or stop. Muting a slot is labelled `P空`. Closing a pad from its card is not
+  unplugging it: the kernel keeps delivering its keys, so closing drops the slot and says `GONE`,
+  and the key path refuses a device the card closed. Before an address is bound, not one packet
+  leaves the phone.

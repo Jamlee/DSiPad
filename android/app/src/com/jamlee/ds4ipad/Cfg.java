@@ -343,8 +343,18 @@ public class Cfg {
 
     public void setCombo(boolean v) { sp.edit().putBoolean("combo", v).apply(); }
 
+    /**
+     * Since-install global stick dead-zone radius, thousandths of the -1..1 range.
+     *
+     * <p>0.10: a pad at rest reports a few thousandths (a 0..255 stick centred on 128 reads
+     * +0.0039), and a worn stick reports more. With the band at 0 those samples go out on the wire
+     * and the game walks while the hand is off the pad. 0.10 is under what a thumb pushes on
+     * purpose, so it costs no input. A user who wants the old raw passthrough drags it to 0.
+     */
+    public static final int DEFAULT_BAND = 100;
+
     /** Global stick dead-zone radius, thousandths of the -1..1 range (0..1000). Default for pads with no own band. */
-    public int deadzone() { return sp.getInt("deadzone", 0); }
+    public int deadzone() { return sp.getInt("deadzone", DEFAULT_BAND); }
 
     public void setDeadzone(int v) {
         sp.edit().putInt("deadzone", Math.max(0, Math.min(1000, v))).apply();

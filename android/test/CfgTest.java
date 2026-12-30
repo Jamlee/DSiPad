@@ -491,11 +491,13 @@ public class CfgTest {
     }
 
     @Test
-    @DisplayName("全局死区：默认 0，写进去读回，越界夹到 0..1000")
-    @Description("前置：空设置。期望：deadzone() 默认 0；setDeadzone(150) 读回 150；"
-            + "超 1000 夹到 1000，负数夹到 0。失败说明全局死区阈值没落盘或越界写坏了别处。")
+    @DisplayName("全局死区：新装默认 0.10，写进去读回，越界夹到 0..1000")
+    @Description("前置：空设置。期望：deadzone() 默认就是 Cfg.DEFAULT_BAND（0.10，静止那一两千分不会推着人走）；"
+            + "setDeadzone(150) 读回 150；显式设 0 才算关；超 1000 夹到 1000，负数夹到 0。"
+            + "失败说明全局死区阈值没落盘或越界写坏了别处。")
     void globalDeadzoneRoundTrip() {
-        assertEquals(0, cfg.deadzone(), "新装默认不做死区");
+        assertEquals(Cfg.DEFAULT_BAND, cfg.deadzone(), "新装默认不做死区，静止漂移会直接推到 iPad");
+        assertEquals(0.10f, cfg.deadzoneBand(0), EPS);
         cfg.setDeadzone(150);
         assertEquals(150, cfg.deadzone());
         cfg.setDeadzone(5000);
