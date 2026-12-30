@@ -91,6 +91,14 @@ MIN_CASES = {
                     "ui-ipad": 2, "device-real": 6},
 }
 
+# `--skip-device` is the release path taken when the owner signs the run off without sparing a
+# phone or an iPad. The real-device section does not start at all, so the layers only that section
+# produces cannot be owed, and `bdd-single` keeps just its AVD bench scenarios (2 in pre-push, 5
+# once the bench hotplug group rides along). Everything else stays at its floor: this makes the run
+# shorter, it never lowers what the rest of the run asserts.
+NO_DEVICE_LAYERS = ("bdd-cross", "device-emulator", "device-real", "ui")
+NO_DEVICE_FLOORS = {"bdd-single": 5}
+
 # Which layers each level owes. A layer with no records at all is as red as one that shrank:
 # a suite can be dropped by a mistake in the step list, and nothing else would notice.
 EXPECT_LAYERS = {
@@ -107,7 +115,7 @@ def expected_layers(level):
     if skip_build:
         want = [l for l in want if l != "build"]
     if skip_device:
-        want = [l for l in want if not l.startswith("device-")]
+        want = [l for l in want if not l.startswith("device-") and l not in NO_DEVICE_LAYERS]
     if skip_ipad_ui:
         want = [l for l in want if l != "ui-ipad"]
     return want
@@ -519,6 +527,9 @@ def print_layers():
     need = total["n"] - off
     print("   可离线 | %d 条（提交前跑得动）" % off)
     print("   需在场 | %d 条（手机 / iPad / 模拟器在场才跑得动）" % need)
+    if skip_device:
+        print("   本轮 --skip-device：真机 E2E / 手机界面 / 跨端 BDD / 模拟器台架没有跑，"
+              "报告里这几层是空的，不算通过。")
     if level != "pre-release":
         # Name only what this level really did not run. The iPad UI layer moved into pre-push, so a
         # fixed sentence that still lists it would tell the reader the opposite of what happened.
@@ -551,6 +562,10 @@ def environment():
         "python": sys.version.split()[0],
         "device": device_label(),
         "android": android_label(),
+        # A run that never touched a phone or an iPad says so in its own record: the release note
+        # and anyone reading the archive later has to know which layers were not exercised.
+        "skip_device": skip_device,
+        "layers_not_run": [l for l in NO_DEVICE_LAYERS] if skip_device else [],
         "scope": {"groups": len(agg), "cases": sum(r["n"] for r in agg.values())},
     }
     RESULTS.mkdir(parents=True, exist_ok=True)
@@ -766,6 +781,12 @@ try:
     for rec in payload.get("records", []):
         seen[rec["layer"]] = seen.get(rec["layer"], 0) + 1
     floors = MIN_CASES.get(level, {})
+    if skip_device:
+        floors = {k: v for k, v in floors.items() if k not in NO_DEVICE_LAYERS}
+        if not skip_build:
+            floors.update(NO_DEVICE_FLOORS)
+        else:
+            floors.pop("bdd-single", None)
     for layer, min_n in floors.items():
         if layer in seen and seen[layer] < min_n:
             short_layers.append("%s：%d 条，下限 %d" % (layer, seen[layer], min_n))

@@ -93,6 +93,10 @@ Sizes follow *Software Engineering at Google* ch. 11–14. `layer` says what a c
 - **No SKIP.** A missing dependency is exit 2 before the first case or a red step; `pytest.skip` is
   written as a failure. `--skip-build` / `--skip-device` / `--skip-ipad-ui` / `--skip-archive` drop a
   section and say so on the console.
+- `--skip-device` on `pre-release` is the owner-authorized path when no phone or iPad can be spared.
+  The floor list drops with it: `ui`, `bdd-single`'s real scenarios, `bdd-cross` and `device-real`
+  are not owed, and the bench keeps `bdd-single` at 5. `out/test-results/run.json` records
+  `skip_device` and `layers_not_run`, and the release note says which layers were never exercised.
 - **A broken environment fails fast.** `offline`, `unauthorized`, a service that is down or a binary
   that is missing is a red step or exit 2 within seconds. Do not wait it out, retry it, reload it or
   relax the case to get past it — fix the machine. A retry that turns red into green is the one change
