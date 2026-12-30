@@ -7,6 +7,17 @@ All notable changes to DSiPad are listed here. The format follows
 Versions start at 0.1.0, the first public release. That section lists everything up to it; later
 sections list only what changed since the one before.
 
+## [0.4.1] - 2026-12-30
+
+### Changed
+
+- The global stick dead-zone now starts at 0.10 (`Cfg.DEFAULT_BAND`) instead of 0. A pad at rest reports a few thousandths, and with the band off those went to the iPad and walked the character. 0.10 is below what a thumb pushes on purpose, so it costs no input; dragging the slider to 0 still turns the band off for a pad, and each pad's own band still overrides the global one.
+
+### Fixed
+
+- Closing a pad from its card now takes it off the wire. Closing used to remove only the card and its port: the slot stayed, the kernel kept delivering the pad's keys, and the next press built the slot again, so the game stayed playable on the iPad. Closing now releases the slot and says `GONE`, and the key, stick and touchpad paths refuse a device the card closed.
+- Combos arm on R1 as well as L1. The modifier was read from the mapped bitmap, so R1 alone never armed a combo even though the mapping page says 按住 R1 改成朝右打. It is read from the physical shoulder now, which is also what the on-screen pad already did — a saved map that moves L1 or R1 can no longer disarm every combo on that pad.
+
 ## [0.4.0] - 2026-12-30
 
 ### Added
