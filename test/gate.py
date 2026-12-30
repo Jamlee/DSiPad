@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-# 发版门禁。一个入口，三档强度：
+# 发版门禁。一个入口，四档：
 #
 #   --level pre-commit   ~40-60s  静态检查 + 单元（JVM）+ 契约 + 环回              （提交前跑）
 #   --level pre-push     ~7min   再加整包构建（dex/aapt/签名）+ iPad 纯 C + 手机侧行为（AVD）+ iPad 界面 XCUITest（要 Mac）  （推之前跑）
 #                              只用一台可 root 的 AVD 与 macOS，不碰插着的真机；没有 macOS 就略过 iPad 那两段并写明
-#   --level pre-release  ~25min  再加产物校验、真机场景、归档  （打 tag 前跑）
+#   --level pre-release  ~5min   再加产物校验与归档  （打 tag 前跑）
+#   --level device       ~25min  只跑真机：手机界面 / 跨端 BDD / 真机 E2E / 单机真机场景（设备空出来时单独跑）
 #
 # pre-release 不是 git 的钩子名，是本项目给「发版前」这一档起的名字。
+# 真机是单独一档：那台手机和 iPad 是别人要用的一台机器，出包与上机是两个决定，不在同一刻做。
 #
 # 所有 runner 写同一份 `test-results/v1` JSON Lines；gate 只做三件事：跑、合并、判定。
 # 判定就是控制台「按层」那一段加退出码；同一份结果另写成 `junit.xml` 给 CI 读。
 #
 # 依赖在不在，开跑之前一次查完：缺就 exit 2，一条用例都不跑。门禁里没有 SKIP 这个中间态 ——
 # 环境不在场不是测试结果，没跑过的东西也不会出现在 merged.json 里。这一档确实不要某一段时，
-# 用 --skip-build / --skip-device / --skip-ipad-ui / --skip-archive 明说，那几段根本不进清单。
+# 用 --skip-build / --skip-ipad-ui / --skip-archive 明说，那几段根本不进清单。
 #
 # 唯一的例外是没有 macOS 的机器。pre-push 只用一台可 root 的 AVD，不接真机，iPad 那两段
 # （dslogic.h 的纯 C 与 XCUITest）都要一台 Mac 才跑得动；缺 Mac 时它们被点名略过并记在这里，
@@ -38,6 +40,7 @@ PY = sys.executable
 
 # 老名字留一年：fast/push/release 照旧能用，内部统一成新档位名。
 LEVELS = {"fast": "pre-commit", "push": "pre-push", "release": "pre-release",
+          "device": "device", "real": "device",
           "pre-commit": "pre-commit", "pre-push": "pre-push", "pre-release": "pre-release"}
 
 args = sys.argv[1:]
@@ -49,7 +52,10 @@ for i, a in enumerate(args):
             raise SystemExit("档位只能是 %s，收到 %s" % ("/".join(sorted(LEVELS)), want))
         level = LEVELS[want]
 skip_build = "--skip-build" in args
-skip_device = "--skip-device" in args
+# The real devices are their own level (`--level device`). That level compiles nothing, drives no AVD
+# and no simulator, so the build section is out of it by construction rather than by a flag.
+device_only = level == "device"
+skip_build = "--skip-build" in args or device_only
 # The iPad UI layer builds the Xcode project and drives it on a simulator, so it lives on the Mac.
 # --skip-ipad-ui takes the section out of this level's dependency list.
 skip_ipad_ui = "--skip-ipad-ui" in args
@@ -87,25 +93,22 @@ MIN_CASES = {
     "pre-push": {"unit": 334, "contract": 30, "loopback": 25, "bdd-module": 32,
                  "bdd-single": 2, "ui-ipad": 2},
     "pre-release": {"unit": 334, "contract": 30, "loopback": 25, "bdd-module": 32,
-                    "bdd-single": 13, "bdd-cross": 14, "build": 3, "ui": 35,
-                    "ui-ipad": 2, "device-real": 6},
+                    "bdd-single": 5, "build": 3, "ui-ipad": 2},
+    "device": {"bdd-single": 13, "bdd-cross": 14, "ui": 35, "device-real": 6},
 }
 
-# `--skip-device` is the release path taken when the owner signs the run off without sparing a
-# phone or an iPad. The real-device section does not start at all, so the layers only that section
-# produces cannot be owed, and `bdd-single` keeps just its AVD bench scenarios (2 in pre-push, 5
-# once the bench hotplug group rides along). Everything else stays at its floor: this makes the run
-# shorter, it never lowers what the rest of the run asserts.
-NO_DEVICE_LAYERS = ("bdd-cross", "device-emulator", "device-real", "ui")
-NO_DEVICE_FLOORS = {"bdd-single": 5}
+# `--level device` is the phone-and-iPad run on its own. It is not part of pre-release: the real devices
+# are one machine someone unplugs when they need it, so the run that ships an artefact and the run that
+# puts a pad in a game are two decisions, taken at two different times.
+DEVICE_LAYERS = ("bdd-single", "bdd-cross", "ui", "device-real")
 
 # Which layers each level owes. A layer with no records at all is as red as one that shrank:
 # a suite can be dropped by a mistake in the step list, and nothing else would notice.
 EXPECT_LAYERS = {
     "pre-commit": ("unit", "contract", "loopback", "bdd-module"),
     "pre-push": ("unit", "contract", "loopback", "bdd-module", "bdd-single", "ui-ipad"),
-    "pre-release": ("unit", "contract", "loopback", "bdd-module", "bdd-single", "bdd-cross",
-                    "build", "ui", "ui-ipad", "device-real"),
+    "pre-release": ("unit", "contract", "loopback", "bdd-module", "bdd-single", "build", "ui-ipad"),
+    "device": DEVICE_LAYERS,
 }
 
 
@@ -114,8 +117,6 @@ def expected_layers(level):
     want = list(EXPECT_LAYERS.get(level, ()))
     if skip_build:
         want = [l for l in want if l != "build"]
-    if skip_device:
-        want = [l for l in want if not l.startswith("device-") and l not in NO_DEVICE_LAYERS]
     if skip_ipad_ui:
         want = [l for l in want if l != "ui-ipad"]
     return want
@@ -335,16 +336,16 @@ def require_env():
     # The AVD section and the iPad UI section both sit inside `not skip_build`, so --skip-build
     # takes their dependencies out of the list too: asking for a Mac the run will never use is
     # the same mistake as recording a skip.
-    if not skip_build and level != "pre-commit" and not skip_device:
+    if not skip_build and level != "pre-commit":
         need += ["avd"]
     # No Mac is not a missing dependency: ask once, up front, and take the two iPad sections out of
     # this run if the answer is no. This happens even under --skip-build, because the layers this
     # level owes are decided here and not by a later step.
-    if level != "pre-commit" and not skip_ipad_ui:
+    if level != "pre-commit" and not skip_ipad_ui and not device_only:
         ask_mac()
     if not skip_build and level != "pre-commit" and not skip_ipad_ui and mac_ready:
         need += ["xcode"]
-    if level == "pre-release" and not skip_device:
+    if device_only:
         need += ["real"]
     missing = [m for m in (probe(k) for k in dict.fromkeys(need)) if m]
     if missing:
@@ -353,8 +354,8 @@ def require_env():
             print("   - %s" % what)
             print("     补：%s" % fix)
         print("\n环境不在场不是测试结果，所以这里不记 SKIP、也不写结果文件。"
-              "这一档确实不要某一段时用 --skip-build / --skip-device / --skip-ipad-ui / "
-              "--skip-archive。")
+              "这一档确实不要某一段时用 --skip-build / --skip-ipad-ui / --skip-archive；"
+              "真机那一段是单独一档 --level device。")
         sys.exit(2)
     print("   依赖：%d 项都在场（%s）" % (len(set(need)), " / ".join(dict.fromkeys(need))))
 
@@ -527,9 +528,11 @@ def print_layers():
     need = total["n"] - off
     print("   可离线 | %d 条（提交前跑得动）" % off)
     print("   需在场 | %d 条（手机 / iPad / 模拟器在场才跑得动）" % need)
-    if skip_device:
-        print("   本轮 --skip-device：真机 E2E / 手机界面 / 跨端 BDD / 模拟器台架没有跑，"
-              "报告里这几层是空的，不算通过。")
+    if level != "device":
+        # The real devices are a level of their own, so every non-device run names the four layers it
+        # cannot cover: a green here never means a pad was put in a game.
+        print("   真机四层（手机界面 / 跨端 BDD / 真机 E2E / 单机真机场景）这一轮没有跑："
+              "它们在 --level device 上单独跑。")
     if level != "pre-release":
         # Name only what this level really did not run. The iPad UI layer moved into pre-push, so a
         # fixed sentence that still lists it would tell the reader the opposite of what happened.
@@ -564,8 +567,7 @@ def environment():
         "android": android_label(),
         # A run that never touched a phone or an iPad says so in its own record: the release note
         # and anyone reading the archive later has to know which layers were not exercised.
-        "skip_device": skip_device,
-        "layers_not_run": [l for l in NO_DEVICE_LAYERS] if skip_device else [],
+        "layers_not_run": [] if level == "device" else list(DEVICE_LAYERS),
         "scope": {"groups": len(agg), "cases": sum(r["n"] for r in agg.values())},
     }
     RESULTS.mkdir(parents=True, exist_ok=True)
@@ -711,7 +713,7 @@ if level != "pre-commit" and not skip_build:
     else:
         print("   UI · iPad 屏幕：这一轮不跑（没有 macOS）")
 
-# 4) 产物校验 + 真机 + 归档
+# 4) 产物校验 + 归档。真机那一段不在这里：它是 `--level device`，单独跑。
 if level == "pre-release":
     head("产物校验")
     run("apk 包名 / 版本 / 签名", lambda: suite("test_apk.py"))
@@ -732,40 +734,39 @@ if level == "pre-release":
     if not skip_archive:
         run("归档到 dist/", archive)
 
+# 4b) 真机：手机与 iPad 单独一档，设备空出来才跑
+if device_only:
     head("真机前置")
     # 两轮 pre-release 都红在了不是代码的地方：手机屏幕睡了、App 停在英文档位、iPad 锁着屏。
     # require_env() 已经在开跑前查过一遍并打印了清单，这里不再重查，只留缓存的那份结论。
     blockers = PREFLIGHT_BLOCKERS
 
     head("真机测试")
-    if skip_device:
-        print("   真机测试：这一轮不跑（--skip-device）")
-    else:
-        run("设备 · 真机检查（large）：iPad 守护 / iPad 应答 / 手机 PING / 手机版本",
-            lambda: suite("test_device.py"))
-        # Behaviour scenarios: one Gherkin feature per user-visible interaction. Split by size so a
-        # red line already says where to look: small broke on the iPad alone, medium spans both ends.
-        run("BDD · 单机（small）：iPad 换肤 / 设置页齿轮 / 语言档位 / 包内插画 / 映射连招",
-            lambda: suite("-m", "small and not bench", "bdd", timeout=BDD_TIMEOUT))
-        # 跨端三组标了 `real`：扫描是 254 个 UDP 广播，emulator 的 NAT 发不出去，所以这一档
-        # 必须把 `ANDROID_SERIAL` 钉在一台真机上。require_env() 的 real 一项已经保证真机与 iPad
-        # 都在场，这里直接把串口钉上去。
-        real_dev = handset_for(real=True)
-        run("BDD · 跨端（medium）：手机跟随 / 后台追平 / 两端的冷启动被 HELLO 重新认领",
-            lambda s=real_dev: suite("-m", "medium and real", "bdd", timeout=BDD_TIMEOUT,
-                                     env={"ANDROID_SERIAL": s}))
-        # The UI suite needs an attached phone. Exit code 2 means the environment changed after the
-        # check at the top (screen off, locked, install blocked by the ROM): a red, and the reason
-        # belongs in the probe rather than in a skip.
-        def ui():
-            rc = subprocess.run([PY, "-X", "utf8", str(ROOT / "test" / "device_ui.py")]).returncode
-            if rc == 2:
-                raise Absent("device environment absent: no phone, screen off, locked,"
-                             " or the ROM blocked the install")
-            if rc != 0:
-                raise RuntimeError("not every device UI case passed")
+    run("设备 · 真机检查（large）：iPad 守护 / iPad 应答 / 手机 PING / 手机版本",
+        lambda: suite("test_device.py"))
+    # Behaviour scenarios: one Gherkin feature per user-visible interaction. Split by size so a
+    # red line already says where to look: small broke on the iPad alone, medium spans both ends.
+    run("BDD · 单机（small）：iPad 换肤 / 设置页齿轮 / 语言档位 / 包内插画 / 映射连招",
+        lambda: suite("-m", "small and not bench", "bdd", timeout=BDD_TIMEOUT))
+    # 跨端三组标了 `real`：扫描是 254 个 UDP 广播，emulator 的 NAT 发不出去，所以这一档
+    # 必须把 `ANDROID_SERIAL` 钉在一台真机上。require_env() 的 real 一项已经保证真机与 iPad
+    # 都在场，这里直接把串口钉上去。
+    real_dev = handset_for(real=True)
+    run("BDD · 跨端（medium）：手机跟随 / 后台追平 / 两端的冷启动被 HELLO 重新认领",
+        lambda s=real_dev: suite("-m", "medium and real", "bdd", timeout=BDD_TIMEOUT,
+                                 env={"ANDROID_SERIAL": s}))
+    # The UI suite needs an attached phone. Exit code 2 means the environment changed after the
+    # check at the top (screen off, locked, install blocked by the ROM): a red, and the reason
+    # belongs in the probe rather than in a skip.
+    def ui():
+        rc = subprocess.run([PY, "-X", "utf8", str(ROOT / "test" / "device_ui.py")]).returncode
+        if rc == 2:
+            raise Absent("device environment absent: no phone, screen off, locked,"
+                         " or the ROM blocked the install")
+        if rc != 0:
+            raise RuntimeError("not every device UI case passed")
 
-        run("UI · 手机界面（large）：首页 / 配置页 / 屏幕手柄", ui)
+    run("UI · 手机界面（large）：首页 / 配置页 / 屏幕手柄", ui)
 
 # 5) 合并结果：所有 runner 写同一份 JSONL，这里只做合并、校验、出页面
 report_error = None
@@ -781,12 +782,6 @@ try:
     for rec in payload.get("records", []):
         seen[rec["layer"]] = seen.get(rec["layer"], 0) + 1
     floors = MIN_CASES.get(level, {})
-    if skip_device:
-        floors = {k: v for k, v in floors.items() if k not in NO_DEVICE_LAYERS}
-        if not skip_build:
-            floors.update(NO_DEVICE_FLOORS)
-        else:
-            floors.pop("bdd-single", None)
     for layer, min_n in floors.items():
         if layer in seen and seen[layer] < min_n:
             short_layers.append("%s：%d 条，下限 %d" % (layer, seen[layer], min_n))

@@ -44,7 +44,8 @@ uv pip install -r test/requirements.txt
 ```powershell
 python test\gate.py --level pre-commit     # static checks, compile, JVM cases, no device
 python test\gate.py --level pre-push       # + APK/androidTest builds, AVD, iPad UI on the simulator; no phone, no Mac means the iPad sections are skipped
-python test\gate.py --level pre-release    # + phone and iPad suites, archive to dist/
+python test\gate.py --level pre-release    # + product checks and archive to dist/; no real device
+python test\gate.py --level device         # the phone and the iPad only, run when the devices are free
 python scripts\build_ios.py                 # cross-compile the three iPad binaries on the Mac
 python scripts\install.py                  # the release onto both real devices
 ```
@@ -57,10 +58,11 @@ script cannot do it, the script is what gets fixed.
 |---|---|
 | `pre-commit` | ~40–60 s |
 | `pre-push` | ~6 min |
-| `pre-release` | ~25 min |
+| `pre-release` | ~5 min |
+| `device` | ~25 min |
 
-`fast`, `push`, `release` are the old names and still work. One gate at a time: `gate.py` takes
-`out\gate.lock` and exits 3 naming the pid in `out\gate.pid`.
+`fast`, `push`, `release` are the old names and still work; `real` is `device`. One gate at a time:
+`gate.py` takes `out\gate.lock` and exits 3 naming the pid in `out\gate.pid`.
 
 - The hooks try `$root/.venv`, then `DSIPAD_PYTHON`, then `python`, `python3`, `py` — the first that
   can `import pytest, pytest_bdd`. `git config core.hooksPath .githooks` once per clone.
@@ -68,9 +70,10 @@ script cannot do it, the script is what gets fixed.
   writes `pytest-manual.jsonl`, which `merge()` skips and names on the console.
 - `require_env()` runs before the first case and exits 2 with no results: `pre-commit` wants python,
   Gradle/JDK, SDK and clang (the loopback suite compiles `fakeipad` for Windows); `pre-push` adds a
-  rootable AVD and never a physical phone; `pre-release` adds the Mac with Xcode, the phone and the
-  iPad. No Mac is the one exemption: `pre-push` names the two iPad sections as skipped and runs
-  the rest. The `unit` floor counts the JVM cases only, so it does not move.
+  rootable AVD and never a physical phone; `pre-release` adds the Mac with Xcode; `device` wants the
+  phone and the iPad and compiles nothing. No Mac is the one exemption: `pre-push` names the two iPad
+  sections as skipped and runs the rest. The `unit` floor counts the JVM cases only, so it does not
+  move.
 
 ## Tests
 
@@ -91,12 +94,12 @@ Sizes follow *Software Engineering at Google* ch. 11–14. `layer` says what a c
 | `ui-ipad` | medium | `ios/DsiPadUITests` on the simulator via `test/ipad_ui.py` |
 
 - **No SKIP.** A missing dependency is exit 2 before the first case or a red step; `pytest.skip` is
-  written as a failure. `--skip-build` / `--skip-device` / `--skip-ipad-ui` / `--skip-archive` drop a
-  section and say so on the console.
-- `--skip-device` on `pre-release` is the owner-authorized path when no phone or iPad can be spared.
-  The floor list drops with it: `ui`, `bdd-single`'s real scenarios, `bdd-cross` and `device-real`
-  are not owed, and the bench keeps `bdd-single` at 5. `out/test-results/run.json` records
-  `skip_device` and `layers_not_run`, and the release note says which layers were never exercised.
+  written as a failure. `--skip-build` / `--skip-ipad-ui` / `--skip-archive` drop a section and say so
+  on the console.
+- **The real devices are their own level.** `--level device` is the only run that touches the phone or
+  the iPad; `pre-release` never asks for them and names the four layers it cannot cover. Run it when
+  the devices are free, not as part of cutting an artefact. `out/test-results/run.json` records
+  `layers_not_run` on every other level, and the release note says what was never exercised.
 - **A broken environment fails fast.** `offline`, `unauthorized`, a service that is down or a binary
   that is missing is a red step or exit 2 within seconds. Do not wait it out, retry it, reload it or
   relax the case to get past it — fix the machine. A retry that turns red into green is the one change
@@ -168,7 +171,7 @@ manifest and `build.gradle` are checked against it, and every artefact takes its
 |---|---|---|
 | alpha | my machine only | `--level pre-commit`; starts, does not crash |
 | beta | handed to other people | `--level pre-push`; feature-complete, known issues listed |
-| rc | code frozen | `--level pre-release` on the phone; blockers only |
+| rc | code frozen | `--level pre-release`, then `--level device` when the devices are free; blockers only |
 | release | the rc artefact | promote it, do not rebuild |
 
 alpha and beta go up as GitHub Pre-releases, so `releases/latest` keeps pointing at the last stable.
