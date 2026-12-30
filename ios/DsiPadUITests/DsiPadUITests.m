@@ -42,8 +42,19 @@ static XCUIElement *ByIdentifier(XCUIApplication *app, NSString *ident)
                   @"the settings sheet did not open after tapping the gear");
 
     [close tap];
-    XCTAssertFalse([close exists],
+
+    // `done` dismisses the sheet with an animation, so `exists` read straight after the tap still
+    // answers yes: the snapshot lands mid-animation and the case goes red on a sheet that is on
+    // its way out. Wait for the dismissal instead of reading it at one fixed moment — the claim is
+    // the same, only the time it is read at changes.
+    XCTNSPredicateExpectation *gone =
+        [[XCTNSPredicateExpectation alloc] initWithPredicate:
+            [NSPredicate predicateWithFormat:@"exists == false"] object:close];
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[gone] timeout:10], XCTWaiterResultCompleted,
                    @"the settings sheet stayed up after tapping close");
+
+    XCTAssertTrue([gear waitForExistenceWithTimeout:10],
+                  @"the main screen did not come back after closing the sheet");
 }
 
 /// Premise: the same fresh launch.
