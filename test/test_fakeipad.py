@@ -62,7 +62,7 @@ def exe():
     # The source barely moves between runs and clang is a second per compile; a binary newer than
     # every dependency (the .c and the shared daddlogic.h) is the same binary, so rebuild only
     # when that stops being true.
-    deps = [SRC, ROOT / "ios" / "daddlogic.h"]
+    deps = [SRC, ROOT / "ios" / "daddlogic.h", ROOT / "ios" / "proto.h"]
     newest = max(p.stat().st_mtime for p in deps)
     if not (EXE.exists() and EXE.stat().st_mtime >= newest):
         r = subprocess.run(build_args(cc), capture_output=True, text=True, timeout=180)
@@ -75,7 +75,7 @@ def build_args(cc):
     args = [cc, "-O1"]
     if WINDOWS:
         args += ["-D_CRT_SECURE_NO_WARNINGS", "-D_WINSOCK_DEPRECATED_NO_WARNINGS"]
-    args += ["-o", str(EXE), str(SRC)]
+    args += ["-I", str(ROOT / "ios"), "-o", str(EXE), str(SRC)]
     if WINDOWS:
         args.append("-lws2_32")
     return args
@@ -500,3 +500,44 @@ class TestProbeAnswer:
     def test_目标只在心跳TTL内在线(self, doctor):
         line = [ln for ln in doctor.splitlines() if ln.startswith("ALIVE")][0]
         assert line.split()[1:] == ["1", "0", "0"], "在线判断变了：%s" % line
+
+
+@pytest.mark.epic("环回 · 守护纯判定（medium）")
+@pytest.mark.story("打开与模式判定")
+class TestOpenTarget:
+    @pytest.mark.description('友好名映射成 bundle id；未知名原样透传，交给启动器自己判。')
+    def test_友好名解析到bundle(self, doctor):
+        line = [ln for ln in doctor.splitlines() if ln.startswith("RESOLVE")][0]
+        assert line.split()[1:] == [
+            "com.libretro.dist.RetroArch", "org.ppsspp.ppsspp",
+            "com.example.dsipad", "org.unknown.app"], "目标解析变了：%s" % line
+
+    @pytest.mark.description('带点的才是可启动 bundle；裸名缺包名点，启动器必须拒绝。')
+    def test_bundle名必须含点(self, doctor):
+        line = [ln for ln in doctor.splitlines() if ln.startswith("BUNDLE_VALID")][0]
+        assert line.split()[1:] == ["1", "0"], "bundle 校验变了：%s" % line
+
+    @pytest.mark.description('已在前台的目标再被打开才回退板；不同目标和空前台都不算重复。')
+    def test_前台重复判定(self, doctor):
+        line = [ln for ln in doctor.splitlines() if ln.startswith("ALREADY_FRONT")][0]
+        assert line.split()[1:] == ["1", "0", "0"], "前台重复判定变了：%s" % line
+
+    @pytest.mark.description('目标在前台时 MODE 键回板；板在前台时把切换边镜到应用。')
+    def test_mode键分派(self, doctor):
+        line = [ln for ln in doctor.splitlines() if ln.startswith("MODE_ACTION")][0]
+        assert line.split()[1:] == ["0", "1"], "MODE 分派变了：%s" % line
+
+    @pytest.mark.description('3 秒未应答的手柄清掉平滑 RTT；从未见过的也算陈旧。')
+    def test_RTT陈旧回收(self, doctor):
+        line = [ln for ln in doctor.splitlines() if ln.startswith("STALE")][0]
+        assert line.split()[1:] == ["0", "1", "1"], "陈旧判断变了：%s" % line
+
+    @pytest.mark.description('UP 心跳端口映射到 RetroArch / PPSSPP 目标下标，其余端口忽略。')
+    def test_UP端口到目标下标(self, doctor):
+        line = [ln for ln in doctor.splitlines() if ln.startswith("UP_INDEX")][0]
+        assert line.split()[1:] == ["0", "1", "-1"], "UP 下标变了：%s" % line
+
+    @pytest.mark.description('iPad 13 及以上标 iPadOS；老系统和 iPhone 标 iOS。')
+    def test_OS标签区分(self, doctor):
+        line = [ln for ln in doctor.splitlines() if ln.startswith("IPADOS")][0]
+        assert line.split()[1:] == ["1", "0", "0"], "OS 标签变了：%s" % line

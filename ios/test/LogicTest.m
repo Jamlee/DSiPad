@@ -184,6 +184,34 @@ int main(int argc, const char *argv[]) {
         checkBool(RDShouldRecycle(4, YES, YES, 100, 999, 8), NO,
                   @"pad: a port outside the table is refused");
 
+        // Target app: PPSSPP keeps its own loopback port; every other app takes RetroArch's.
+        checkInt(RDPortForBundle(@"org.ppsspp.ppsspp"), PORT_RDMFI_PSP,
+                 @"pad: PPSSPP binds its own port");
+        checkInt(RDPortForBundle(@"com.libretro.dist.RetroArch"), PORT_RDMFI,
+                 @"pad: RetroArch takes the main rdmfi port");
+        checkInt(RDPortForBundle(@"com.example.dsipad"), PORT_RDMFI,
+                 @"pad: an unknown bundle falls back to the main port");
+
+        // PPSSPP binds only its built-in P1; incoming slots collapse onto that one.
+        checkInt(RDCollapsePort(YES, 2), 0, @"pad: a PPSSPP slot collapses to P1");
+        checkInt(RDCollapsePort(NO, 2), 2, @"pad: a RetroArch slot keeps its own index");
+
+        // Saved mode text: off / probe read back, everything else defaults to the fake pad.
+        checkInt(RDModeFromText(@"off"), RDModeOff, @"pad: saved off reads back off");
+        checkInt(RDModeFromText(@"probe"), RDModeProbe, @"pad: saved probe reads back probe");
+        checkInt(RDModeFromText(@"fake"), RDModeFake, @"pad: saved fake reads back fake");
+        checkInt(RDModeFromText(@"  "), RDModeFake, @"pad: blank mode defaults to fake");
+        checkInt(RDModeFromText(@"unknown"), RDModeFake, @"pad: an unknown mode defaults to fake");
+
+        // Announce guard: a second retry only goes out if the app did not re-ask in between.
+        checkBool(RDAnnounceShouldRetry(0, 0, 0), YES, @"pad: the first announce always goes out");
+        checkBool(RDAnnounceShouldRetry(1, 3, 3), YES,
+                  @"pad: a second announce retries when the list is unchanged");
+        checkBool(RDAnnounceShouldRetry(1, 4, 3), NO,
+                  @"pad: no second announce once the app re-queried the list");
+        checkBool(RDAnnounceShouldRetry(2, 4, 4), NO,
+                  @"pad: after the second try no further announce goes out");
+
         // --- macro: combo replay on the local clock (rdlogic.h) ---
         RDMacroSched ms;
         memset(&ms, 0, sizeof(ms));

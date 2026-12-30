@@ -54,8 +54,7 @@ static volatile int gIsPsp = 0;
 
 static int rd_port_for_bundle(NSString *bid)
 {
-    if (bid && [bid isEqualToString:@"org.ppsspp.ppsspp"]) return PORT_RDMFI_PSP;
-    return PORT_RDMFI;
+    return RDPortForBundle(bid);
 }
 
 /* ---------------- logging ---------------- */
@@ -621,8 +620,7 @@ static int gQueriesAtAnnounce[N_PORTS];
 static void rd_announce(int p)
 {
     if (!gCtls[p]) return;
-    if (gAnnounceTries[p] >= 2) return;
-    if (gAnnounceTries[p] > 0 && gQueries != gQueriesAtAnnounce[p]) return;
+    if (!RDAnnounceShouldRetry(gAnnounceTries[p], gQueries, gQueriesAtAnnounce[p])) return;
     gAnnounceTries[p]++;
     gQueriesAtAnnounce[p] = gQueries;
     RDLog("[v5] p%d announce #%d GCControllerDidConnectNotification", p + 1, gAnnounceTries[p]);
@@ -927,7 +925,7 @@ static void rd_udp_thread(void)
            in the same cell on screen, and an unused pad inside RetroArch. */
         if (!strncmp(buf, "GONE ", 5)) {
             int gp = RDParseGone(buf);
-            if (gp >= 0 && gIsPsp) gp = 0;   /* collapse every slot onto P1 (PPSSPP binds only P1) */
+            if (gp >= 0) gp = RDCollapsePort(gIsPsp, gp);   /* collapse every slot onto P1 (PPSSPP binds only P1) */
             if (gp >= 0) {
                 gPorts[gp].have = 0;
                 gPorts[gp].lastPkt = 0;
@@ -948,7 +946,8 @@ static void rd_udp_thread(void)
                replayed on this clock from here, no longer at the mercy of per-frame Wi-Fi jitter */
             int mp = -1, off = 0;
             if (sscanf(buf, "MTRIG %d %n", &mp, &off) == 1 && mp >= 0 && mp < N_PORTS) {
-                if (gIsPsp) mp = 0;   /* collapse every slot onto P1 (PPSSPP binds only P1) */
+                /* PPSSPP binds only P1: collapse every slot onto it. */
+                mp = RDCollapsePort(gIsPsp, mp);
                 MSched *s = &gMs[mp];
                 /* The phone resends the same packet against loss; a second copy inside 60 ms is
                    dropped, or the timeline would jump back to its start. */
@@ -965,7 +964,7 @@ static void rd_udp_thread(void)
         int p = pk.port;
         /* PPSSPP binds only the prebuilt P1: a later-built P2/P3 installs no handlers and its
            input is dropped, so collapse every incoming slot onto P1. */
-        if (gIsPsp) p = 0;
+        p = RDCollapsePort(gIsPsp, p);
         unsigned bits = pk.bits;
 
         RDPort *s = &gPorts[p];
@@ -1106,9 +1105,10 @@ static void rdmfi_init(void)
     gUdpPort = rd_port_for_bundle(bid);
     RDLog("[v5] bundle %s -> port %d", [bid UTF8String] ?: "(null)", gUdpPort);
 
-    NSString *mode = rd_read_mode();
-    RDLog("[v5] mode = %s", [mode UTF8String]);
-    if ([mode isEqualToString:@"off"]) return;
+    NSString *modeText = rd_read_mode();
+    RDMode mode = RDModeFromText(modeText);
+    RDLog("[v5] mode = %s", [modeText UTF8String]);
+    if (mode == RDModeOff) return;
 
     rd_install_hook();
 
@@ -1132,7 +1132,7 @@ static void rdmfi_init(void)
     rd_spawn(rd_udp_thread);
     rd_spawn(rd_heartbeat_thread);
 
-    if ([mode isEqualToString:@"fake"]) {
+    if (mode == RDModeFake) {
         gUseFake = 1;
         /* RetroArch's mfi driver caches the controller list at init, so waiting for the first
            packet would be too late: P1 is built up front and announced again if the app never

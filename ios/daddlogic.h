@@ -9,6 +9,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "proto.h"
 
 enum {
     D_IGNORE = 0,   /* PING, STATUS, WHOAMI answers: never forwarded */
@@ -114,6 +115,67 @@ static inline int d_mirror(char *out, size_t cap, const char *ip, const char *b,
     if (hl <= 0 || (size_t)hl + n > cap) return -1;
     memcpy(out + hl, b, n);
     return hl + (int)n;
+}
+
+/* ---------------- open target, mode key ---------------- */
+
+/* Friendly names the phone sends OPEN/MODE by, mapped to bundle ids here. An unknown name passes
+   through as a raw bundle id. */
+static inline const char *d_resolve_target(const char *name) {
+    if (strcmp(name, "retroarch") == 0) return "com.libretro.dist.RetroArch";
+    if (strcmp(name, "ppsspp") == 0) return "org.ppsspp.ppsspp";
+    if (strcmp(name, "dsipad") == 0)  return "com.example.dsipad";
+    return name;
+}
+
+/* A bundle id names an app only when it carries a dot; a bare name that did not resolve is not a
+   launchable target. */
+static inline int d_bundle_valid(const char *bid) {
+    return bid && strchr(bid, '.') != NULL;
+}
+
+/* The target is already in front: OPENing it again falls back to the board instead of relaunching. */
+static inline int d_open_already_front(const char *front, const char *target) {
+    return front && *front && strcmp(front, target) == 0;
+}
+
+/* Front state after a launch: a successful open tracks the new target; a failed one keeps the old
+   front, so the next MODE toggle still reads the real foreground. */
+static inline const char *d_front_after_open(const char *front, const char *target, int ok) {
+    return ok ? target : front;
+}
+
+enum { D_MODE_OPEN_BOARD = 0, D_MODE_MIRROR_UI };
+
+/* MODE-key edge: when a target app is in front the guide returns to the board; otherwise the edge
+   mirrors to the DsiPad app so its chooser toggles. */
+static inline int d_mode_action(int frontNonEmpty) {
+    return frontNonEmpty ? D_MODE_OPEN_BOARD : D_MODE_MIRROR_UI;
+}
+
+/* ---------------- RTT freshness ---------------- */
+
+#define D_RTT_STALE_MS 3000
+
+/* A pad silent past this long loses its smoothed RTT: a stale number must not colour the HUD for a
+   pad that has not answered the recent probes. */
+static inline int d_pad_stale(long long now, long long seen) {
+    return seen <= 0 || now - seen > D_RTT_STALE_MS;
+}
+
+/* "UP <port>" -> the loopback target index (0 RetroArch, 1 PPSSPP), -1 when the port is neither. */
+static inline int d_up_target_index(int port) {
+    if (port == PORT_RDMFI) return 0;
+    if (port == PORT_RDMFI_PSP) return 1;
+    return -1;
+}
+
+/* ---------------- device label ---------------- */
+
+/* iPadOS vs iOS label: iPads from 13 on call the system iPadOS; the model string and major version
+   decide, the caller builds the readable name. */
+static inline int d_is_ipados(const char *model, int majorVer) {
+    return model && strncmp(model, "iPad", 4) == 0 && majorVer >= 13;
 }
 
 #endif
