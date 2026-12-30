@@ -252,8 +252,8 @@ naming it go out in one build, and a package with the binary alone leaves the pr
   intro and opens the system page. Service off looks exactly like a dead pad, so this bar is the only
   thing that says it.
 - Android UI uses plain text buttons, no borders, no fills.
-- The board ends with the installed build (`v0.3.1`), read from the package at start, so a
-  report can name one. It is the only place on the phone that states the version.
+- The board ends with the installed build, read from the package at start, so a report can name one.
+  It is the only place on the phone that states the version.
 - The same line carries the FAQ link (`core/Faq`), opened in an in-app `WebView` rather than a
   browser intent: the browser shipped on the test phone puts a safety interstitial in front of any
   site it does not know. The page holds the questions still open to the reader — today only the
