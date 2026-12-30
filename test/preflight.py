@@ -182,8 +182,10 @@ def ipad_foreground(cfg):
     plink = cfg.get("plink") or r"C:\Program Files\PuTTY\plink.exe"
     if not (ipad.get("ip") and Path(plink).exists()):
         return None, "读不到日志心跳（缺 plink 或 ipad.ip）"
-    cmd = ('date +%H:%M:%S; for d in /var/mobile/Containers/Data/Application/*/Documents; do '
-           'if [ -f "$d/dsipad.log" ]; then tail -n 1 "$d/dsipad.log"; break; fi; done')
+    # Pick the newest container by log mtime: reinstalls leave old containers behind, and a
+    # glob-first match would read a stale log that stopped growing after the previous install.
+    cmd = ('date +%H:%M:%S; f=$(ls -t /var/mobile/Containers/Data/Application/*/Documents/dsipad.log '
+           '2>/dev/null | head -1); [ -n "$f" ] && tail -n 1 "$f"')
     try:
         out = _sh([plink, "-ssh", "-hostkey", ipad["hostkey"], "-pw", ipad["password"],
                    "-batch", "root@" + ipad["ip"], cmd], timeout=45)

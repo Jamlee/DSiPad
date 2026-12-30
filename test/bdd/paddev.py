@@ -85,8 +85,10 @@ def ipad_docs():
     """
     if "path" in _docs_cache:
         return _docs_cache["path"]
-    out = ssh('for d in /var/mobile/Containers/Data/Application/*/Documents; do '
-              '[ -f "$d/dsipad.log" ] && echo "$d"; done | head -1')
+    # Newest container by log mtime: reinstalls leave old containers behind, and a glob-first
+    # match would read the stale log from a previous install.
+    out = ssh('f=$(ls -t /var/mobile/Containers/Data/Application/*/Documents/dsipad.log 2>/dev/null | head -1); '
+              '[ -n "$f" ] && dirname "$f"')
     path = out.strip().splitlines()[-1].strip() if out.strip() else ""
     if not path:
         pytest.skip("iPad 上找不到装着 dsipad.log 的 Documents 目录（App 没装或没起过）")
