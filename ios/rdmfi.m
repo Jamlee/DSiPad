@@ -136,6 +136,8 @@ typedef struct {
     volatile int   have;
     volatile int   reads;
     volatile int   pkts;
+    volatile int   seq;        /* seq of the newest packet applied: the reorder detector's baseline */
+    volatile int   stale;      /* packets that arrived older than the newest one: counted, not dropped */
     volatile time_t lastPkt;   /* last packet: drives recycling of an unused port */
 } RDPort;
 
@@ -968,6 +970,18 @@ static void rd_udp_thread(void)
         unsigned bits = pk.bits;
 
         RDPort *s = &gPorts[p];
+        /* Reorder detected, not acted on: every packet is an absolute snapshot, so a packet older
+           than the newest one applied overwrites newer state — a release lost, a button reading as
+           held until the next 200 ms beat. UDP keeps order on one Wi-Fi link, so this should stay at
+           zero; counting it says whether the theoretical case is real before anything is dropped.
+           `have` is 0 after GONE, so a rebuilt port starts a new baseline instead of inheriting one. */
+        if (s->have && pk.seq < s->seq) {
+            int st = ++s->stale;
+            if (st == 1 || st % 50 == 0)
+                RDLog("[v5] P%d out of order: seq %d after %d (%d so far)",
+                      p + 1, pk.seq, s->seq, st);
+        }
+        s->seq = pk.seq;
         s->bits = bits; s->hatX = pk.hatX; s->hatY = pk.hatY;
         /* "Forward is forward", as the user puts it: the Android side already normalised ABS_X
            and ABS_Y to -1..1, so the values go to RetroArch as they are. Flipping Y here made
@@ -983,7 +997,13 @@ static void rd_udp_thread(void)
             gCtls[p] = [[RDController alloc] initPort:p];
             gAnnounceTries[p] = 0;
             RDLog("[v5] created the fake pad on P%d", p + 1);
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+            /* The controller is already in the list `+[GCController controllers]` answers with, so
+               the announcement exists only to make the app look again. It used to wait a full second,
+               and that second was the pad not answering the first time a slot landed on P2..P4.
+               50 ms is enough for the app's own start-up; the 3 s retry still covers an app that was
+               not listening yet. If the app has queried the list by then, rd_announce() skips the
+               second post entirely, so nothing is announced twice on a busy main thread. */
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ rd_announce(p); });
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ rd_announce(p); });
