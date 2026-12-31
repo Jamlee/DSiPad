@@ -88,4 +88,34 @@ class PadTxTest {
         assertEquals(List.of("DS4P 0 4 1 0.000 0.000 0.000 0.000 0.000 0.000 0 0 K"),
                 tick(-1, 0, PRESSED, "", 1000, 0, 4));
     }
+
+    @Test
+    @DisplayName("欠着的补发 GONE 与本次放掉同位：只发一条，不重复")
+    @Description("前提：上一条位号 0 的 GONE 没送达，这一拍又从位号 0 挪到位号 2。"
+            + "期望：列表里只有一条 GONE 0，接着是新位号 2 的帧，不出现第二条重复 GONE。"
+            + "失败会怎样：同一位号删两遍，iPad 上先建后删又建，卡片闪一下；去重条件漏写就会重复放号。")
+    void pendingGoneAndReleasedSlotDedup() {
+        assertEquals(List.of("GONE 0", "DS4P 2 9 1 0.000 0.000 0.000 0.000 0.000 0.000 0 0 K"),
+                PadTx.tick(0, 0, 2, PRESSED, IDLE, 1000, 900, 9));
+    }
+
+    @Test
+    @DisplayName("欠着一位、本次又放掉另一位：两条 GONE 都发，补发的在前")
+    @Description("前提：位号 0 的 GONE 欠着没送，上一次真送达的是位号 1，这一拍挪到位号 3。"
+            + "期望：先补发 GONE 0，再放 GONE 1，最后是新位号 3 的帧；顺序不能反。"
+            + "失败会怎样：欠着的旧位号在 iPad 上一直不走，或者两条 GONE 顺序颠倒，新帧被旧位号复建盖回去。")
+    void pendingGoneAndReleasedSlotAreBothSent() {
+        assertEquals(List.of("GONE 0", "GONE 1", "DS4P 3 11 1 0.000 0.000 0.000 0.000 0.000 0.000 0 0 K"),
+                PadTx.tick(1, 0, 3, PRESSED, IDLE, 1000, 900, 11));
+    }
+
+    @Test
+    @DisplayName("补发 GONE 时这一位置空：补发与放号都照发，一条帧不出")
+    @Description("前提：欠着位号 0 的 GONE，上一次送达位号 1，这一拍被置成 P空。"
+            + "期望：两条 GONE 照发，列表里没有任何 DS4P 帧。"
+            + "失败会怎样：置空路径跳过了欠着的补发 GONE，旧位号在对面留一只永不离线的假手柄。")
+    void pendingGoneMutedStillSendsGoneOnly() {
+        assertEquals(List.of("GONE 0", "GONE 1"),
+                PadTx.tick(1, 0, SlotPort.MUTED, IDLE, IDLE, 1000, 0, 3));
+    }
 }

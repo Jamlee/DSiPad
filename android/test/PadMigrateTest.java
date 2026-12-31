@@ -56,6 +56,23 @@ class PadMigrateTest {
     }
 
     @Test
+    @DisplayName("退化输入不搬：空键、同键都不动盘上任何记录")
+    @Description("前置：P1 已归 hw:5。期望：from/to 为 null、空串，或二者相等时 migrateKey 直接返回，"
+            + "归属、映射、死区、名字、关闭记录一概不变。失败说明一次退化调用把正在用的设置清空。")
+    void degenerateInputsLeaveTheBoardAlone() {
+        MapPrefs p = legacy();
+        Cfg c = new Cfg(p);
+        c.migrateKey(null, "hw:abc");
+        c.migrateKey("hw:5", null);
+        c.migrateKey("", "hw:abc");
+        c.migrateKey("hw:5", "");
+        c.migrateKey("hw:5", "hw:5");
+        assertEquals("phys:hw:5", c.owner(0), "退化调用不该改动归属");
+        assertEquals("0,1,2,3,4,5,6,7,8,9,10,11", p.getString("map@phys:hw:5", null));
+        assertEquals(120, p.getInt("dz@phys:hw:5", -1));
+    }
+
+    @Test
     @DisplayName("稳定键已经占了位：旧位让出来，不出现一支手柄两个位")
     @Description("前置：盘上同时有旧记录 P1 与稳定记录 P3（升级前那次重连已经存过一份）。期望：只留 P3。"
             + "失败说明同一支手柄占两个位，两边同时发包，iPad 上两份输入打架。")
@@ -81,6 +98,20 @@ class PadMigrateTest {
 
         assertEquals("3,2,1,0,4,5,6,7,8,9,10,11", p.getString("map@phys:hw:abc", null));
         assertNull(p.getString("map@phys:hw:5", null));
+    }
+
+    @Test
+    @DisplayName("稳定键已经有自己的死区档时，不拿旧档覆盖它")
+    @Description("前置：旧键死区 120，新键已被用户设成 180（与映射表同一条迁移路径）。期望：新档 180 保留，"
+            + "旧键死区删掉。失败说明升级把用户后来调过的死区冲回旧值，静止漂移或误触跟着变。")
+    void keepsTheNewerDeadzoneBand() {
+        MapPrefs p = legacy();
+        p.edit().putInt("dz@phys:hw:abc", 180).apply();
+        Cfg c = new Cfg(p);
+        c.migrateKey("hw:5", "hw:abc");
+
+        assertEquals(180, p.getInt("dz@phys:hw:abc", -1), "新键已有死区，不该被旧档覆盖");
+        assertEquals(-1, p.getInt("dz@phys:hw:5", -1), "旧键死区记录要删掉");
     }
 
     @Test

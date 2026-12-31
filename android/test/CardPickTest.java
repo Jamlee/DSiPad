@@ -85,6 +85,16 @@ class CardPickTest {
     }
 
     @Test
+    @DisplayName("虚拟手柄没有 id 时按端口出 virt 键")
+    @Description("前提：屏幕手柄没有稳定 id，靠端口区分。期望：键是 virt:加端口，不同端口键不同。"
+            + "失败会怎样：虚拟手柄退回 phys 前缀或同名，两张虚拟卡被合成一张大卡。")
+    void virtualPadKeyUsesPort() {
+        assertEquals("virt:3", CardPick.key(null, true, "Virtual", 3));
+        assertNotEquals(CardPick.key(null, true, "Virtual", 1),
+                CardPick.key(null, true, "Virtual", 2));
+    }
+
+    @Test
     @DisplayName("一个手柄都没有时不挑")
     @Description("前提：列表为空（没插手柄、也没开虚拟手柄）。期望：-1，调用方据此显示空状态。失败会怎样：越界取第 0 项。")
     void empty() {

@@ -56,10 +56,12 @@ class KeyMapTest {
 
     @Test
     @DisplayName("目标位越界或不是数字，整张表退回恒等")
-    @Description("手改 prefs、旧版本残留都可能写进 99 或 abc。按 99 去置位会抛数组越界，整条输入链断掉，所以宁愿不生效。")
+    @Description("手改 prefs、旧版本残留都可能写进 99、-2 或 abc。按 99 或 -2 去置位会抛数组越界，整条输入链断掉，所以宁愿不生效。")
     void junkIsIdentity() {
         assertArrayEquals(twelve(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11),
                 KeyMap.parse("99,1,2,3,4,5,6,7,8,9,10,11"));
+        assertArrayEquals(twelve(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11),
+                KeyMap.parse("-2,1,2,3,4,5,6,7,8,9,10,11"));
         assertArrayEquals(twelve(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11),
                 KeyMap.parse("a,1,2,3,4,5,6,7,8,9,10,11"));
     }
@@ -127,13 +129,17 @@ class KeyMapTest {
 
     @Test
     @DisplayName("有自家 key layout 的型号默认不换面键")
-    @Description("前提：DS4、Xbox、Switch Pro 在 AOSP 里各有自己的 kl，面键到的时候已经是正确位序。"
+    @Description("前提：DS4、DS5（DualSense）、Xbox、Switch Pro 在 AOSP 里各有自己的 kl，"
+            + "面键到的时候已经是正确位序；DS5 走 0ce6.kl，不能退回 DS4 的旧布局。"
             + "期望：默认表就是恒等，不做任何对调。"
             + "失败会怎样：给整族手柄都套上 Joy-Con 的交换，所有手柄的 △/□ 全部错位——"
-            + "本来只是两只半机的问题，变成每一只手柄都错。")
+            + "本来只是两只半机的问题，变成每一只手柄都错；DualSense 一旦误用 DS4 旧布局，"
+            + "✕ 与 □ 会互换。")
     void otherFamiliesKeepIdentity() {
         assertEquals(KeyMap.IDENTITY, com.jamlee.ds4ipad.core.PadKind.defaultMap(
                 com.jamlee.ds4ipad.core.PadKind.Family.DS4));
+        assertEquals(KeyMap.IDENTITY, com.jamlee.ds4ipad.core.PadKind.defaultMap(
+                com.jamlee.ds4ipad.core.PadKind.Family.DS5));
         assertEquals(KeyMap.IDENTITY, com.jamlee.ds4ipad.core.PadKind.defaultMap(
                 com.jamlee.ds4ipad.core.PadKind.Family.XBOX));
         assertEquals(KeyMap.IDENTITY, com.jamlee.ds4ipad.core.PadKind.defaultMap(

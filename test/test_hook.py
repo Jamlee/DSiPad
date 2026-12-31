@@ -104,3 +104,23 @@ def test_两个来源都对才放行():
 def test_钩子没过就先报钩子():
     why = ui_verdict({"found": 0}, "themeBtn", "ink", "ink", "renderedTheme")
     assert "找不到" in why and "没变" not in why, "先报钩子那一层：%r" % why
+
+
+@pytest.mark.title("钩子根本没回报告，要红并说明没在跑")
+@pytest.mark.description(
+    "回 None 或空字典：App 没在跑、或这一版没有自点口子。期望：判定给出「没有报告」的原因，"
+    "而不是走到 found 分支空指针。失败会怎样：没报告被当成普通找不到控件，排查方向跑偏。")
+def test_空报告要红():
+    assert "没有报告" in tap_verdict(None, "gear"), "None 报告要说明没在跑：%r"
+    assert "没有报告" in tap_verdict({}, "gear"), "空字典报告要说明没在跑：%r"
+
+
+@pytest.mark.title("探针文本取第一个 JSON 对象，坏行跳过、取不到给空表")
+@pytest.mark.description(
+    "探针文件一行一个 JSON。期望：None / 空串给 {}；前面的日志行跳过，取到其后的对象；"
+    "形如 {bad} 的坏 JSON 也跳过而不抛。失败会怎样：解析把坏行当探针读成 None，场景误判成「没变化」。")
+def test_probe_json_picks_first_object_or_empty():
+    assert paddev._json_of(None) == {}, "None 文本应给空表"
+    assert paddev._json_of("") == {}, "空文本应给空表"
+    assert paddev._json_of("log line\n{\"on\": 1}") == {"on": 1}, "跳过日志行取后面的对象"
+    assert paddev._json_of("{bad json}") == {}, "坏 JSON 应跳过并给空表"

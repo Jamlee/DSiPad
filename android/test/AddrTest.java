@@ -89,5 +89,8 @@ public class AddrTest {
         assertEquals(9000, Addr.port("-1", 9000));
         assertEquals(9000, Addr.port("70000", 9000));
         assertEquals(1234, Addr.port("1234", 9000));
+        /* 端口上界 65535 可用，65536 越界退回默认。 */
+        assertEquals(65535, Addr.port("65535", 9000));
+        assertEquals(9000, Addr.port("65536", 9000));
     }
 }

@@ -21,10 +21,15 @@ def load():
     if not DOC.exists():
         return {}
     m = BLOCK.search(DOC.read_text(encoding="utf-8"))
-    if not m:
-        return {}
+    return _parse(m.group(1) if m else "")
+
+
+def _parse(text):
+    """Pure ini reader over one block: dotted keys nest, surrounding quotes are stripped, and
+    comments, blank lines and lines without '=' are skipped. Split out from load() so the
+    nesting rules can be checked offline without the machine-local file present."""
     out = {}
-    for raw in m.group(1).splitlines():
+    for raw in (text or "").splitlines():
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue

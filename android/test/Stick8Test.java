@@ -245,6 +245,13 @@ class Stick8Test {
     }
 
     @Test
+    @DisplayName("hat -0.50 也取 0，负向与正向边界对称")
+    @Description("-0.50 正好压在负阈值上。按「小于 -0.5 才算 -1」，取 0，免得边界上反复跳。")
+    void hatNegativeBoundaryIsZero() {
+        assertEquals(0, Stick8.hat(-0.50f), "-0.50 正好在负边界上，算 0");
+    }
+
+    @Test
     @DisplayName("hat -0.60 取 -1")
     @Description("-0.60 量化成 -1，负方向同样有效。")
     void hatNegative() {

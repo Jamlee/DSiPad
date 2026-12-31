@@ -59,4 +59,13 @@ class PadKeyTest {
         assertEquals("hw:name:pad", PadKey.of(null, null, 1));
         assertEquals("hw:name:pad", PadKey.of("   ", "", 1));
     }
+
+    @Test
+    @DisplayName("纯空白描述符按没有描述符退回名字")
+    @Description("前置：描述符只含空格、名字在场。期望：退回名字那一路，同名第二支仍挂序号，"
+            + "不能生成空描述符的 key。失败说明只报空白描述符的手柄拿不到名字兜底，两支会并错身份。")
+    void blankDescriptorFallsBackToName() {
+        assertEquals("hw:name:xbox_pad", PadKey.of("   ", "Xbox Pad", 1));
+        assertEquals("hw:name:xbox_pad#2", PadKey.of("\t", "Xbox Pad", 2));
+    }
 }

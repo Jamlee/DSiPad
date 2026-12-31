@@ -496,6 +496,11 @@ class TestProbeAnswer:
         line = [ln for ln in doctor.splitlines() if ln.startswith("UP_PARSED")][0]
         assert line.split()[1:] == ["9003", "9004", "-1"], "UP 端口解析变了：%s" % line
 
+    @pytest.mark.description('DS4P 位号只认 0..3；越界、负数和非数字都解析成 -1，守住别的位号会把帧发错手柄。')
+    def test_ds4p位号范围限定(self, doctor):
+        line = [ln for ln in doctor.splitlines() if ln.startswith("DS4P_PORT")][0]
+        assert line.split()[1:] == ["2", "-1", "-1", "-1"], "DS4P 位号范围变了：%s" % line
+
     @pytest.mark.description('目标只在心跳 TTL 内算在线；超时或从无心跳都判离线，离线目标不收到帧。')
     def test_目标只在心跳TTL内在线(self, doctor):
         line = [ln for ln in doctor.splitlines() if ln.startswith("ALIVE")][0]
@@ -512,15 +517,25 @@ class TestOpenTarget:
             "com.libretro.dist.RetroArch", "org.ppsspp.ppsspp",
             "com.example.dsipad", "org.unknown.app"], "目标解析变了：%s" % line
 
-    @pytest.mark.description('带点的才是可启动 bundle；裸名缺包名点，启动器必须拒绝。')
+    @pytest.mark.description('带点的才是可启动 bundle；裸名缺包名点，空指针同样拒绝。')
     def test_bundle名必须含点(self, doctor):
         line = [ln for ln in doctor.splitlines() if ln.startswith("BUNDLE_VALID")][0]
-        assert line.split()[1:] == ["1", "0"], "bundle 校验变了：%s" % line
+        assert line.split()[1:] == ["1", "0", "0"], "bundle 校验变了：%s" % line
+
+    @pytest.mark.description('镜像缓冲装不下整包时返回 -1 丢弃，而不是越界写；放得下时返回总长度。')
+    def test_镜像缓冲越界守卫(self, doctor):
+        line = [ln for ln in doctor.splitlines() if ln.startswith("MIRROR_LEN")][0]
+        assert line.split()[1:] == ["-1", "6"], "镜像截断守卫变了：%s" % line
 
     @pytest.mark.description('已在前台的目标再被打开才回退板；不同目标和空前台都不算重复。')
     def test_前台重复判定(self, doctor):
         line = [ln for ln in doctor.splitlines() if ln.startswith("ALREADY_FRONT")][0]
         assert line.split()[1:] == ["1", "0", "0"], "前台重复判定变了：%s" % line
+
+    @pytest.mark.description('打开成功后前台记新目标；失败则保留旧前台，MODE 下一次仍读到真实前台。')
+    def test_开程序后的前台记录(self, doctor):
+        line = [ln for ln in doctor.splitlines() if ln.startswith("FRONT_AFTER_OK")][0]
+        assert line.split()[1:] == ["com.x.game", "FRONT_AFTER_FAIL", "com.old"], "开程序后前台记录变了：%s" % line
 
     @pytest.mark.description('目标在前台时 MODE 键回板；板在前台时把切换边镜到应用。')
     def test_mode键分派(self, doctor):
