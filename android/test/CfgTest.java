@@ -491,6 +491,18 @@ public class CfgTest {
     }
 
     @Test
+    @DisplayName("PS / Xbox 键打开哪个 App：默认 RetroArch，可切 PPSSPP")
+    @Description("前置：空设置。期望：openTarget() 默认 retroarch；setOpenTarget(\"ppsspp\") 读回 ppsspp，再设回 retroarch。"
+            + "失败说明默认目标被改，或选择没落盘，按键拉起的游戏与用户在面板上选的不一致。")
+    void openTargetRoundTrip() {
+        assertEquals("retroarch", cfg.openTarget(), "新装默认应拉起 RetroArch");
+        cfg.setOpenTarget("ppsspp");
+        assertEquals("ppsspp", cfg.openTarget());
+        cfg.setOpenTarget("retroarch");
+        assertEquals("retroarch", cfg.openTarget());
+    }
+
+    @Test
     @DisplayName("全局死区：新装默认 0.10，写进去读回，越界夹到 0..1000")
     @Description("前置：空设置。期望：deadzone() 默认就是 Cfg.DEFAULT_BAND（0.10，静止那一两千分不会推着人走）；"
             + "setDeadzone(150) 读回 150；显式设 0 才算关；超 1000 夹到 1000，负数夹到 0。"

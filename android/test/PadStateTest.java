@@ -95,5 +95,7 @@ public class PadStateTest {
         assertEquals("Pad#hw:a718", PadState.stableId(null, "hw:a718"));
         assertEquals("Pad A#hw:ff", PadState.stableId("Pad A", "hw:ff"));
         assertEquals("Pad A#?", PadState.stableId("Pad A", ""), "没有稳定键也要有个非空 id");
+        assertEquals("Pad A#?", PadState.stableId("Pad A", null), "稳定键为 null 同样退回 ?，不能空串");
+        assertEquals("Pad#?", PadState.stableId(null, null), "名字与稳定键都缺时也要给非空 id");
     }
 }

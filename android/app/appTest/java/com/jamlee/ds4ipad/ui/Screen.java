@@ -137,7 +137,7 @@ final class Screen {
     /**
      * 关掉系统替 App 弹的「This app was built for an older version of Android」。
      *
-     * <p>App 的 targetSdk 是 26，API 34 起第一次启动就会压这一层，标题是 App 名、正文是一段说明，
+     * <p>App 的 targetSdk 是 28，API 34 起第一次启动就会压这一层，标题是 App 名、正文是一段说明，
      * 按标题找不到，框留在上面，之后每条用例读到的都是它。它只跟设备有关，跟被测页面无关，
      * 所以开页面时就可以先点掉；「需要打开无障碍」那条是 App 自己的提示，有的用例要看到它，
      * 不能顺手一起关。

@@ -109,4 +109,22 @@ class JoyPairTest {
     void pickRightEmptyIsNull() {
         assertEquals(null, JoyPair.pickRight(Collections.<String>emptyList(), "b"));
     }
+
+    @Test
+    @DisplayName("空快照不算任何半柄，不抛空指针")
+    @Description("前置：总线某一路还没填出 View（null 快照）。期望：左半/右半/成对判定都为假，"
+            + "不能因解引用空快照抛 NPE。失败说明设备枚举到一半的空档会把这一路判成玩家或半柄。")
+    void nullSnapshotIsNotAnyHalf() {
+        assertFalse(JoyPair.isLeftHalf(null));
+        assertFalse(JoyPair.isRightHalf(null));
+        assertFalse(JoyPair.isJoyPair(null));
+    }
+
+    @Test
+    @DisplayName("候选列表为 null 时选右返回空")
+    @Description("前置：候选列表本身是 null（不是空集合）。期望：pickRight 返回 null，不抛。"
+            + "失败说明配对来源尚未就绪时取第一只候选会空指针崩掉扫描。")
+    void pickRightNullListIsNull() {
+        assertEquals(null, JoyPair.pickRight(null, "b"));
+    }
 }

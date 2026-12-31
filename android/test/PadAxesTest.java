@@ -10,6 +10,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 哪根物理轴喂槽位的哪一路。单元测试，规模 small。
@@ -168,5 +170,29 @@ class PadAxesTest {
         assertEquals(PadAxes.NONE, p[PadAxes.RY_C]);
         assertEquals(PadAxes.NONE, p[PadAxes.L2]);
         assertEquals(PadAxes.NONE, p[PadAxes.R2]);
+    }
+
+    @Test
+    @DisplayName("present 按设备报不报认已知轴，未知轴一律 false")
+    @Description("前置：一支把八根已知轴都报出来的设备，再看一支什么轴都没报的设备。期望：八根已知轴在前一支上 true、"
+            + "后一支上 false；未知轴号恒为 false。失败说明 present 把没报的轴当成有值，通道去重或跳过逻辑读到不存在的轴。")
+    void presentReadsShapeKnownAxis() {
+        PadShape all = PadShape.of("p", 0, 0, PadShape.SRC_GAMEPAD);
+        all.axisX = all.axisY = all.axisZ = true;
+        all.axisRx = all.axisRy = all.axisRz = true;
+        all.lTrigger = all.rTrigger = true;
+        assertTrue(PadAxes.present(all, PadAxes.X));
+        assertTrue(PadAxes.present(all, PadAxes.Y));
+        assertTrue(PadAxes.present(all, PadAxes.Z));
+        assertTrue(PadAxes.present(all, PadAxes.RX));
+        assertTrue(PadAxes.present(all, PadAxes.RY));
+        assertTrue(PadAxes.present(all, PadAxes.RZ));
+        assertTrue(PadAxes.present(all, PadAxes.LT));
+        assertTrue(PadAxes.present(all, PadAxes.RT));
+
+        PadShape empty = PadShape.of("p", 0, 0, PadShape.SRC_GAMEPAD);
+        assertFalse(PadAxes.present(empty, PadAxes.X));
+        assertFalse(PadAxes.present(empty, PadAxes.RT));
+        assertFalse(PadAxes.present(empty, 99));
     }
 }

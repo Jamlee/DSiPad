@@ -461,6 +461,22 @@ class JoyCon2Test {
     }
 
     @Test
+    @DisplayName("同压左右/上下按固定方向优先，null 与负偏移坏帧不抛异常")
+    @Description("前置：左右、上下位同时置上；另给 null 报文与负偏移。期望：hatX 取左、hatY 取上（与三元优先级一致）；"
+            + "坏帧一律返回 null，不抛 NPE。失败说明冲突方向判成右边或下边，空包把解码线程打断。")
+    void dpadPriorityAndGuardFrames() {
+        JoyCon2.Frame f = JoyCon2.common(report(
+                JoyCon2.B_LEFT | JoyCon2.B_RIGHT | JoyCon2.B_UP | JoyCon2.B_DOWN,
+                2048, 2048, 2048, 2048), 1, JoyCon2.LANE_BOTH, null, null);
+        assertEquals(-1, f.hatX, "左右同压时左优先");
+        assertEquals(-1, f.hatY, "上下同压时上优先");
+        assertNull(JoyCon2.common(null, 0, JoyCon2.LANE_BOTH, null, null));
+        assertNull(JoyCon2.common(new byte[0x30], -1, JoyCon2.LANE_BOTH, null, null));
+        assertNull(JoyCon2.model(JoyCon2.PID_JC2_L, null, 0, null, null));
+        assertNull(JoyCon2.model(JoyCon2.PID_JC2_L, new byte[0x08], -1, null, null));
+    }
+
+    @Test
     @DisplayName("应答缺失或过短一律不认")
     @Description("前置：null 应答、单字节应答、长度不够取数据的应答。期望：replyOk 为 false、"
             + "replyData 为 null。失败说明错位短包被当成本次应答，校准读到相邻内存。")

@@ -726,6 +726,38 @@ if not skip_build:
     # failed" stay two different things, so the writer gets cases of its own.
     run("报告（small）：JUnit XML 里失败 / 跳过 / 没执行要分得开",
         lambda: suite("test_junit_xml.py"))
+    # The bench-side adb-text parsers turn shell output into device dicts; synthetic samples keep
+    # their defensive branches honest without a handset attached.
+    run("台架解析（small）：getevent / dumpsys 文本解析与空输入兜底",
+        lambda: suite("test_pads_parse.py"))
+    # The machine-local ini reader nests dotted keys and strips quotes; synthetic text keeps
+    # those rules honest without the gitignored AGENTS.local.md being present.
+    run("本机配置（small）：ini 点号嵌套 / 去引号 / 空输入兜底",
+        lambda: suite("test_localenv.py"))
+    # The .deb ar parser reads member names and bodies without dpkg; a hand-built blob keeps the
+    # header offsets, slash stripping and odd-size padding honest offline.
+    run("包解析（small）：deb ar 成员偏移 / 去斜杠 / 奇数填充 / 坏头报错",
+        lambda: suite("test_deb_ar.py"))
+    # Build-tool resolution: cmdline batch wrapping, executable extension order, and the
+    # numeric build-tools pick are pure and run on a temp dir without a real SDK or APK.
+    run("构建工具（small）：批处理包装 / 后缀解析顺序 / 版本号取新",
+        lambda: suite("test_apk_tools.py"))
+    # The Mac ssh chatter filter strips interactive-auth prompts from failure reasons;
+    # the regex is pure, so it runs offline without a Mac attached.
+    run("Mac 连接（small）：ssh 登录 chatter 过滤与空输入兜底",
+        lambda: suite("test_machost.py"))
+    # The standalone CLI and the bench each carry a getevent parser; this keeps their
+    # keys/axes extraction from drifting apart on a synthetic sample.
+    run("解析器一致性（small）：两份 getevent 解析器 keys/axes 对齐",
+        lambda: suite("test_parser_drift.py"))
+    # Escape rules for the Java / C string literals the generators emit; a broken escape
+    # would otherwise only surface in javac / clang. Guarded here offline.
+    run("生成物转义（small）：Java/C 串转义规则",
+        lambda: suite("test_gen_helpers.py"))
+    # Node-id normalization drives dedupe and report rows; a wrong split would merge or
+    # duplicate cases. Guarded here offline.
+    run("用例编号（small）：nodeid 归一与去目录前缀",
+        lambda: suite("test_testresults.py"))
     # The daemon's front door, on loopback: no iPad, no LAN, no jailbreak. ios/test/fakeipad.c
     # compiles the same ios/daddlogic.h the device runs, so this asserts product code.
     run("环回与弱网（medium）：白名单 / 扫描应答 / 镜像来源 / 端口被占 / 进程挂起 / 两路并发 / 丢包乱序重复",

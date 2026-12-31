@@ -63,6 +63,10 @@ int main(int argc, char **argv) {
         printf("UP_PARSED %d %d %d\n",
                d_parse_up_port("UP 9003", 7), d_parse_up_port("UP 9004", 7),
                d_parse_up_port("UP x", 5));
+        /* The DS4P slot only accepts 0..3; an out-of-range, negative or non-numeric port reads -1. */
+        printf("DS4P_PORT %d %d %d %d\n",
+               d_classify("DS4P 2", 6).port, d_classify("DS4P 4", 6).port,
+               d_classify("DS4P -1", 7).port, d_classify("DS4P x", 6).port);
         printf("ALIVE %d %d %d\n",
                d_target_alive(1000, 2000, 5000), d_target_alive(1000, 8000, 5000),
                d_target_alive(0, 2000, 5000));
@@ -71,12 +75,25 @@ int main(int argc, char **argv) {
         printf("RESOLVE %s %s %s %s\n",
                d_resolve_target("retroarch"), d_resolve_target("ppsspp"),
                d_resolve_target("dsipad"), d_resolve_target("org.unknown.app"));
-        printf("BUNDLE_VALID %d %d\n",
-               d_bundle_valid("com.libretro.dist.RetroArch"), d_bundle_valid("retroarch"));
+        printf("BUNDLE_VALID %d %d %d\n",
+               d_bundle_valid("com.libretro.dist.RetroArch"), d_bundle_valid("retroarch"),
+               d_bundle_valid(NULL));
+        /* Mirror copies the source prefix plus body; a buffer that cannot hold the whole packet
+           returns -1 so the caller drops the mirror instead of writing past the end. */
+        {
+            char tiny[4];
+            char fit[64];
+            int mOverflow = d_mirror(tiny, sizeof tiny, "10.1.2.3", "DS4P 0 1", 8);
+            int mOk = d_mirror(fit, sizeof fit, "1.2", "A", 1);
+            printf("MIRROR_LEN %d %d\n", mOverflow, mOk);
+        }
         printf("ALREADY_FRONT %d %d %d\n",
                d_open_already_front("com.x.game", "com.x.game"),
                d_open_already_front("com.x.game", "com.y.game"),
                d_open_already_front("", "com.x.game"));
+        printf("FRONT_AFTER_OK %s FRONT_AFTER_FAIL %s\n",
+               d_front_after_open("com.old", "com.x.game", 1),
+               d_front_after_open("com.old", "com.x.game", 0));
         printf("MODE_ACTION %d %d\n", d_mode_action(1), d_mode_action(0));
         printf("STALE %d %d %d\n",
                d_pad_stale(2000, 1000), d_pad_stale(2000, 0), d_pad_stale(5000, 1000));

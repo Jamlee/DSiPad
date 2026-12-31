@@ -32,6 +32,7 @@ AGENTS.local.md
 .vscode/
 
 .pytest_cache/
+__pycache__/
 
 # the dependencies live in test/requirements.txt; `uv` builds this from them
 .venv/
