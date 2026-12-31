@@ -87,9 +87,10 @@ static long long now_ms(void)
     return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-/* Rotate to .1 once the log passes the cap. No fsync: the receive thread is the only writer and
-   one fsync on flash can cost tens of milliseconds, during which arrivals can only pile up in the
-   socket buffer. */
+/* Rotate to .1 once the log passes the cap. No fsync: one fsync on flash can cost tens of
+   milliseconds, during which arrivals can only pile up in the socket buffer. Two threads write here
+   (the receive loop and the control worker); each line is one dprintf on an O_APPEND fd, so lines do
+   not interleave, and a lost rotation count only moves the rotation slightly. */
 static void rotate_if_needed(void)
 {
     struct stat st;
@@ -113,7 +114,8 @@ static const char *UI_BUNDLE = "com.example.dsipad";
 
 /* The app we last brought to the front; "" means board/UI. Front state must not be
    queried through SpringBoardServices: SBFrontmostApplicationDisplayIdentifier faults the
-   root daemon with EXC_BAD_ACCESS and loses this OPEN. We only track what we opened. */
+   root daemon with EXC_BAD_ACCESS and loses this OPEN. We only track what we opened.
+   Read and written by the control worker only (see ctrl_handle), so it needs no lock. */
 static const char *gFront = "";
 
 /* Bring an app to the front. The daemon is root, so LSApplicationWorkspace works here
@@ -156,6 +158,83 @@ static BOOL open_app(const char *what, size_t len)
        reads as "open target from the UI". */
     gFront = d_front_after_open(gFront, bundle, ok);
     return ok;
+}
+
+/* ---------------- control packets: OPEN / MODE run off the receive loop ---------------- */
+/* open_app() loads MobileCoreServices and asks LSApplicationWorkspace for a launch; on a cold
+   workspace that costs tens to hundreds of milliseconds. It used to run on the receive thread, so
+   every pad packet that arrived during a MODE press waited in the socket buffer for that long — the
+   game froze exactly when the player pressed the guide key. Frames must never wait for an app
+   launch. The control packets do have to keep their order, because MODE reads the front state the
+   previous OPEN left, so they all go through one worker: a FIFO, not a thread per packet. */
+#define CTRL_Q 16
+#define CTRL_MAX 256
+static char gCtrlQ[CTRL_Q][CTRL_MAX];
+static size_t gCtrlN[CTRL_Q];
+static int gCtrlHead, gCtrlTail, gCtrlCount;
+static pthread_mutex_t gCtrlLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t gCtrlWake = PTHREAD_COND_INITIALIZER;
+
+/* The forward socket and the app address, so the worker can mirror a MODE edge exactly as the
+   receive loop does. Both are set in main() before the worker starts and never change after. */
+static int gFwd = -1;
+static struct sockaddr_in gUiAddr;
+
+static void ctrl_push(const char *b, size_t n)
+{
+    if (n == 0 || n >= CTRL_MAX) return;
+    pthread_mutex_lock(&gCtrlLock);
+    if (gCtrlCount == CTRL_Q) {
+        /* Full: a press this far behind is already stale, so dropping it beats blocking the receive
+           thread on a queue nobody is draining. */
+        pthread_mutex_unlock(&gCtrlLock);
+        L("control queue full: dropped %dB", (int)n);
+        return;
+    }
+    memcpy(gCtrlQ[gCtrlTail], b, n);
+    gCtrlQ[gCtrlTail][n] = 0;   /* the parsers sscanf: keep the copy as a string */
+    gCtrlN[gCtrlTail] = n;
+    gCtrlTail = (gCtrlTail + 1) % CTRL_Q;
+    gCtrlCount++;
+    pthread_cond_signal(&gCtrlWake);
+    pthread_mutex_unlock(&gCtrlLock);
+}
+
+static void ctrl_handle(const char *b, size_t n)
+{
+    d_msg m = d_classify(b, n);
+    if (m.kind == D_OPEN) {
+        open_app(b + strlen(TOK_OPEN), n - strlen(TOK_OPEN));
+        return;
+    }
+    if (m.kind != D_MODE) return;
+    if (d_mode_action(gFront[0] ? 1 : 0) == D_MODE_OPEN_BOARD) {
+        /* A target app is in front: the guide key returns to the board. Only a successful open
+           clears the front state, so the next MODE toggles the chooser again. */
+        if (open_app("dsipad", strlen("dsipad"))) gFront = "";
+    } else if (gFwd >= 0) {
+        /* Board in front: hand the edge to the app so the chooser toggles. */
+        sendto(gFwd, b, n, 0, (struct sockaddr *)&gUiAddr, sizeof gUiAddr);
+    }
+}
+
+static void *ctrl_thread(void *arg)
+{
+    (void)arg;
+    char b[CTRL_MAX];
+    size_t n;
+    for (;;) {
+        pthread_mutex_lock(&gCtrlLock);
+        while (gCtrlCount == 0) pthread_cond_wait(&gCtrlWake, &gCtrlLock);
+        memcpy(b, gCtrlQ[gCtrlHead], gCtrlN[gCtrlHead]);
+        n = gCtrlN[gCtrlHead];
+        b[n] = 0;
+        gCtrlHead = (gCtrlHead + 1) % CTRL_Q;
+        gCtrlCount--;
+        pthread_mutex_unlock(&gCtrlLock);
+        ctrl_handle(b, n);
+    }
+    return NULL;
 }
 
 /* Measure link RTT per port, then push "RTT <port> <ms>" to rdmfi on both loopback ports, which
@@ -268,8 +347,11 @@ int main(void) {
 
     char buf[2048];
     long cnt = 0;
-    pthread_t rt;
+    pthread_t rt, ct;
+    gFwd = f;
+    gUiAddr = ui;
     if (pthread_create(&rt, NULL, rtt_thread, NULL) == 0) pthread_detach(rt);
+    if (pthread_create(&ct, NULL, ctrl_thread, NULL) == 0) pthread_detach(ct);
     while (1) {
         struct sockaddr_in from; socklen_t fl = sizeof from;
         memset(&from, 0, sizeof from);
@@ -285,20 +367,9 @@ int main(void) {
             sendto(s, r, rl, 0, (struct sockaddr *)&from, fl);
             continue;
         }
-        if (m.kind == D_OPEN) {
-            open_app(buf + strlen(TOK_OPEN), (size_t)n - strlen(TOK_OPEN));
-            continue;   /* control packet: goes neither to rdmfi nor to the app */
-        }
-        if (m.kind == D_MODE) {
-            if (d_mode_action(gFront[0] ? 1 : 0) == D_MODE_OPEN_BOARD) {
-                /* A target app is in front: the guide key returns to the board. Only a successful
-                   open clears the front state, so the next MODE toggles the chooser again. */
-                if (open_app("dsipad", strlen("dsipad"))) gFront = "";
-            } else {
-                /* Board in front: hand the edge to the app so the chooser toggles. */
-                sendto(f, buf, n, 0, (struct sockaddr *)&ui, sizeof ui);
-            }
-            continue;   /* control packet: not forwarded to rdmfi */
+        if (m.kind == D_OPEN || m.kind == D_MODE) {
+            ctrl_push(buf, (size_t)n);
+            continue;   /* control packet: handled by the worker, never forwarded to rdmfi */
         }
         if (m.kind == D_UP) {
             int p = d_parse_up_port(buf, (size_t)n);
