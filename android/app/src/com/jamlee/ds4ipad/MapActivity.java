@@ -878,8 +878,9 @@ public class MapActivity extends Activity {
         comboHint.setText(on
                 ? L.s("按住 L1 再点面键，就写进那一格；按住 R1 改成朝右打。",
                         "Hold L1 and tap a face button to fill that slot; hold R1 to fire right.")
-                : L.s("已关连招：L1/R1/L2/R2/L3/R3 作为普通按键转给 iPad。",
-                        "Combos off: L1/R1/L2/R2/L3/R3 forward to the iPad as plain buttons."));
+                : L.s("连招默认关：L1/R1/L2/R2/L3/R3 作为普通按键转给 iPad。点上面「连招：关」打开。",
+                        "Combos are off by default: L1/R1/L2/R2/L3/R3 forward as plain buttons."
+                                + " Tap 「Combos: Off」 above to turn them on."));
     }
 
     private void refreshMacroRows() {

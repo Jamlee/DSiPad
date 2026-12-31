@@ -88,9 +88,8 @@ public class PadMacroPressTest {
         portWas = cfg.port();
         cfg.setIp("127.0.0.1");
         cfg.setPort(LOOP_PORT);
-        // The master combo switch is a saved preference and defaults to on. A phone where a person
-        // turned it off would fire plain buttons instead, and every press below would read as "the
-        // combo never left". Set it here so the case carries its own premise.
+        /* Combos are off on a fresh install; this case is about the shoulder-armed path, so it
+           asks for that state instead of inheriting it, and puts the previous value back below. */
         comboWas = cfg.combo();
         cfg.setCombo(true);
         MacroStore.clearAll(ctx);
@@ -101,6 +100,7 @@ public class PadMacroPressTest {
     @After
     public void putTheWireBack() {
         MacroStore.clearAll(ctx);
+        cfg.setCombo(comboWas);
         cfg.setIp(ipWas);
         cfg.setPort(portWas);
         cfg.setCombo(comboWas);

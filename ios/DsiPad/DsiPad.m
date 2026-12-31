@@ -1797,9 +1797,11 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
     }
 
     self.pills = [NSMutableArray array];
-    /* Only SEL / STA are kept: on the phone the shoulders became the combo keys and those bits no
-       longer arrive, so drawing them would only mislead. Outline at rest, filled when pressed,
-       which separates them from the four face buttons */
+    /* Only SEL / STA are drawn. The shoulders stay out: a physical pad forwards them either way,
+       but the on-screen pad turns L1/R1 into the combo modifier while the macro is armed, so the
+       same row would be lit for one kind of pad and dark for the other and say nothing about the
+       game. Outline at rest, filled when pressed, which separates them from the four face
+       buttons */
     NSArray *plabels = @[@"SEL", @"STA"];
     for (int i = 0; i < 2; i++) {
         UILabel *v = [[UILabel alloc] initWithFrame:CGRectZero];
