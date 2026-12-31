@@ -319,6 +319,27 @@ def test_每条步骤都有定义():
 @pytest.mark.epic("交付质量")
 @pytest.mark.feature("跨端一致性")
 @pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("bdd/steps 里的每个模块都注册成了插件，不是只被 import")
+@pytest.mark.description(
+    "前提：步骤模块从 conftest.py 拆到 bdd/steps/ 之后，注册只写成了 `from steps import bench`。"
+    "期望：bdd/steps 下的每个模块都按 `pytest_plugins` 的名字挂在 plugin manager 上。"
+    "失败会怎样：模块里带装饰器的步骤不进 fixture 图，只有真机跑到它才报 StepDefinitionNotFound——"
+    "bench 那五条场景整组红过，而文本比对的用例照样绿。")
+def test_步骤模块注册成了插件(request):
+    plugins = request.config.pluginmanager
+    # A step definition is a fixture, and fixtures only reach the graph from a module pytest knows
+    # as a plugin. `test/conftest.py` is the only place that can say so: pytest 9 refuses
+    # `pytest_plugins` in any other conftest.
+    missing = sorted("bdd.steps.%s" % src.stem for src in STEP_SOURCES
+                     if src.stem not in ("conftest", "__init__")
+                     and plugins.get_plugin("bdd.steps.%s" % src.stem) is None)
+    assert not missing, ("这些步骤模块没有注册成 pytest 插件，里面的步骤定义不进 fixture 图：\n"
+                         + "\n".join(missing))
+
+
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
 @pytest.mark.title("Gherkin 步骤没有被定义两遍")
 @pytest.mark.description(
     "pytest-bdd 与 Cucumber 在这里不一样：Cucumber 遇到两个同 pattern 的步骤会抛"

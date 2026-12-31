@@ -13,6 +13,7 @@ person wrote before, so the report needs no translation table.
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,15 @@ import pytest
 import testresults
 
 ROOT = Path(__file__).resolve().parent.parent
+# `bdd/paddev.py` is imported as a top-level module by the step files, so the directory they live
+# in has to be on the path before the plugins below are imported.
+sys.path.insert(0, str(Path(__file__).resolve().parent / "bdd"))
+
+# A step definition is a pytest fixture, so a step module has to be registered as a plugin: importing
+# it is not enough, and a module that is only imported is exactly how five bench scenarios ran with
+# no definition at all. This is the top-level conftest (pytest 9 refuses `pytest_plugins` anywhere
+# else), and `test/bdd/conftest.py` no longer imports these two, or every step would register twice.
+pytest_plugins = ["bdd.steps.bench", "bdd.steps.mapping"]
 OUT = ROOT / "out" / "test-results"
 # The gate stamps its run into DSIPAD_RUN, so a pytest started by hand cannot append rows into the
 # gate's file and be counted as a case the gate ran. A bare run writes pytest-manual.jsonl, which

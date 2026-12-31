@@ -1299,5 +1299,8 @@ def phone_no_virtual(phone):
 # The two drawn pages and the pad bench live in their own files: each is one page's worth of steps
 # with its own helpers, and keeping them here turned this module into the place where every feature
 # had to be found by scrolling.
+#
+# They are registered as plugins in `test/conftest.py`, not imported here: a step definition is a
+# fixture, and importing the module alone leaves every step out of the fixture graph. Importing it
+# here as well would register each step twice.
 # ---------------------------------------------------------------------------
-from steps import bench, mapping  # noqa: E402,F401
