@@ -18,8 +18,8 @@ android {
         // inheriting for anything this app does.
         targetSdk 28
         // Keep in sync with app/AndroidManifest.xml and test/contract.json; bump all three together.
-        versionCode 16
-        versionName "0.4.1"
+        versionCode 17
+        versionName "0.4.2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
