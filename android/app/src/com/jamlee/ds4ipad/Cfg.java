@@ -336,10 +336,15 @@ public class Cfg {
 
     /**
      * Master switch for the L1 + face-button combo macro.
-     * Off: every shoulder (L1/R1/L2/R2/L3/R3) passes through as a plain button;
-     * no combo macro fires.
+     *
+     * <p>Off: no macro fires and every shoulder (L1/R1/L2/R2/L3/R3) behaves as the plain button it
+     * is. Off is the default because armed, a shoulder stops being a shoulder: it becomes the combo
+     * modifier and a face press under it never reaches the wire. A player who never bound a combo
+     * therefore finds L1+△ doing nothing at all, which reads as "the L button is broken". Almost
+     * nobody binds one, so a new install starts plain, and the combos page is the only place that
+     * turns the macro on.
      */
-    public boolean combo() { return sp.getBoolean("combo", true); }
+    public boolean combo() { return sp.getBoolean("combo", false); }
 
     public void setCombo(boolean v) { sp.edit().putBoolean("combo", v).apply(); }
 

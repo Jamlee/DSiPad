@@ -312,7 +312,9 @@ place.
   unchanged. No centering, no 8-way snapping.
 - Combos are L1 or R1 plus the four face buttons. R1 fires to the right, L1 to the left, both held
   fires right, L2 unused. The modifier is read from the physical shoulder, not from the mapped bitmap,
-  so a saved map cannot disarm the combo. Off, every shoulder forwards as a plain button.
+  so a saved map cannot disarm the combo. Off — the default — every shoulder forwards as a plain
+  button and a face press under a held shoulder reaches the wire; the combos page holds the only
+  switch, and it is on only after someone taps it.
 - HUD latency: under 10 ms green, up to 16 ms yellow, above red. The phone does not read `PONG`.
 - Themes sync both ways; switching one changes the font colours too.
 - Mapping is per controller, not per slot (`map@<owner id>`, owner as in `own<n>`, e.g.

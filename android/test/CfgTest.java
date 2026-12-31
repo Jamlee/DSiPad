@@ -479,15 +479,16 @@ public class CfgTest {
     }
 
     @Test
-    @DisplayName("连招总开关：新装默认开，写进去能读回来")
-    @Description("前置：空设置。期望：combo() 默认为真；setCombo(false) 读到假，再设回真读到真。"
-            + "失败说明默认档位被改，新装用户的肩键直接被当成普通按键。")
+    @DisplayName("连招总开关：新装默认关，写进去能读回来")
+    @Description("前置：空设置。期望：combo() 默认为假；setCombo(true) 读到真，再设回假读到假。"
+            + "失败说明默认档位又回到开：没绑过招的用户按住 L1 再按面键，肩键当组合键、"
+            + "面键不进报文，游戏里 L 键看起来是坏的。")
     void comboSwitchRoundTrip() {
-        assertTrue(cfg.combo(), "新装默认就关了连招，肩键行为与旧版不一致");
-        cfg.setCombo(false);
-        assertFalse(cfg.combo());
+        assertFalse(cfg.combo(), "新装默认又开了连招，没绑招的人 L1/R1 不转发");
         cfg.setCombo(true);
         assertTrue(cfg.combo());
+        cfg.setCombo(false);
+        assertFalse(cfg.combo());
     }
 
     @Test
