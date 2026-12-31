@@ -1,53 +1,54 @@
 # Install
 
-One command on the iPad, two on the phone.
+One command on the iPad, one on the phone. Then pair them.
 
-## Before you start
+## 1 Before you start
 
-- iPad: iOS 12.x, jailbroken, root over SSH
-- RetroArch or PPSSPP installed (RetroArch 1.22.2, build 497; PPSSPP 1.19.3)
-- Phone: Android 8.0 or newer (minSdk 26), USB debugging on
-- Both on the same Wi-Fi
+- iPad: iOS 12.x, jailbroken, root over SSH.
+- RetroArch or PPSSPP installed (RetroArch 1.22.2 build 497; PPSSPP 1.19.3).
+- Phone: Android 8.0 or newer (minSdk 26), USB debugging on.
+- Both on the same Wi-Fi.
 
-The iPad's system (iPad mini 2, iOS 12) supports neither an Xbox pad nor a DualShock 4. Pair the pad
-with the phone, never with the iPad.
+An iPad mini 2 on iOS 12 knows neither an Xbox pad nor a DualShock 4. Pair the pad with the phone, never
+with the iPad.
 
-## iPad
+## 2 iPad
 
 ```sh
 dpkg -i dsipad_0.4.1_iphoneos-arm.deb
 ```
 
-This installs the daemon, the tweak and the UI app, then signs and starts them. Sileo and Filza
-work too — open the same file.
+This installs the daemon, the tweak and the UI app, then signs and starts them. Sileo and Filza work
+too: open the same file.
 
 ```sh
-launchctl list | grep dsipadd    # a pid means it is running
+launchctl list | grep dsipadd    # a pid means it runs
 dpkg -r com.jamlee.dsipad        # uninstall
 ```
 
-## Phone
+## 3 Phone
 
 ```sh
 adb install -r DSiPad.apk
 ```
 
-If the ROM refuses a first install (ColorOS does, with exit 99), copy the APK to the phone and open
-it from the file manager. Once the app is installed, upgrading over `adb` is allowed.
+ColorOS refuses a first install over `adb` with `Failure [-99]`. Copy the APK to the phone and open it
+from the file manager. Once the app is installed, upgrading over `adb` is allowed.
 
-Open Settings → Accessibility → Downloaded services → DSiPad and turn it on. Pads are read through
-the accessibility service, so there is no root and no side daemon. Updating the app clears the
-switch — turn it on again after every install.
+Open Settings → Accessibility → Downloaded services → DSiPad and turn it on. Pads are read through the
+accessibility service, so there is no root and no second daemon. An update clears the switch, so turn it
+on again after every install.
 
-## Pair
+## 4 Pair
 
-1. Open DSiPad, scan the LAN.
+1. Open DSiPad and scan the LAN.
 2. Pick your iPad. The dot turns green.
 3. Connect a pad (DS4 over Bluetooth, Xbox 360 over OTG). Its card appears.
 4. Open RetroArch or PPSSPP and load a game.
 
 Nothing is sent before you bind an iPad, so no phantom pads appear there. Tap *reset* to disconnect.
 
-The `P1` chip picks the slot. `P空` ("slot unused", the literal UI text) keeps that slot off the iPad while the phone still uses the pad.
+The `P1` chip picks the slot. `P空` (short for "slot unused") keeps that slot off the iPad while the phone
+still uses the pad.
 
 Build and environment problems: [build.md](build.md).
