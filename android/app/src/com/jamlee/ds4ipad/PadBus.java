@@ -47,15 +47,55 @@ public class PadBus {
     private final java.util.concurrent.atomic.AtomicLong seq =
             new java.util.concurrent.atomic.AtomicLong();
 
+    /* A pass runs when something changed, not on a fixed 16 ms grid: the input thread sets `dirty`
+       and wakes the bus, so a press leaves in the same millisecond instead of waiting for the next
+       tick. That wait was the largest fixed cost in the chain — 8 ms on average, 16 ms worst case,
+       and invisible in the HUD, which times the link and not this tick. The on-screen pad has
+       always sent this way (VirtualPadActivity.startSender); this is the physical pad catching up.
+
+       The two waits live in core/FrameCadence (waitUntil): the gap caps a sweeping stick at 120
+       datagrams/s, because the far end samples once per frame and anything above that is airtime
+       nobody reads; a lone press still leaves at once, since the gap is measured from the previous
+       change-driven pass rather than from the previous pass. */
+
+    private final Object wake = new Object();
+    private boolean dirty;               /* guarded by `wake` */
+    private long lastPassMs;             /* when the last pass started, change-driven or not */
+    private long lastChangeMs;           /* when the last change-driven pass started */
+
+    /* Per-key and per-frame logcat lines cost a string concat and a write on the input thread and on
+       every frame sent — 120 lines/s while playing. They are worth having while chasing a report and
+       worth nothing the rest of the time, so they sit behind this switch. */
+    static final boolean TRACE = false;
+
+    /* TRACE only: when the newest input event reached the bus (see kick). A sent frame reports how
+       long it waited here, which is the number sending on change exists to move — it used to be one
+       tick, 0..16 ms. Measured on the phone because the HUD ping time cannot see it. */
+    private volatile long lastEvMs;
+
+    /** The input thread calls this after a slot changed: send it on the next pass, now. */
+    private void kick() {
+        synchronized (wake) {
+            if (TRACE) lastEvMs = System.currentTimeMillis();
+            dirty = true;
+            wake.notifyAll();
+        }
+    }
+
     private PadBus() {
         for (int i = 0; i < slots.length; i++) slots[i] = HardwarePad.create();
     }
 
     public HardwarePad.Slot slot(int i) { return slots[i]; }
 
-    /** 这台机有没有被认下来。不缓存：重设之后下一个包就该停，慢一拍都是发给别人的 iPad。 */
+    /**
+     * Is this iPad paired? `Cfg` is only a view over `SharedPreferences` — every getter reads the
+     * store, so reusing one instance cannot hand back a stale binding, and `send()` asks this once
+     * per slot per pass while a fresh adapter would allocate on each of those.
+     */
     private boolean paired() {
-        return ctx != null && new Cfg(ctx).isBound();
+        Cfg c = cfg();
+        return c != null && c.isBound();
     }
 
     /** BridgeService 起来时叫一次，幂等 */
@@ -270,7 +310,7 @@ public class PadBus {
         HardwarePad.Slot s = slotFor(e.getDeviceId());
         if (s == null) return false;
         int port = portOf(s);
-        android.util.Log.i("DSiPad", "hw key dev=" + e.getDeviceId()
+        if (TRACE) android.util.Log.i("DSiPad", "hw key dev=" + e.getDeviceId()
                 + " code=" + e.getKeyCode() + " act=" + e.getAction());
         /* 映射按这位手柄读：位号就是 Cfg 里存表用的那个下标（映射页拿的也是它）。
            每按一次读一遍，用户存完表立刻生效，不用重启、不用重连 */
@@ -279,7 +319,11 @@ public class PadBus {
         boolean used = HardwarePad.onKey(s, e, port, comboOn, new HardwarePad.OnMacro() {
             public void macro(int port, int slot, boolean flip) { trigger(port, slot, flip); }
         }, map);
-        if (used) tellTail(e.getAction() == KeyEvent.ACTION_DOWN, e.getRepeatCount() > 0);
+        /* The slot just changed: let the bus send it now instead of at the next tick. */
+        if (used) {
+            kick();
+            tellTail(e.getAction() == KeyEvent.ACTION_DOWN, e.getRepeatCount() > 0);
+        }
         return used;
     }
 
@@ -299,7 +343,9 @@ public class PadBus {
         if (s == null) return false;
         int port = portOf(s);
         float band = cfg() == null ? 0f : cfg().deadzoneBand(port);
-        return HardwarePad.onMotion(s, e, band);
+        boolean used = HardwarePad.onMotion(s, e, band);
+        if (used) kick();
+        return used;
     }
 
     /** 触摸板按下/拖动：DS4 的触摸板是独立设备，坐标归一化后写进对应手柄的槽 */
@@ -311,6 +357,7 @@ public class PadBus {
         int a = e.getActionMasked();
         if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
             s.touching = false;
+            kick();
             return true;
         }
         float[] xr = range(e.getDeviceId(), MotionEvent.AXIS_X);
@@ -318,6 +365,7 @@ public class PadBus {
         s.tx = frac(e.getX(0), xr);
         s.ty = frac(e.getY(0), yr);
         s.touching = true;
+        kick();
         return true;
     }
 
@@ -474,6 +522,9 @@ public class PadBus {
     public boolean rescan() {
         if (thread == null) return false;
         scanNow = true;
+        /* The bus now sleeps between changes, so a pull-to-refresh has to wake it: without this the
+           banner behind the finger would wait for the next 150 ms housekeeping pass. */
+        kick();
         return true;
     }
 
@@ -501,6 +552,7 @@ public class PadBus {
         long lastScan = 0;
         while (true) {
             long t0 = System.currentTimeMillis();
+            lastPassMs = t0;
             if (sock == null && ctx != null) open();
             /* 每秒照一遍系统里插着的设备：插上就占槽，拔掉就还槽。
                这样即使一直没人按键，iPad 上也一直挂着这张卡，不会「锁屏一会儿就没了」。
@@ -527,10 +579,20 @@ public class PadBus {
                             : (System.currentTimeMillis() - PadAccessibilityService.lastEventMs()) / 1000)
                         + "s key0=[" + books[0].sentState() + "]");
             }
-            long spent = System.currentTimeMillis() - t0;
-            long wait = 16 - spent;
-            if (wait > 0) {
-                try { Thread.sleep(wait); } catch (InterruptedException ignored) { }
+            /* Sleep until a change lands or the next housekeeping pass is due. A change wakes this at
+               once; the gap is measured from the previous change-driven pass, so a lone press goes out
+               at once and only a burst is thinned to MIN_GAP_MS. Measuring from the last pass instead
+               would hold every press back by up to the gap, which a housekeeping pass alone can fill. */
+            synchronized (wake) {
+                while (true) {
+                    long target = com.jamlee.ds4ipad.core.FrameCadence.waitUntil(
+                            lastChangeMs, lastPassMs, dirty);
+                    long left = target - System.currentTimeMillis();
+                    if (left <= 0) break;
+                    try { wake.wait(left); } catch (InterruptedException ignored) { }
+                }
+                if (dirty) lastChangeMs = System.currentTimeMillis();
+                dirty = false;
             }
         }
         /* No stop path: this thread lives as long as the process, so there is nothing to tidy up here.
@@ -712,8 +774,9 @@ public class PadBus {
             lastName[slot] = now;
         }
 
-        if (!state.equals(book.sentState())) android.util.Log.i("DSiPad", "padbus tx " + port + " "
-                + System.identityHashCode(s) + " " + state);
+        if (TRACE && !state.equals(book.sentState())) android.util.Log.i("DSiPad", "padbus tx " + port + " "
+                + System.identityHashCode(s) + " " + state
+                + " lag=" + Math.max(0, now - lastEvMs) + "ms");
     }
 
     /**
@@ -851,6 +914,7 @@ public class PadBus {
         s.lastMs = System.currentTimeMillis();
         android.util.Log.i("DSiPad", "ble attach key=" + key + " name=" + name
                 + " family=" + family + " slot=" + i);
+        kick();
         return s;
     }
 
@@ -891,6 +955,7 @@ public class PadBus {
         s.rx = com.jamlee.ds4ipad.core.StickMath.deadzone(rx, band);
         s.ry = com.jamlee.ds4ipad.core.StickMath.deadzone(ry, band);
         s.lastMs = System.currentTimeMillis();
+        kick();
     }
 
     /** BLE 手柄断开：还槽、清表、通知描述它的页面退出去。 */

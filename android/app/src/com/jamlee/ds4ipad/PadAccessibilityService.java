@@ -63,15 +63,24 @@ public class PadAccessibilityService extends AccessibilityService {
         android.util.Log.i("DSiPad", "accessibility taken over pad input");
     }
 
+    private long lastMotLog = 0;
+    private long lastKeyLog = 0;
+
     @Override
     public boolean onKeyEvent(KeyEvent event) {
-        lastEventMs = System.currentTimeMillis();
-        android.util.Log.i("DSiPad", "acc key dev=" + event.getDeviceId()
-                + " code=" + event.getKeyCode() + " act=" + event.getAction());
+        long now = System.currentTimeMillis();
+        lastEventMs = now;
+        /* Every key event used to cost a string concat and a logcat write on the thread that
+           dispatches it. The line is evidence that the channel is alive, nothing more, so it is
+           rate-limited the same way the motion one is: the first event, then at most every 1.5 s. */
+        if (now - lastKeyLog > 1500) {
+            lastKeyLog = now;
+            android.util.Log.i("DSiPad", "acc key dev=" + event.getDeviceId()
+                    + " code=" + event.getKeyCode() + " act=" + event.getAction());
+        }
         return PadBus.get().onKey(event);
     }
 
-    private long lastMotLog = 0;
     private static volatile long lastEventMs = 0;
 
     /** 最近一次无障碍收到事件的时间，用来判断锁屏后通道是否还活着 */
