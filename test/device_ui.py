@@ -60,11 +60,15 @@ RUNNER = "com.jamlee.ds4ipad.test/androidx.test.runner.AndroidJUnitRunner"
 # the device is known; the fallback only keeps a malformed run from crashing the report.
 HOST = "android"
 
-# Class name -> feature label, kept in step with the @Feature values in the Java cases.
+# Class name -> feature label written into every record. A class without an entry here falls back to
+# its own name, so the report still names it, just not in human words.
 FEATURES = {
     "MainScreenTest": "Home and settings",
     "MapScreenTest": "Key mapping",
+    "MapAppliedTest": "Key mapping",
     "VirtualPadTest": "On-screen pad",
+    "MacroTriggerTest": "Macro trigger",
+    "PadMacroPressTest": "Macro press",
     "ThemeActivityTest": "Theme picker",
     "InstallSmokeTest": "Install and entry",
     "FullscreenTest": "Window and system bars",

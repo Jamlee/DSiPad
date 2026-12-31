@@ -1,9 +1,21 @@
 {
+  "device": {
+    "device-real": 6,
+    "ui": 36
+  },
   "pre-commit": {
     "bdd-module": 32,
     "contract": 71,
     "loopback": 38,
     "unit": 501
+  },
+  "pre-push": {
+    "bdd-module": 32,
+    "bdd-single": 5,
+    "build": 5,
+    "contract": 33,
+    "loopback": 28,
+    "unit": 484
   },
   "pre-release": {
     "bdd-module": 32,
