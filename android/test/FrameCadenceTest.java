@@ -8,6 +8,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -79,6 +80,35 @@ class FrameCadenceTest {
             + "失败会怎样：空指针打断总线线程，之后所有手柄一起失灵。")
     void nullStateIsNotSent() {
         assertFalse(FrameCadence.due(null, STILL, 200, 0));
+    }
+
+    @Test
+    @DisplayName("静置时一次按键，立刻醒，不再等那 8 毫秒的闸门")
+    @Description("前提：上一次因状态变化发出去还是很久以前，上一趟巡查刚跑过。期望：醒来时刻已经过去了，"
+            + "也就是说这条按键马上发出。失败会怎样：闸门按「上一趟巡查」起算，单次按键要压到 8 毫秒后，"
+            + "而那趟巡查本可以没人按键也跑，手感就退回到固定节拍。")
+    void lonePressGoesOutAtOnce() {
+        long lastChange = 0;
+        long lastPass = 1000;
+        long pressAt = 1005;
+        assertTrue(FrameCadence.waitUntil(lastChange, lastPass, true) <= pressAt);
+    }
+
+    @Test
+    @DisplayName("摇杆一直在动，两次发送之间至少隔 8 毫秒")
+    @Description("前提：刚因为状态变化发过一帧（1000ms），下一帧又要发。期望：等到 1008ms 才醒。"
+            + "失败会怎样：采样率高的摇杆每个样本一包，一秒几百个同内容包，Wi-Fi 上白白占带宽、抖动更大。")
+    void burstWaitsForTheGap() {
+        assertEquals(1008, FrameCadence.waitUntil(1000, 1000, true));
+    }
+
+    @Test
+    @DisplayName("没有变化时，按巡查节拍醒，不按 8 毫秒")
+    @Description("前提：没有待发的变化，上一趟巡查在 1000ms。期望：1150ms 醒，既不空转也不耽误 200ms 的补帧。"
+            + "失败会怎样：照 8 毫秒空转就是每秒一百多次无用唤醒；醒得太晚就会吞掉一次补帧，"
+            + "iPad 上卡片闪掉。")
+    void idleWaitsForThePass() {
+        assertEquals(1150, FrameCadence.waitUntil(1000, 1000, false));
     }
 }
 

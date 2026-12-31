@@ -131,7 +131,8 @@ public class HardwarePad {
             }
         }
         s.lastMs = System.currentTimeMillis();
-        android.util.Log.i("DSiPad", "slot " + System.identityHashCode(s) + " dev=" + s.deviceId
+        if (PadBus.TRACE) android.util.Log.i("DSiPad", "slot " + System.identityHashCode(s)
+                + " dev=" + s.deviceId
                 + " code=" + code
                 + (phys >= 0 && phys != bit ? " map=" + phys + "->" + bit : "")
                 + " bits=0x" + Integer.toHexString(s.bits));

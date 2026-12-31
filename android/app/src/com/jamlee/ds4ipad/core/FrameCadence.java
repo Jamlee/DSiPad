@@ -15,7 +15,32 @@ public final class FrameCadence {
     /** 补帧间隔。 */
     public static final int BEAT_MS = 200;
 
+    /**
+     * Shortest gap between two change-driven passes: a burst of axis samples becomes 125 packets a
+     * second, not one per sample.
+     */
+    public static final int MIN_GAP_MS = 8;
+
+    /** Idle pass. FrameCadence.BEAT_MS is 200, so one beat is never missed: a pass that computes
+        199 ms would swallow a whole beat, and 150 leaves the slack for that. */
+    public static final int IDLE_WAIT_MS = 150;
+
     private FrameCadence() {
+    }
+
+    /**
+     * When the bus should next look at the pads, as an absolute time.
+     *
+     * The gap is measured from the previous change-driven pass, not from the previous pass: a lone
+     * press then goes out at once, and only a burst waits. Measured from the previous pass instead,
+     * a housekeeping pass alone would hold every press back by up to {@link #MIN_GAP_MS}.
+     *
+     * @param lastChangeMs when the last change-driven pass started, 0 if none
+     * @param lastPassMs   when the last pass started, change-driven or not
+     * @param dirty        a change is waiting to be sent
+     */
+    public static long waitUntil(long lastChangeMs, long lastPassMs, boolean dirty) {
+        return dirty ? lastChangeMs + MIN_GAP_MS : lastPassMs + IDLE_WAIT_MS;
     }
 
     /**
