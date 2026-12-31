@@ -4,15 +4,32 @@ Gradle builds Android. Python runs the tests, cross-compiles the iPad binaries a
 
 ## 1 Setup
 
-Install JDK 17+ and Android SDK `platforms;android-36`. The Python side lives in a `uv` venv made from
-`test/requirements.txt`; the hooks and the gate find it on their own.
+Nothing here is required from the ambient environment. Each tool is looked up in a fixed order, the
+machine paths live in `.env`, and a tool that cannot be found stops the gate before the first case and
+names itself with its fix.
+
+| Tool | Needed by | Looked up in this order |
+|---|---|---|
+| Python 3.14 with `pytest`, `pytest_bdd`, `pytest_timeout` | the gate and every suite | `<repo>/.venv/Scripts/python.exe` (or `.venv/bin/python`), `DSIPAD_PYTHON`, `python`, `python3`, `py` — each candidate must import all three modules, so a PATH interpreter without them is skipped (`.githooks/pre-commit`) |
+| `uv` | building that venv, at setup time only | `PATH` |
+| JDK 17 or later | Gradle only; the sources stay Java 8 | `JAVA_HOME_GRADLE`, then `JAVA_HOME` but only when it really is 17+, then `JDK17`, `JDK21`, Android Studio's `jbr`, the usual install roots (`test/device_ui.py`) |
+| Gradle 9.4.1 | the build | `android/gradlew.bat` or `android/gradlew` alone: the wrapper pins the version and its `sha256`, so a Gradle on `PATH` is never used |
+| Android SDK with platform 36 | Gradle (`compileSdk 36`) and every `adb` call | `ANDROID_HOME`, then `ANDROID_SDK_ROOT`, `%LOCALAPPDATA%\Android\Sdk` (`test/device_ui.py`) |
+| `clang` | the loopback suite, which compiles `ios/test/fakeipad.c` into a program for this machine | `CLANG`, then `clang`, then `C:\Program Files\LLVM\bin\clang.exe` (`test/test_fakeipad.py`) |
+| an AVD | `--level pre-push` | `ANDROID_SERIAL` for one run, else `EMULATOR_SERIAL`. With neither the gate exits 2 rather than picking one, and an AVD started on this machine is refused even when named (`test/device_ui.py`) |
+| a Mac | the iPad sections of `pre-push`, and `pre-release` | `MAC_HOST`, `MAC_PORT`, `MAC_USER`, plus `MAC_KEY` for OpenSSH or `MAC_PASSWORD` and `MAC_HOSTKEY` for PuTTY; `MAC_SIMULATOR` for the UI cases (`test/machost.py`) |
+| the phone and the iPad | `--level device` | `PHONE_SERIAL`, `IPAD_IP`, `IPAD_HOSTKEY`; `ADB` overrides the SDK's own `adb` (`test/preflight.py`) |
+
+The venv is built once per clone:
 
 ```powershell
 uv venv .venv --python 3.14
 uv pip install -r test/requirements.txt
 ```
 
-Gradle needs JDK 17+ to run, but the code still targets Java 8, so you do not need a JDK 8.
+Gradle needs JDK 17+ to run, but the code still targets Java 8, so you do not need a JDK 8. The
+wrapper and `test/requirements.txt` are the only dependency declarations; nothing is vendored and no
+lockfile is carried. The NDK (`28.2.13676358`) belongs to `android/simpad`, which no level builds.
 
 Machine paths go in `.env` at the repo root. It is gitignored, `test/localenv.py` reads it, and
 `.env.example` lists every key with an empty value — copy that file and fill it in.
