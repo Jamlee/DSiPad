@@ -40,7 +40,9 @@ moment of work.
 
 ## 2 Commands
 
-Python runs in a venv in the tree, built by `uv`:
+Python runs in a venv in the tree, built by `uv`. Which tool comes from where — and in what order the
+gate looks for Python, the JDK, the SDK, clang, an AVD and a Mac — is the Setup table in
+`docs/build.md`. Nothing is required from the ambient environment; machine paths live in `.env`.
 
 ```powershell
 uv venv .venv --python 3.14
