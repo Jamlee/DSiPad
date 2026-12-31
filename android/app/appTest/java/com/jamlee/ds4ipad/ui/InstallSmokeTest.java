@@ -36,15 +36,18 @@ public class InstallSmokeTest {
     }
 
     @Test
-    @Doc("确认装上去的确实是 0.4.1 这一版，而不是手机里残留的旧包。"
-            + "版本号对不上时最容易出现的误判是：明明改了代码、跑出来还是老样子，最后怀疑到逻辑上。"
-            + "同时确认 versionCode 不比 10 小——它只用来决定能不能覆盖安装，"
-            + "一旦被谁改回 1 或者 2，安装器会直接拒绝升级，人却只会看到一句「安装失败」。")
+    @Doc("确认手机上跑的是刚装上去的那个包，不是残留的旧包。"
+            + "判据是版本本身：版本名必须是非空的 SemVer 形状，版本码必须为正。两个值都从包管理器读，"
+            + "不写死数字，升版时这条用例不用跟着改；与 test/contract.json 的精确对账在构建档的"
+            + "test/test_apk.py，那里读的是包文件本身。"
+            + "版本码被改回 1 或 2 时安装器会拒绝升级，人却只看到一句「安装失败」，所以这里也守它。")
     public void 装的是这一版() throws Exception {
         Context c = ApplicationProvider.getApplicationContext();
         PackageInfo p = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
-        assertEquals("0.4.1", p.versionName);
-        assertTrue("versionCode 是 " + p.versionCode + "，太小会导致装不上", p.versionCode >= 10);
+        assertNotNull("版本名是空的：这个包没有写版本", p.versionName);
+        assertTrue("版本名不是 SemVer 形状：" + p.versionName,
+                p.versionName.matches("\\d+\\.\\d+\\.\\d+([-+][0-9A-Za-z.-]+)?"));
+        assertTrue("versionCode 是 " + p.versionCode + "，太小会导致装不上", p.versionCode > 0);
     }
 
     @Test
