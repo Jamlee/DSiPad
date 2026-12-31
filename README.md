@@ -10,7 +10,7 @@ English | [简体中文](README.zh-CN.md)
 
 > Written by AI, unreviewed.
 
-**Current build: `v0.4.1`.** Known issues are in [CHANGELOG.md](CHANGELOG.md).
+**Current build: `v0.4.2`.** Known issues are in [CHANGELOG.md](CHANGELOG.md).
 
 Video: [YouTube](https://www.youtube.com/watch?v=hHJ2rTVEriU&t=21s) · [Bilibili](https://www.bilibili.com/video/BV1cD1aztEXS/)
 
@@ -49,7 +49,7 @@ Ports and wire tokens have one source, `protocol.json`. One frame's bytes are fr
 Steps: [docs/INSTALL.md](docs/INSTALL.md) · [中文](docs/INSTALL.zh-CN.md). Packages: [Releases](https://github.com/Jamlee/DSiPad/releases).
 
 ```sh
-dpkg -i dsipad_0.4.1_iphoneos-arm.deb   # iPad, SSH as root
+dpkg -i dsipad_0.4.2_iphoneos-arm.deb   # iPad, SSH as root
 adb install -r DSiPad.apk               # phone
 ```
 

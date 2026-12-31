@@ -14,7 +14,7 @@ iPad mini 2 跑 iOS 12，这只系统既不认 Xbox 手柄，也不认 DS4。手
 ## 2 iPad
 
 ```sh
-dpkg -i dsipad_0.4.1_iphoneos-arm.deb
+dpkg -i dsipad_0.4.2_iphoneos-arm.deb
 ```
 
 一次装好守护进程、插件和界面 App，并自动签名、启动。也可以用 Sileo 或 Filza 打开同一个文件。

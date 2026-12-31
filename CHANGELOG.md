@@ -7,6 +7,12 @@ All notable changes to DSiPad are listed here. The format follows
 Versions start at 0.1.0, the first public release. That section lists everything up to it; later
 sections list only what changed since the one before.
 
+## [0.4.2] - 2027-01-01
+
+### Changed
+
+- Combos now start off (`Cfg.combo()`), not on. With the macro armed, a shoulder is the combo modifier and a face press under it never reaches the wire: L1+△, the shortcut a game expects, came out as a macro call instead, and with nothing bound in that slot it came out as nothing at all — which reads as a broken L button. Almost nobody binds a combo, so a new install forwards every shoulder and every face press, and the combos page is the only place that turns the macro on. An install that never touched the switch has no stored key and lands on off too; one tap on 「连招：关」 brings the old behaviour back.
+
 ## [0.4.1] - 2026-12-30
 
 ### Changed

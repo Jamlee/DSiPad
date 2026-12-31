@@ -9,7 +9,7 @@ iPad；iPad 上的守护进程把包交给插件，插件再以普通 MFi 手柄
 
 > 代码由 AI 编写，未经逐行审阅。
 
-**当前版本：`v0.4.1`。** 已知问题见 [CHANGELOG.md](CHANGELOG.md)。
+**当前版本：`v0.4.2`。** 已知问题见 [CHANGELOG.md](CHANGELOG.md)。
 
 视频：[B 站](https://www.bilibili.com/video/BV1cD1aztEXS/)
 
@@ -48,7 +48,7 @@ Xbox 360 (USB) ─┘                     (守护进程)              ├─▶ 
 完整步骤：[docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md) · [English](docs/INSTALL.md)。安装包：[Releases](https://github.com/Jamlee/DSiPad/releases)。
 
 ```sh
-dpkg -i dsipad_0.4.1_iphoneos-arm.deb   # iPad，SSH 以 root 执行
+dpkg -i dsipad_0.4.2_iphoneos-arm.deb   # iPad，SSH 以 root 执行
 adb install -r DSiPad.apk               # 手机
 ```
 
