@@ -64,14 +64,33 @@ def prep():
     has no business on that network: every case it is allowed to run reads the app's own probe or
     the screen's texts, and neither needs a socket. `adb` is unaffected — it travels the qemu pipe,
     not the emulator's network stack.
+
+    Every line below is load-bearing, and the ones that look like setup detail are the ones a later
+    reader is most likely to delete. Removing them does not make a case fail loudly: it makes the
+    bench absent, the hot-plug cases skip, and a skip is a red step in the gate.
     """
+    # Root is the point of the two lines after this one: `chmod` on a device node and `setenforce`
+    # are both refused to the `shell` user. This restarts adbd as root and drops the transport for
+    # a moment, so the wait is not politeness — the next command would hit a dead one.
     out = adb("root")
     adb("wait-for-device")
     print(out.strip())
+    # The node ships as `crw-rw---- uhid uhid`. The bench app is neither `uhid` nor the shell user,
+    # so opening /dev/uinput for write returns EACCES, `pads.absent_reason()` reports the missing
+    # permission and the five hot-plug cases skip. This line is the difference between the bench
+    # running and the gate recording "手柄 bench 不在场" as a failure.
     shell("chmod 666 /dev/uinput", want="no /dev/uinput on this image")
+    # Openness alone is not enough: the node's type is `uhid_device` and policy denies an app domain
+    # the write even when the mode says 666 — the open fails with `ls -l` looking perfectly correct,
+    # which is the version of this that costs an afternoon. Both properties are per-boot state, so
+    # prep has to be run again after every reboot of the AVD.
     shell("setenforce 0")
     print(shell("ls -lZ /dev/uinput").strip())
     print(shell("getenforce").strip())
+    # Cut the network before the first case can open a socket. Without these four lines a case on
+    # this AVD talks to the real iPad over the qemu NAT and restarts its app. `svc wifi disable`
+    # alone is not enough on an image whose data link is up, and airplane mode is what keeps a case
+    # from re-enabling either one mid-run.
     shell("svc wifi disable")
     print("data: %s" % cut_data())
     shell("settings put global airplane_mode_on 1")
