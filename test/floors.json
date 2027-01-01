@@ -10,12 +10,13 @@
     "unit": 503
   },
   "pre-push": {
-    "bdd-module": 32,
+    "bdd-module": 35,
     "bdd-single": 5,
     "build": 5,
-    "contract": 33,
-    "loopback": 28,
-    "unit": 484
+    "contract": 75,
+    "loopback": 38,
+    "ui-ipad": 2,
+    "unit": 513
   },
   "pre-release": {
     "bdd-module": 32,
