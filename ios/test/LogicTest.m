@@ -3,7 +3,7 @@
 // There is no test target to build (no Mac project, no Xcode), so the suite compiles this file
 // with clang over SSH. It compiles the same headers the app (dslogic.h) and the RetroArch tweak
 // (rdlogic.h) compile, so a case cannot pass against a copy of the logic that has drifted.
-// Nothing here touches the iPad; with no Mac answering, the runner skips with that reason.
+// Nothing here touches the iPad; with no Mac answering, the runner fails with that reason.
 //
 // Case names carry an area prefix ("index:", "lang:", "probe:", "ips:", "pad:", "macro:",
 // "hud:", "theme:", "wire:"); `--only <prefix>` runs one area, which is how the report gets one
