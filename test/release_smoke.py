@@ -3,15 +3,17 @@
 #   python test\release_smoke.py            # first non-emulator on `adb devices`, else an AVD
 #   python test\release_smoke.py --replace   # uninstall a differently signed build first
 #
-# Every other suite runs the debug APK, because only a debuggable package answers `run-as` and the
-# probes read `files/page.json` through it. That leaves the package people actually install with
-# nothing but `aapt2 badging` and `apksigner` behind it: two static checks that say which class of
-# package it is, not whether it starts. These five cases install the artefact and read the screen
-# without touching a probe, so they run on a release build — and on an AVD, which is where the gate
-# runs them. An AVD is disposable, so it replaces whatever it had without asking; a phone is not, and
-# there `--replace` is what says the app's data may go.
+# Everything else runs the debug APK, so the package people actually install would have nothing but
+# `aapt2 badging` and `apksigner` behind it: two static checks that say which class of package it is,
+# not whether it starts. These five cases install the artefact and read the screen, which is the only
+# reading that belongs to the artefact rather than to a probe. They run on the AVD the gate names,
+# which is disposable, so it replaces whatever was there without asking; a phone is not, and there
+# `--replace` is what says the app's data may go. With root that permission costs little: the
+# preferences are read before the uninstall and written back after (`prefs_snapshot`), so what a
+# replace really takes is the package.
 #
-# Exit 2 when no device answers or the package cannot be installed: the environment, not the artefact.
+# Exit 2 when no device answers, the package cannot be installed, or the machine cannot give root:
+# each is the environment, not the artefact.
 
 import argparse
 import json
@@ -33,6 +35,9 @@ VERSION = CFG["version"]["name"]
 
 SERIAL = ""
 REPLACE = False
+
+# What a replace takes with it.
+PREF_FILES = ("ds4ipad.xml", "dsipad.ui.xml", "macros.xml")
 
 
 def adb(*args, timeout=120):
@@ -59,7 +64,7 @@ def pick_device():
     and an AVD is disposable, which is why `--replace` is harmless there. A real phone is preferred
     only because it is the thing people actually run it on.
 
-    A local AVD is never a candidate: `AGENTS.local.md` keeps the AVD on the lab's `Android10`, and a
+    A local AVD is never a candidate: `EMULATOR_SERIAL` keeps the AVD on the lab's `Android10`, and a
     green on an emulator started here would be read as a verdict about that one. Naming it through
     `ANDROID_SERIAL` does not lift this.
     """
@@ -127,18 +132,47 @@ def find_text(wants, tries=3):
     return xml
 
 
+def prefs_snapshot():
+    """The app's preference files, read before a replace takes them; {} when there are none.
+
+    An uninstall drops `/data/data`, and with it the bound address, every per-pad map and the
+    language the cases read. On a disposable AVD that is the point; on a phone it is a loss, and
+    `--replace` used to mean exactly that loss. The three files are read first and written back
+    afterwards, so a replace costs the package and nothing else.
+    """
+    import phone
+    kept = {}
+    for name in PREF_FILES:
+        text = phone.read(SERIAL, "shared_prefs/" + name)
+        if text.strip():
+            kept[name] = text
+    return kept
+
+
+def prefs_restore(kept):
+    """Write the snapshot into the freshly installed package; True when every file landed."""
+    import phone
+    landed = [n for n in PREF_FILES
+              if n in kept and phone.write(SERIAL, "shared_prefs/" + n, kept[n])]
+    return bool(kept) and len(landed) == len(kept)
+
+
 def install():
     """Install the artefact; return the install output so a failure names its own cause."""
     replace = REPLACE or is_emulator()
+    kept = prefs_snapshot()
     out = adb("install", "-r", "-d", str(SHIPPED), timeout=300)
     if "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in out:
         if not replace:
             raise Absent("手机上装的是调试包，签名不同，所以这一版装不上去。"
                          "先手动卸载 DSiPad 再跑，或者加 --replace 让脚本卸掉重装"
-                         "（会清掉无障碍开关、已绑定的地址和所有映射表）。")
+                         "（开关会清掉并在启动前补回来；地址和映射表先备份再写回）。")
         print("   签名不同：卸掉现有包再装（AVD 上直接卸，手机要加 --replace）")
         adb("uninstall", PKG, timeout=180)
         out = adb("install", "-r", "-d", str(SHIPPED), timeout=300)
+        if kept:
+            back = prefs_restore(kept)
+            print("   偏好写回 %d 份：%s" % (len(kept), "成功" if back else "没全写回去"))
     if "Success" not in out:
         raise Absent("装不上：%s" % out.strip()[-300:])
     return out
@@ -150,6 +184,15 @@ def launch():
     sh("input", "keyevent", "224", timeout=60)
     sh("wm", "dismiss-keyguard", timeout=60)
     sh("am", "force-stop", PKG)
+    # `am force-stop` drops the accessibility service from the enabled list on this Android, and the
+    # app answers that by putting a dialog over the page these cases are read off. The dialog is
+    # shown once per version code, so it is always up on the first start after a fresh install —
+    # every run of this suite. Put the switch back before the start, the order the BDD driver uses
+    # to restart a pad in (`domain.restart`): kill, repair, start. A machine that cannot is refused
+    # here, because the alternative is reading five cases through a dialog.
+    import phone
+    if not phone.enable_accessibility(SERIAL):
+        raise Absent("这台机器给不了 root：开关补不回来，提示框会盖住要读的那一屏")
     adb("shell", "am", "start", "-W", "-n", ACTIVITY, timeout=120)
     deadline = time.time() + 20
     while time.time() < deadline:

@@ -13,10 +13,9 @@ Usage:
 The archive is `dist/v<version>/` as `scripts/build_deb.py` and the release job leave it: `DSiPad.apk`
 and `dsipad_<version>_iphoneos-arm.deb`.
 
-Phone: `test/device_ui.py` is the only path this ColorOS allows, so the work happens there — the APK's
-sha256 against the installed package, an adb upgrade for a package already on the phone, the ROM's own
-file manager only for a first install. That file manager route is scripted (its labels, its component
-names, its button geometry); nothing here reads the screen to decide.
+Phone: `test/device_ui.py` owns the install — the APK's sha256 against the installed package, then
+one `pm install -r` as root, which is the only caller this ColorOS lets install. Nothing on the
+phone is tapped, and a phone with no root exits 2 instead of waiting for a person.
 
 iPad: the deb goes to `/tmp/doubao` and `dpkg -i` runs it. The maintainer script signs the daemon, the
 tweak and the app at their final paths, reloads the daemon and refreshes the icon. This does not
@@ -72,15 +71,11 @@ def install_phone(apk, force):
         return 2
     sdk = device_ui.sdk_dir()
     if not sdk:
-        print("Android SDK not found (set sdk in AGENTS.local.md)", file=sys.stderr)
+        print("Android SDK not found (set ANDROID_HOME in `.env`)", file=sys.stderr)
         return 2
     if not device_ui.devices(sdk):
         print("no phone on adb — connect it and rerun (neither a pass nor a failure)",
               file=sys.stderr)
-        return 2
-    why = device_ui.unsupported(sdk)
-    if why:
-        print(why + " (neither a pass nor a failure)", file=sys.stderr)
         return 2
     if not device_ui.awake(sdk):
         print("the panel stays off — wake the phone and rerun (neither a pass nor a failure)",
@@ -88,8 +83,8 @@ def install_phone(apk, force):
         return 2
     print("phone: %s (%s)" % (apk.name, device_ui.host_label(sdk)))
     rc = device_ui.install_apks(sdk, (apk,), force=force)
-    if rc == "blocked":
-        print("the ROM held the install for the owner's approval on the phone screen",
+    if rc == "noroot":
+        print("this phone has no root: `pm install` as root is the only install the ROM allows",
               file=sys.stderr)
         return 2
     return 0 if rc == "ok" else 1

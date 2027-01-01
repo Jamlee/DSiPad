@@ -3,8 +3,8 @@
 #
 #   --level pre-commit   ~40-60s  静态检查 + 单元（JVM）+ 契约 + 环回              （提交前跑）
 #   --level pre-push     ~7min   再加整包构建（dex/aapt/签名）+ iPad 纯 C + 手机侧行为（AVD）+ iPad 界面 XCUITest（要 Mac）  （推之前跑）
-#                              只用一台可 root 的 AVD 与 macOS，不碰插着的真机；没有 macOS 就略过 iPad 那两段并写明
-#   --level pre-release  ~5min   再加产物校验与归档  （打 tag 前跑）
+#                              needs one lab AVD and one Mac; missing either is exit 2, nothing is skipped
+#   --level pre-release  ~7min   the whole pre-push set again, plus 产物校验与归档  （打 tag 前跑）
 #   --level device       ~25min  只跑真机：手机界面 / 跨端 BDD / 真机 E2E / 单机真机场景（设备空出来时单独跑）
 #
 # pre-release 不是 git 的钩子名，是本项目给「发版前」这一档起的名字。
@@ -17,10 +17,10 @@
 # 环境不在场不是测试结果，没跑过的东西也不会出现在 merged.json 里。这一档确实不要某一段时，
 # 用 --skip-build / --skip-ipad-ui / --skip-archive 明说，那几段根本不进清单。
 #
-# 唯一的例外是没有 macOS 的机器。pre-push 只用一台可 root 的 AVD，不接真机，iPad 那两段
-# （dslogic.h 的纯 C 与 XCUITest）都要一台 Mac 才跑得动；缺 Mac 时它们被点名略过并记在这里，
-# 其余照跑 —— 一台只有 AVD 的机器仍该交得出手机侧的结论，不该因为够不到 Mac 就一条都不跑。
-# 要强制这一段，把 mac.host 配上，或直接跑 --level pre-release。
+# There is no exemption for a machine without a Mac. The two iPad sections (dslogic.h in pure C and
+# the XCUITest) need one to run at all, so a level that cannot reach one refuses: going green over
+# half of itself is the failure this file exists to prevent. --skip-ipad-ui drops both, and takes the
+# Mac out of the dependency list with them.
 
 import json
 import os
@@ -31,6 +31,7 @@ import sys
 import time
 from pathlib import Path
 
+import localenv
 import testresults
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,7 +65,7 @@ skip_ipad_ui = "--skip-ipad-ui" in args
 skip_archive = "--skip-archive" in args
 # 每一档要什么，写在 require_env() 里。缺一样就拒绝运行，不记 SKIP、不写结果：一台没有 Mac 的
 # 机器不该让「iPad 那层没人测」以绿色收场，也不该让它以一条 SKIP 记录收场 —— 那只是同一件事
-# 换了个名字，还得有人在报告里分辨它。
+# 换了个名字，还得有人在报告里分辨它。缺 Mac 时就照这条规矩拒绝，不再区分「哪一段可以不跑」。
 
 steps = []
 fail = 0
@@ -79,12 +80,6 @@ BDD_TIMEOUT = 600
 # never answers) fails under its own name with its stack, instead of killing the suite at the
 # level timeout and leaving the reader to guess which of forty scenarios it was.
 CASE_TIMEOUT = 90
-
-# How many `unit` cases the Mac contributes: `test_ipad_small.py` compiles `ios/DsiPad/dslogic.h`
-# with clang and runs the decisions on the Mac. Without a Mac they are not there to count, so the
-# floor for this level drops by the same number instead of going red for a machine we do not have.
-IPAD_LOGIC_CASES = 10
-mac_ready = None            # None until the level that needs a Mac asks; True/False after
 
 # A case that disappears has to be a deliberate act. The floors live in `test/floors.json`, one
 # count per level and layer, written by a run of that level with `--update-floors` and compared on
@@ -219,7 +214,7 @@ def gradle(*tasks):
     import device_ui
     g, jh = device_ui.gradle(), device_ui.java_home()
     if not g or not jh:
-        raise RuntimeError("need Gradle and a JDK 17+ (set java_home_gradle / sdk in AGENTS.local.md)")
+        raise RuntimeError("need Gradle and a JDK 17+ (set JAVA_HOME_GRADLE and ANDROID_HOME in `.env`)")
     env = dict(os.environ)
     env["JAVA_HOME"] = jh
     env.setdefault("ANDROID_HOME", str(device_ui.sdk_dir() or ""))
@@ -234,10 +229,11 @@ def stage_apk(release=False):
     """Copy the package this level is about into out/DSiPad.apk.
 
     pre-release judges and archives the file people download, so it stages the release build; every
-    other level stages the debug one, which is also the only one the probe suites can read (`run-as`
-    wants a debuggable package). Before this, the gate always staged the debug build and a release
-    handed out by hand was a package no run had ever looked at — the device level then went red on a
-    phone holding the shipped build, for reasons that were about packaging, not about the pad.
+    other level stages the debug one. Either build answers the probes, because they go through root
+    (`test/phone.py`) rather than through a debuggable package. Before this, the
+    gate always staged the debug build and a release handed out by hand was a package no run had ever
+    looked at — the device level then went red on a phone holding the shipped build, for reasons that
+    were about packaging, not about the pad.
     """
     kind, name = ("release", "app-release.apk") if release else ("debug", "app-debug.apk")
     src = ROOT / "android" / "app" / "build" / "outputs" / "apk" / kind / name
@@ -283,16 +279,16 @@ def probe(kind):
                    if not (os.environ.get(v) or "").strip()]
         if missing:
             return ("没有签名环境变量 %s：release 包会退回 debug 签名，发不得" % ", ".join(missing),
-                    "按 AGENTS.local.md 的设置导出 DSIPAD_KEYSTORE / DSIPAD_STORE_PASSWORD / "
+                    "在 `.env` 里写 DSIPAD_KEYSTORE / DSIPAD_STORE_PASSWORD / "
                     "DSIPAD_KEY_ALIAS / DSIPAD_KEY_PASSWORD 再跑；只查产物不要签名时用 --skip-archive")
         return None
     if kind in ("gradle", "sdk"):
         import device_ui
         if kind == "gradle":
             if not device_ui.gradle() or not device_ui.java_home():
-                return ("没有 Gradle 或 JDK 17+", "在 AGENTS.local.md 写 sdk 与 java_home_gradle")
+                return ("没有 Gradle 或 JDK 17+", "在 `.env` 写 ANDROID_HOME 与 JAVA_HOME_GRADLE")
         elif not device_ui.sdk_dir():
-            return ("没有 Android SDK", "在 AGENTS.local.md 写 sdk")
+            return ("没有 Android SDK", "在 `.env` 写 ANDROID_HOME")
         return None
     if kind == "clang":
         import test_fakeipad
@@ -306,7 +302,11 @@ def probe(kind):
             return None
         import device_ui
         sdk = device_ui.sdk_dir()
-        want = (os.environ.get("ANDROID_SERIAL") or "").strip()
+        # `ANDROID_SERIAL` is the one way to point a run at a machine; `EMULATOR_SERIAL` in `.env` is
+        # where this computer writes down the lab's AVD, so the same level does not have to be told
+        # the address again on every command line. Neither is guessed: both are names, and an
+        # emulator started on this machine is refused either way.
+        want = (os.environ.get("ANDROID_SERIAL") or localenv.get("EMULATOR_SERIAL") or "").strip()
         # Three refusals, each saying which mistake was made: nothing was named, what was named is a
         # phone, or what was named is an AVD started on this machine.
         if want and sdk and want in device_ui.devices(sdk):
@@ -315,8 +315,10 @@ def probe(kind):
                 return (why, "把 `ANDROID_SERIAL` 指到实验室的 Android10")
             return ("手机侧行为要一台 AVD，`ANDROID_SERIAL` 指的是 %s（手机）" % want,
                     "把 `ANDROID_SERIAL` 指到实验室的 Android10")
-        return ("没有可用的 AVD：`ANDROID_SERIAL` 没设，或它指向的设备不在 adb 里",
-                "把这一档要用的 AVD 给到 `ANDROID_SERIAL`（实验室的 Android10）；gate 不会自己挑")
+        return ("没有可用的 AVD：`ANDROID_SERIAL` 没设、`.env` 没有 EMULATOR_SERIAL，"
+                "或它指向的设备不在 adb 里",
+                "把这一档要用的 AVD 给到 `ANDROID_SERIAL` 或 `.env` 的 EMULATOR_SERIAL"
+                "（实验室的 Android10）；gate 不会自己挑")
     if kind in ("mac", "xcode"):
         import machost
         try:
@@ -325,10 +327,10 @@ def probe(kind):
                 rc, out = machost.ssh("xcodebuild -version | head -1", timeout=60)
                 if rc != 0 or "Xcode" not in out:
                     return ("Mac 上没有 Xcode：%s" % machost.clean(out).strip()[-120:],
-                            "在 Mac 装 Xcode，AGENTS.local.md 的 mac.simulator 指定一台模拟器")
+                            "在 Mac 装 Xcode，`.env` 的 MAC_SIMULATOR 指定一台模拟器")
         except machost.Absent as e:
             return ("Mac 不应答（%s）" % str(e)[:120],
-                    "把到 Mac 的 ssh 隧道开起来（AGENTS.local.md 的 mac.host / mac.port）")
+                    "把到 Mac 的 ssh 隧道开起来（`.env` 的 MAC_HOST / MAC_PORT）")
         return None
     if kind == "real":
         import preflight
@@ -341,37 +343,12 @@ def probe(kind):
     raise AssertionError("unknown dependency %r" % kind)
 
 
-def ask_mac():
-    """Is there a Mac this run can compile and drive the iPad build on?
-
-    Two ways in: this machine is the Mac (Darwin, no `mac.host`), or `mac.host` answers over ssh.
-    Absent is not a failure at pre-push — the two iPad sections are named as skipped and the rest of
-    the level runs, because a machine with only an AVD still owes an answer about the phone. A Mac
-    that answers without Xcode stays an exit 2 in require_env(): that is a broken setup, not a
-    machine that is not there.
-    """
-    global mac_ready, skip_ipad_ui
-    if mac_ready is not None:
-        return mac_ready
-    import machost
-    try:
-        machost.require()
-        mac_ready = True
-    except machost.Absent as e:
-        mac_ready = False
-        skip_ipad_ui = True
-        print("   iPad 段略过：这台机器够不到 macOS（%s）" % str(e)[:140])
-        print("     iPad 纯逻辑与 XCUITest 都要一台 Mac；要跑就把 AGENTS.local.md 的 mac.host 配上。")
-    return mac_ready
-
-
 def require_env():
     """Ask every dependency this level needs, once, before the first case runs.
 
     Missing means refuse (exit 2): the run never starts, so nothing is recorded as skipped and no
     green line can describe a layer that was never exercised. `--skip-*` removes a section from
-    the list instead of pretending it passed. The one exception is a machine with no Mac: see
-    `ask_mac()`.
+    the list instead of pretending it passed.
     """
     need = ["python"]
     if not skip_build:
@@ -386,16 +363,32 @@ def require_env():
     # the debug-key fallback is fine.
     if level == "pre-release" and not skip_archive:
         need += ["signing"]
-    # No Mac is not a missing dependency: ask once, up front, and take the two iPad sections out of
-    # this run if the answer is no. This happens even under --skip-build, because the layers this
-    # level owes are decided here and not by a later step.
-    if level != "pre-commit" and not skip_ipad_ui and not device_only:
-        ask_mac()
-    if not skip_build and level != "pre-commit" and not skip_ipad_ui and mac_ready:
-        need += ["xcode"]
+    # No Mac is not a missing dependency to be skipped: the two iPad sections need one, so it is a
+    # dependency this level owes, and its absence is the same refusal as a missing AVD.
+    if not skip_build and level != "pre-commit" and not skip_ipad_ui:
+        need += ["mac", "xcode"]
     if device_only:
+        # The `ui` section builds the two debug APKs itself — an instrumented case has to be compiled
+        # from the same tree it is judging — so a device run needs Gradle and the SDK even though the
+        # build section above is out of that level by construction.
+        need += ["gradle", "sdk"]
         need += ["real"]
-    missing = [m for m in (probe(k) for k in dict.fromkeys(need)) if m]
+    # Ask in order and stop at the first miss when it is the venv itself: every later probe imports
+    # through that venv, so continuing past it reports a missing clang or Mac as an ImportError
+    # traceback instead of the refusal this function is for.
+    missing = []
+    failed = set()
+    for kind in dict.fromkeys(need):
+        # A Mac that is not there cannot be asked about its Xcode: the second answer would only
+        # repeat the first refusal under a different name.
+        if kind == "xcode" and "mac" in failed:
+            continue
+        m = probe(kind)
+        if m:
+            missing.append(m)
+            failed.add(kind)
+            if kind == "python":
+                break
     if missing:
         print("\n拒绝运行：%s 缺 %d 项依赖，一条用例都不跑。" % (level, len(missing)))
         for what, fix in missing:
@@ -457,7 +450,7 @@ def handset_for(real=False, avd_only=False):
     `ANDROID_SERIAL` decides. Nothing is inferred from whatever adb happens to list: a gate that
     silently drove whichever answered first would hand back a verdict about a machine nobody chose.
 
-    A local AVD is refused even when named. `AGENTS.local.md` keeps the AVD on the lab's `Android10`;
+    A local AVD is refused even when named. `EMULATOR_SERIAL` keeps the AVD on the lab's `Android10`;
     a local one shares a userdata image with it and paints a different status bar, so its green would
     be read as a verdict about the lab. There is no override.
 
@@ -591,14 +584,10 @@ def print_layers():
         # Name only what this level really did not run. The iPad UI layer moved into pre-push, so a
         # fixed sentence that still lists it would tell the reader the opposite of what happened.
         absent = ["手机界面（instrumented）", "真机 E2E", "发行包上机"]
-        if level == "pre-commit" or mac_ready is False:
+        if level == "pre-commit":
             absent.insert(0, "iPad 界面")
         print("   本阶段未执行：%s —— 更高档位才跑，所以「0 失败」只代表上面这几层"
               % " · ".join(absent))
-        if mac_ready is False:
-            print("   缺 Mac：iPad 纯逻辑（%d 条）与 XCUITest 这一轮没有跑，也不算通过。"
-                  % IPAD_LOGIC_CASES)
-            print("       unit 下限是 JVM 那批的，不减：缺的这十条本来就不在下限里。")
 
 
 def environment():
@@ -713,7 +702,7 @@ if not skip_build:
         run("编译 · 单测 · 打包（一次调用）：JUnit 5 / APK / androidTest 进编译器", _unit_cases)
     # The iPad's pure logic is compiled and run on the Mac, so it belongs to the level that already
     # needs a Mac (pre-push). pre-commit promises "everything here runs on this machine".
-    if level != "pre-commit" and ask_mac():
+    if level != "pre-commit" and not skip_ipad_ui:
         run("iPad 纯逻辑（small）：下标 / 探针字段 / 语言 / 收件人",
             lambda: suite("test_ipad_small.py"))
 
@@ -730,9 +719,9 @@ if not skip_build:
     # their defensive branches honest without a handset attached.
     run("台架解析（small）：getevent / dumpsys 文本解析与空输入兜底",
         lambda: suite("test_pads_parse.py"))
-    # The machine-local ini reader nests dotted keys and strips quotes; synthetic text keeps
-    # those rules honest without the gitignored AGENTS.local.md being present.
-    run("本机配置（small）：ini 点号嵌套 / 去引号 / 空输入兜底",
+    # The machine-local `.env` reader strips quotes, tolerates `export` and keeps the shell's value
+    # over the file's; synthetic text keeps those rules honest without the gitignored file present.
+    run("本机配置（small）：扁平键 / 去引号 / export 前缀 / 空输入兜底",
         lambda: suite("test_localenv.py"))
     # The .deb ar parser reads member names and bodies without dpkg; a hand-built blob keeps the
     # header offsets, slash stripping and odd-size padding honest offline.
@@ -780,10 +769,11 @@ if level != "pre-commit" and not skip_build:
                             env={"ANDROID_SERIAL": s}))
 
     if level == "pre-release":
-        # The artefact, on the AVD. Every other suite here reads `files/page.json` through `run-as`,
-        # which only a debuggable package answers, so the build people install would otherwise leave
-        # with two static checks and no run. It goes after the bench suite because installing it
-        # replaces the debug package, and an AVD is disposable — unlike the phone.
+        # The artefact, on the AVD. The package people install would otherwise leave with two static
+        # checks and no run; this installs it, puts the accessibility switch back and reads its screen.
+        # Root comes from `adb root` on this image, the same way the probes get it. It goes after the
+        # bench suite because installing it replaces the debug package, and an AVD is disposable —
+        # unlike the phone.
         def shipped(s=dev):
             r = subprocess.run([PY, "-X", "utf8", str(ROOT / "test" / "release_smoke.py"),
                                 "--serial", s, "--replace"],
@@ -818,10 +808,8 @@ if level != "pre-commit" and not skip_build:
 
     if "--skip-ipad-ui" in args:
         print("   UI · iPad 屏幕：这一轮不跑（--skip-ipad-ui）")
-    elif ask_mac():
-        run("UI · iPad 屏幕（medium）：齿轮开设置页 / 主题页列出全部主题", ipad_ui)
     else:
-        print("   UI · iPad 屏幕：这一轮不跑（没有 macOS）")
+        run("UI · iPad 屏幕（medium）：齿轮开设置页 / 主题页列出全部主题", ipad_ui)
 
 # 4) 产物校验 + 归档。真机那一段不在这里：它是 `--level device`，单独跑。
 if level == "pre-release":
@@ -851,10 +839,23 @@ if level == "pre-release":
 
 # 4b) 真机：手机与 iPad 单独一档，设备空出来才跑
 if device_only:
+    # 前置清单不在这里重查：require_env() 已经跑过 preflight.report() 并把清单打在开跑之前。
     head("真机前置")
-    # 两轮 pre-release 都红在了不是代码的地方：手机屏幕睡了、App 停在英文档位、iPad 锁着屏。
-    # require_env() 已经在开跑前查过一遍并打印了清单，这里不再重查，只留缓存的那份结论。
-    blockers = PREFLIGHT_BLOCKERS
+
+    # 先把包装上去，四段跑同一个产物：以前安装排在 `ui` 段最后，前面三段跑的是上一次装上去
+    # 的那个包，一条绿了的用例说明不了本次构建。安装只花两秒（root `pm install`），重装与否
+    # 由 sha256 决定，所以这一段装完之后 `ui` 段自己那一遍是空转。
+    def install_ui_apks():
+        rc = subprocess.run([PY, "-X", "utf8", str(ROOT / "test" / "device_ui.py"),
+                             "--install-only"]).returncode
+        if rc == 2:
+            raise Absent("device environment absent: no phone, screen off, locked, or no root"
+                         " to install with")
+        if rc != 0:
+            raise RuntimeError("the UI APKs did not install")
+
+    run("真机 · 装包：app-debug 与 androidTest 两个 APK 由 root `pm install` 落地，四段共用同一个包",
+        install_ui_apks)
 
     head("真机测试")
     run("设备 · 真机检查（large）：iPad 守护 / iPad 应答 / 手机 PING / 手机版本",
@@ -871,13 +872,13 @@ if device_only:
         lambda s=real_dev: suite("-m", "medium and real", "bdd", timeout=BDD_TIMEOUT,
                                  env={"ANDROID_SERIAL": s}))
     # The UI suite needs an attached phone. Exit code 2 means the environment changed after the
-    # check at the top (screen off, locked, install blocked by the ROM): a red, and the reason
-    # belongs in the probe rather than in a skip.
+    # check at the top (screen off, locked, the phone lost its root): a red, and the reason belongs
+    # in the probe rather than in a skip.
     def ui():
         rc = subprocess.run([PY, "-X", "utf8", str(ROOT / "test" / "device_ui.py")]).returncode
         if rc == 2:
             raise Absent("device environment absent: no phone, screen off, locked,"
-                         " or the ROM blocked the install")
+                         " or no root to install with")
         if rc != 0:
             raise RuntimeError("not every device UI case passed")
 
