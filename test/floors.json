@@ -5,7 +5,7 @@
   },
   "pre-commit": {
     "bdd-module": 32,
-    "contract": 71,
+    "contract": 75,
     "loopback": 38,
     "unit": 501
   },

@@ -41,6 +41,7 @@ BUCKETS = {
     "test_apk": "构建产物 · 包检查（medium）",
     "test_deb": "构建产物 · iPad 包（medium）",
     "test_contract": "契约 · 跨端一致性（small）",
+    "test_docs": "契约 · 跨端一致性（small）",
     "test_hook": "测试工具 · 自点口子（small）",
     "test_junit_xml": "测试工具 · 报告（small）",
     "test_pads_parse": "测试工具 · 台架解析（small）",
