@@ -57,3 +57,8 @@ keystore.properties
 # .NET build output for tools/ (dotnet build writes both)
 tools/**/bin/
 tools/**/obj/
+
+# project skills: `.agents/skills/` ships with the repo, except skills that only make sense on one
+# machine (personal workflows, machine paths, unpublished notes). Name those `local-*`; this pattern
+# keeps them out of git.
+.agents/skills/local-*/
