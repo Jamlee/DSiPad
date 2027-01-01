@@ -59,8 +59,8 @@ ColorOS 第一次 `adb install` 会拒绝，报 `Failure [-99]`。把 APK 拷进
 
 ## 5 开发
 
-需要 JDK 17+、Android SDK，Python 侧用 `uv` 建虚拟环境。机器上的路径写在 `AGENTS.local.md`，
-见 [docs/build.md](docs/build.md)。
+需要 JDK 17+、Android SDK，Python 侧用 `uv` 建虚拟环境。机器上的路径与设备地址写在 `.env`，从
+`.env.example` 复制一份填上，见 [docs/build.md](docs/build.md)。
 
 ```sh
 python test/gate.py --level pre-commit    # 静态检查 + 单元用例，不需要设备

@@ -60,8 +60,8 @@ from the file manager. Upgrades over `adb` work once the app is installed.
 
 ## 5 Development
 
-You need JDK 17+, the Android SDK, and `uv` for the Python side. Machine paths go in
-`AGENTS.local.md`; see [docs/build.md](docs/build.md).
+You need JDK 17+, the Android SDK, and `uv` for the Python side. Machine paths and device addresses go
+in `.env`, copied from `.env.example`; see [docs/build.md](docs/build.md).
 
 ```sh
 python test/gate.py --level pre-commit    # static checks + unit cases, no device

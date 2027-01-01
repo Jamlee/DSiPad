@@ -14,16 +14,17 @@ uv pip install -r test/requirements.txt
 
 Gradle needs JDK 17+ to run, but the code still targets Java 8, so you do not need a JDK 8.
 
-Machine paths go in `AGENTS.local.md` at the repo root. It is gitignored, and `test/localenv.py` reads
-the `ini` block: one `key = value` per line, dotted keys nest.
+Machine paths go in `.env` at the repo root. It is gitignored, `test/localenv.py` reads it, and
+`.env.example` lists every key with an empty value — copy that file and fill it in.
 
-```ini
-java_home_gradle = C:\Program Files\Java\jdk-21
-sdk = C:\Users\me\AppData\Local\Android\Sdk
+```sh
+JAVA_HOME_GRADLE=C:\Program Files\Java\jdk-21
+ANDROID_HOME=C:\Users\me\AppData\Local\Android\Sdk
 ```
 
-`java_home_gradle` wins over `JAVA_HOME`, which often points at an older JDK. `ANDROID_HOME` and
-`ANDROID_SDK_ROOT` work too. Dependencies come from Gradle and `test/requirements.txt`.
+`JAVA_HOME_GRADLE` wins over `JAVA_HOME`, which often points at an older JDK. `ANDROID_HOME` and
+`ANDROID_SDK_ROOT` do the same job when exported rather than written down. Dependencies come from
+Gradle and `test/requirements.txt`.
 
 ## 2 Build Android
 
@@ -78,13 +79,12 @@ python scripts/install.py ipad       # the iPad only
 
 It reads `dist/v<version>/DSiPad.apk` and `dist/v<version>/dsipad_<version>_iphoneos-arm.deb`. Nothing in
 it reads a screenshot or works the phone's installer by eye. The phone goes through
-`test/device_ui.py`, which is the only path ColorOS allows: sha256 against the installed package, an adb
-upgrade when the package is present, and the ROM's file manager (scripted) for a first install. The iPad
-takes `dpkg -i` over SSH, and the maintainer script signs the three binaries.
+`test/device_ui.py`, which installs as root: sha256 against the installed package, then one
+`pm install -r -t` from `/data/local/tmp`. The iPad takes `dpkg -i` over SSH, and the maintainer script
+signs the three binaries.
 
 Exit codes: 0 installed or already current, 2 environment absent (no phone on adb, no SSH to the iPad,
-no archive), 1 anything else. `test/install_apks.py` stays what it is: the debug APKs the UI suite needs,
-not a release.
+no archive), 1 anything else.
 
 ## 5 Test on a device
 
@@ -97,6 +97,7 @@ Two entry points, because the two kinds of device want opposite things from the 
 
 ```sh
 python test/device_ui.py                            # phone: build, install what changed, run
+python test/device_ui.py --install-only             # build and install, run nothing
 python test/device_ui.py --filter=MainScreenTest    # phone, one class
 python -m pytest test/test_device.py                # iPad daemon, iPad reply, phone PING
 ```
@@ -106,42 +107,28 @@ reinstalls both APKs on every run even when the bytes are identical, and each on
 session to sit through. The emulator keeps the plain Gradle task. Do not point the phone script at an
 emulator; it exits 2 and says so.
 
-Both device suites need the device keys in `AGENTS.local.md`. `test/gate.py` asks for them before the
-first case, so a missing device, a dark screen or a blocked install fails the step instead of recording a
-skip.
+Both device suites need the device keys in `.env`. `test/gate.py` asks for them before the first case,
+so a missing device, a dark screen or an install that cannot happen fails the step instead of recording
+a skip.
 
-### 5.1 The phone UI suite runs on one model
+### 5.1 The phone UI suite is read on one model
 
-Verified on OPPO R17 Pro `PBDM00`, ColorOS V7.1 (Android 10), nowhere else. `test/device_ui.py` and
-`test/install_apks.py` exit 2 on any other model or ColorOS build. The limit is the installer, not the
-cases: ColorOS only allows an install through the phone's own file manager, driven by this ROM's labels,
-component names and button geometry.
+The pixel cases assert on OPPO R17 Pro `PBDM00`, ColorOS V7.1 (Android 10). The decision cases run
+anywhere. Nothing refuses a phone by model any more: the install no longer goes through the ROM's own
+screens, so the labels and button geometry that limit used to describe are gone.
 
-Panel on (the script sends `KEYCODE_WAKEUP` and gives up when the screen stays dark), keyguard off, APKs
-installable. `test/install_apks.py` (also `gradlew installApks`) walks these screens:
+The panel has to be on — the script sends `KEYCODE_WAKEUP` and gives up when the screen stays dark —
+and the APKs have to be installable. Install is one command as root:
 
-| Step | Literal UI text | How it is handled |
-|---|---|---|
-| file manager tab | `安装包` | tapped by node text |
-| confirm page | `安装`, drawn with no accessibility label | tapped at 88 % of the screen height, the only handle it has |
-| completion page | `安装完成`, `完成` | the package is the ground truth; `HOME` leaves the page either way |
-
-- The test APK declares a launcher activity (`TestLauncher`, in `appTest/AndroidManifest.xml`), so the
-  `发现此应用无桌面图标 / 无视风险安装` page does not appear. The app APK has a real launcher.
-- A package that is not installed yet skips adb and goes straight to the file manager, because the
-  identity prompt (`需要您验证身份后安装`) wants the lock-screen password. An installed package is upgraded
-  over adb, which the ROM does allow.
+- `adb install` is refused by this ROM: `Failure [-99]` on the wire, `PC install attack detected` in
+  logcat. `pm install` from `/sdcard` is denied by SELinux, and the shell uid cannot write a package at
+  all, so the APK is pushed to `/data/local/tmp` and installed from there by uid 0.
+- The root binary is searched for, not assumed: `test/rootshell.py` tries `su`, Magisk's two paths and
+  `/data/local/tmp/su`. On this handset only the last one exists, and a bare `su` answers 127.
+- Nothing on the phone is tapped, and the accessibility switch is left as it was. A phone with no root
+  exits 2: there is no way to install from a computer then, and the APK has to go on by hand.
 - An APK whose sha256 equals the installed `base.apk` is not reinstalled; `--force-install` overrides.
-  Nothing removes the APKs after a run, so the next run is at worst an upgrade over adb.
-
-On any other phone only the install layer is missing; the cases still run by hand:
-
-```sh
-gradlew assembleDebug assembleDebugAndroidTest   # install both APKs from that phone's file manager
-adb shell am instrument -w \
-  -e class com.jamlee.ds4ipad.ui.MainScreenTest \
-  com.jamlee.ds4ipad.test/androidx.test.runner.AndroidJUnitRunner
-```
+  Nothing removes the APKs after a run, so the next run is at worst a fresh install of the same bytes.
 
 ## 6 Report
 
@@ -154,7 +141,7 @@ already on disk without running anything.
 
 | Symptom | Fix |
 |---|---|
-| `Gradle requires JVM 17 or later` | set `java_home_gradle` in `AGENTS.local.md`, and `JAVA_HOME` for a Gradle you start by hand |
+| `Gradle requires JVM 17 or later` | set `JAVA_HOME_GRADLE` in `.env`, and `JAVA_HOME` for a Gradle you start by hand |
 | `Could not unzip ... error in opening zip file` | a mirror answered with an HTML bot-check page and HTTP 200. Delete the half-written directory under `~/.gradle/wrapper/dists/` and retry with the official URL |
 | Dependencies fail to resolve | the repository list is in `android/settings.gradle`, with the Aliyun mirror first. Set `DSIPAD_NO_MIRROR=1` to drop the mirror |
 | Report is stale | rerun the gate; it wipes `out/test-results` at the start |

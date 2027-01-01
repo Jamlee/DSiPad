@@ -6,17 +6,18 @@ MFi controller.
 
 Ports and wire tokens have one source, `protocol.json`, generated into both sides.
 
-Pointers: `README.md` for users, `docs/build.md` for the toolchain, `AGENTS.local.md` for machine
-paths (gitignored).
+Pointers: `README.md` for users, `docs/build.md` for the toolchain, `.env` for machine values
+(gitignored, keys in `.env.example`).
 
 ## 1 Rules
 
 - **Do not commit or push on your own.** Leave the changes in the working tree until asked. A commit,
   a push, a tag, a release and an uploaded asset each need an explicit go-ahead from the owner.
 - **No secrets or machine paths in the repo.** Addresses, passwords, host keys and drive letters live
-  in `AGENTS.local.md`, which `test/localenv.py` reads. No templates, no example values. A machine
-  that signs sets `DSIPAD_KEYSTORE`, `DSIPAD_STORE_PASSWORD`, `DSIPAD_KEY_ALIAS` and
-  `DSIPAD_KEY_PASSWORD`; without them the build uses the debug key.
+  in `.env` at the repo root, which `test/localenv.py` reads; `.env.example` holds the same keys with
+  empty values, so a new machine copies it and fills in the blanks. A machine that signs sets
+  `DSIPAD_KEYSTORE`, `DSIPAD_STORE_PASSWORD`, `DSIPAD_KEY_ALIAS` and `DSIPAD_KEY_PASSWORD` in `.env` or
+  in the environment, which wins; without them the build uses the debug key.
 - **Do not change the iPad system.** Write only to the app directory, our two dylibs, our daemon
   directory and one temp directory. Back up with `cp x x.bak`. Ask before you install or remove a
   package, touch another tweak, or restart SpringBoard.
@@ -125,12 +126,16 @@ needs to run.
   the iPad. `pre-release` never asks for them, and names the four layers it cannot cover. Run it when
   the devices are free, not while cutting an artefact. `out/test-results/run.json` records
   `layers_not_run` at every other level, and the release note says what was never exercised.
-- **The artefact gets a run, on an AVD.** Every probe reads `files/page.json` through `run-as`, so only
-  a debuggable package can be inspected. `release-smoke` installs the release APK and reads the screen
-  instead. It runs at `pre-release` right after the bench suite, on the AVD that level already asks
-  for. An AVD is disposable, so it replaces whatever it had without asking. On a real phone the app's
-  data is not disposable, and `--replace` is the flag that says it may go: uninstalling clears the
-  accessibility switch, the bound address and every saved map.
+- **The artefact gets a run, on an AVD.** Every probe reads the app's files through `test/phone.py`,
+  which asks for root once per machine: `adb root` on a userdebug image, a shell already at uid 0, or
+  the binary `test/rootshell.py` finds. A machine that cannot give root reads "" and writes False, so
+  only a root-capable image can be inspected. `release-smoke` installs the release APK, puts the
+  accessibility switch back and reads the screen. It runs at `pre-release` right after the bench
+  suite, on the AVD that level already asks for. An AVD is disposable, so it replaces whatever it had
+  without asking; a machine that cannot put the switch back exits 2 instead of reading through the
+  dialog. On a real phone the app's data is not disposable, and `--replace` is the flag that says it
+  may go: with root that costs the package, because the preferences are read before the uninstall and
+  written back after.
 - **A broken environment fails fast.** `offline`, `unauthorized`, a service that is down or a binary
   that is missing is a red step or exit 2 within seconds. Do not wait it out, retry it, reload it or
   relax the case to get past it. Fix the machine. A retry that turns red into green is the one change
@@ -152,7 +157,9 @@ needs to run.
 **Probes.** `Documents/state.json` on the iPad; `files/state.json`, `vpad.json`, `acc.json` and
 `page.json` on the phone; `Documents/tap.json` into `tap.out.json` for the self-tap. Field names are a
 contract: change them together with `test/bdd/domain.py`, because `test_contract.py` pins both files.
-The full field list is `TEST-PLAN.zh-CN.md` section 1.3.
+On the phone the files and the accessibility switch both go through `test/phone.py`, read and written
+as root; nothing is read through `run-as` any more. The full field list is `TEST-PLAN.zh-CN.md`
+section 1.3.
 
 **BDD.** Every interactive feature gets a scenario in `test/bdd/features/`. Steps speak in verbs
 (`pad.pick`, `phone.applied`) defined in `test/bdd/domain.py`. Log wording lives there as constants and
@@ -177,17 +184,27 @@ xcodebuild test -project ios/DsiPad.xcodeproj -scheme DsiPad \
 
 ## 4 Devices
 
-- Phone: *Stay awake while charging* on, *Accessibility → DSiPad* on. No `adb` command sets that switch
-  on ColorOS, and every install or `am force-stop` clears it. `am kill` is refused on this phone; use
-  `am force-stop` and check `pidof`.
+- Phone: *Stay awake while charging* on, *Accessibility → DSiPad* on, and root. `am force-stop` drops
+  the service from the enabled list, which is the only kill this ROM allows — `am kill` is refused —
+  and every install clears the switch too, so `phone.enable_accessibility` writes the entry back and
+  reads it back. The root binary is searched for, not assumed: `test/rootshell.py` tries `su`,
+  Magisk's two paths and `/data/local/tmp/su`, because this handset keeps it at the last of those and
+  a bare `su` answers 127. The shape of the command line is asked for as well: a root manager takes
+  `su -c cmd`, AOSP's own su refuses that flag and wants `su 0 sh -c cmd`. A phone without root cannot
+  do this, and there the switch is the one thing a person has to flip.
+- Phone install: one `pm install -r -t` as root against a copy in `/data/local/tmp`. `adb install` is
+  refused by this ROM ("PC install attack detected", Failure [-99]), `pm install` from `/sdcard` is
+  denied by SELinux, and the shell uid cannot write a package at all. The path takes about two seconds,
+  leaves the accessibility switch alone and needs nothing tapped on the phone. A phone with no root
+  exits 2 instead.
 - iPad: unlocked, *Auto-Lock → Never*. A locked iPad suspends the app and every theme case fails.
 - `lang` is `auto` or `zh` in `shared_prefs/ds4ipad.xml`. `en` fails the cases that assert the app's
   own Chinese wording.
 - **The AVD is the lab's, and it is named, never guessed.** `ANDROID_SERIAL` names the machine the AVD
-  sections drive. Unset means exit 2, not whatever `adb devices` lists first. An emulator started on
-  this machine (`emulator-…`) is refused even when named, with no override: it shares a userdata image
-  with the lab's `Android10` and paints a different status bar, so its green says nothing about either
-  the lab or the phone. `AGENTS.local.md` names the machine.
+  sections drive; unset means `EMULATOR_SERIAL` from `.env`. With neither it is exit 2, not whatever
+  `adb devices` lists first. An emulator started on this machine (`emulator-…`) is refused even when
+  named, with no override: it shares a userdata image with the lab's `Android10` and paints a different
+  status bar, so its green says nothing about either the lab or the phone.
 - **An AVD stays off the LAN.** It carries the saved iPad address, so `test\uipad.py prep` turns Wi-Fi,
   data and airplane mode off. A scenario that needs the network carries `pytest.mark.real`.
 - A fresh AVD needs `persist.sys.locale` `zh-CN`. A red pixel case on an AVD is not a product defect.
