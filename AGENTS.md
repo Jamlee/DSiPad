@@ -7,7 +7,8 @@ MFi controller.
 Ports and wire tokens have one source, `protocol.json`, generated into both sides.
 
 Pointers: `README.md` for users, `docs/build.md` for the toolchain, `.env` for machine values
-(gitignored, keys in `.env.example`).
+(gitignored, keys in `.env.example`), `.agents/skills/` for the rules that need judgement at the
+moment of work.
 
 ## 1 Rules
 

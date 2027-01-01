@@ -12,8 +12,9 @@ Do not ask what a command can answer, and do not build what a small experiment c
 1. **Read the code and tests.** Find the class that already decides this; most decisions have a pure
    owner in `core/` or `ios/*logic.h`.
 2. **Pure case**: JVM under `android/test/`, or the C logic suite over `test/test_ipad_small.py` for
-   `ios/dslogic.h` and `ios/daddlogic.h`. Milliseconds to seconds.
-3. **Loopback**: `test/test_fakeipad.py` against `fakeipad`, which follows the real wire format.
+   `ios/DsiPad/dslogic.h` and `ios/rdlogic.h`. Milliseconds to seconds.
+3. **Loopback**: `test/test_fakeipad.py` against `fakeipad`, which compiles `ios/daddlogic.h` and
+   follows the real wire format.
 4. **Contract and golden**: `test/test_contract.py`, `test/test_docs.py`,
    `test/golden/pad_frame.txt`.
 5. **Phone smoke**: `python test\device_ui.py --smoke`. Installs, a pick lands in `page.json`, a
