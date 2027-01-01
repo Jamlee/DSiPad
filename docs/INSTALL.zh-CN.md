@@ -31,9 +31,6 @@ adb install -r DSiPad.apk
 # then enable Settings -> Accessibility -> Downloaded services -> DSiPad once per install
 ```
 
-ColorOS 第一次用 `adb` 安装会拒绝，报 `Failure [-99]`。把 APK 拷进手机，用文件管理器打开即可。装过
-一次之后，`adb` 升级是允许的。
-
 手柄通过无障碍服务读取，所以不需要 root，也没有第二个守护进程。升级 App 会清掉这个开关，每次装完
 都要再打开一次。
 

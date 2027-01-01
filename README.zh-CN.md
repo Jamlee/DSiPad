@@ -54,9 +54,6 @@ adb install -r DSiPad.apk               # 手机
 
 然后打开 DSiPad 无障碍开关，扫描并选中 iPad，接上手柄。
 
-ColorOS 第一次 `adb install` 会拒绝，报 `Failure [-99]`。把 APK 拷进手机，用文件管理器打开即可。
-装过一次之后，`adb` 升级是允许的。
-
 ## 5 开发
 
 需要 JDK 17+、Android SDK，Python 侧用 `uv` 建虚拟环境。机器上的路径与设备地址写在 `.env`，从
