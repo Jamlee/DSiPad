@@ -3,10 +3,12 @@ package com.jamlee.ds4ipad.ui;
 import static org.junit.Assert.assertTrue;
 
 import androidx.test.core.app.ActivityScenario;
+import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.LargeTest;
 import androidx.test.uiautomator.UiObject2;
 
+import com.jamlee.ds4ipad.Cfg;
 import com.jamlee.ds4ipad.MapActivity;
 
 import org.junit.After;
@@ -52,8 +54,12 @@ public class MapScreenTest {
     @Doc("点「连招」页签以后，下面出现的是连招那一段说明文字（讲清楚按住 L1 能挂、按住 R1 是朝右打）。"
             + "这条专门用来区分「页签只是高亮变了、内容没换」这种坏法：如果只是背景色变化，"
             + "说明切页签时漏了重绘内容区，人看到的是两套内容叠在一起或者干脆还是旧内容，"
-            + "改连招就会改到看不见的地方去。文字必须来自内容区，所以它能证明切换真的发生了。")
+            + "改连招就会改到看不见的地方去。文字必须来自内容区，所以它能证明切换真的发生了。"
+            + "前提是连招开关开着：关着时这段文案换成「已关连招」，两句话本来就不同，"
+            + "用例自己把开关打开，不靠上一轮在手机上留下的状态。")
     public void 切到连招页签() {
+        // 开关是存下来的偏好，默认开着，但设备上可能被上一轮或手动操作关掉；先按它的状态摆正。
+        new Cfg((android.content.Context) ApplicationProvider.getApplicationContext()).setCombo(true);
         sc = Screen.open(MapActivity.class, "pad", 0);
         /* 先等页面整体起来，再去找页签：真机上 Activity 的第一次组合偶尔要两秒多，
            直接查页签会把「还没画完」误报成「页签没了」 */
