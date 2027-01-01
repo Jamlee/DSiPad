@@ -493,8 +493,10 @@ def suites(*target, env=None, timeout=SUITE_TIMEOUT, case_timeout=CASE_TIMEOUT):
 def handset_for(real=False, avd_only=False):
     """Serial of the machine the phone-side cases should drive, or "" when adb has none.
 
-    `ANDROID_SERIAL` decides. Nothing is inferred from whatever adb happens to list: a gate that
-    silently drove whichever answered first would hand back a verdict about a machine nobody chose.
+    `ANDROID_SERIAL` decides, else `EMULATOR_SERIAL` from `.env`, so the level is not told the
+    address again on every command line. Nothing is inferred from whatever adb happens to list: a
+    gate that silently drove whichever answered first would hand back a verdict about a machine
+    nobody chose.
 
     A local AVD is refused even when named. `EMULATOR_SERIAL` keeps the AVD on the lab's `Android10`;
     a local one shares a userdata image with it and paints a different status bar, so its green would
@@ -513,7 +515,7 @@ def handset_for(real=False, avd_only=False):
         sdk = device_ui.sdk_dir()
         if not sdk:
             return ""
-        want = (os.environ.get("ANDROID_SERIAL") or "").strip()
+        want = (os.environ.get("ANDROID_SERIAL") or localenv.get("EMULATOR_SERIAL") or "").strip()
         if not want or want not in device_ui.devices(sdk):
             return ""
         if device_ui.is_avd(sdk, want):
