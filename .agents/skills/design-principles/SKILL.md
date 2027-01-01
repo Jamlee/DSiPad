@@ -45,6 +45,10 @@ Prefer, in order:
 - Reply in the owner's language and lead with the result. Explain an unfamiliar term on first use.
   When the owner says "没看懂" or "太复杂", stop and restate in plain words with one concrete next
   step. Do not paste raw logs, long option matrices, or unrequested decision lists.
+- Explain a change by naming the real file and what runs or what is missing. Never explain it with
+  abstract phrases such as "depends on an unmerged skill" or "falls back to the same format"; say
+  which folder lacks the file, and what the script does instead. If a sentence needs a second
+  explanation to make sense, rewrite the sentence rather than adding the explanation.
 - Build only what was asked. Do not add user-visible features or redesign existing screens and
   interactions unless requested; when a redesign is requested, keep the current flow and say what
   changed.
