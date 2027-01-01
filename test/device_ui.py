@@ -4,6 +4,8 @@ and write the same `test-results/v1` records the other suites write.
 
     python test\\device_ui.py                  # every UI case
     python test\\device_ui.py --filter=MainScreenTest
+    python test\\device_ui.py --filter=InstallSmokeTest,MapAppliedTest
+    python test\\device_ui.py --smoke           # the four classes worth a look on every turn
     python test\\device_ui.py --force-install   # reinstall even when the bytes match
     python test\\device_ui.py --install-only    # build and install, run nothing
 
@@ -51,6 +53,21 @@ SRC = ANDROID / "app" / "appTest" / "java" / "com" / "jamlee" / "ds4ipad" / "ui"
 
 # What `am instrument` starts; the package halves are the test APK and its runner.
 RUNNER = "com.jamlee.ds4ipad.test/androidx.test.runner.AndroidJUnitRunner"
+
+# The classes `--smoke` runs: the funnel a person walks through before anything else is worth
+# checking (the app opens, a pick lands in the file, a combo leaves the phone, a theme switches).
+# About a minute of cases, so an agent can run it on every turn instead of once a release.
+SMOKE = ("InstallSmokeTest", "MapAppliedTest", "MacroTriggerTest", "ThemeActivityTest")
+
+
+def no_daemon():
+    """The Gradle daemon flag, or nothing.
+
+    Measured on this tree, the test task takes 16-20 s with the daemon warm against 37-48 s without,
+    and `--install-only` followed by a suite run is one build. `DSIPAD_NO_DAEMON=1` is the way back on
+    a machine that cannot spare the daemon; the idle timeout lives in `android/gradle.properties`.
+    """
+    return ["--no-daemon"] if os.environ.get("DSIPAD_NO_DAEMON") else []
 
 # Which machine the cases run on, written into every record as a label. Filled in by main() once
 # the device is known; the fallback only keeps a malformed run from crashing the report.
@@ -394,10 +411,14 @@ def install_apks(sdk, apks, force=False):
             return "noroot"
         if "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in got[1] or "signatures do not match" in got[1]:
             # A package signed with another key cannot be replaced in place: a debug APK over a
-            # release build answers this, and the failure is worth naming rather than printing raw.
-            print("%s is signed with a key the installed %s does not have. `pm uninstall -k %s` keeps"
-                  " its data (the bound address and every saved map) and lets this one in; without"
-                  " `-k` those go too."
+            # release build answers this. `pm uninstall -k` is not the way out on this ROM: it keeps
+            # the data but leaves the old signing record, and the next install is refused with the
+            # same words. A plain uninstall clears it and takes the address, the maps and the macros
+            # with it, so those three xml files are copied out first and put back after.
+            print("%s is signed with a key the installed %s does not have. `pm uninstall -k` keeps"
+                  " the data but leaves the old signature behind, and the next install is refused all"
+                  " the same. A plain `pm uninstall` clears it and drops the bound address, the maps"
+                  " and the macros: copy `%s/shared_prefs` out before it and put it back after."
                   % (apk.name, pkg, pkg), file=sys.stderr)
             return "failed"
         if "Success" not in got[1]:
@@ -691,7 +712,7 @@ def install(sdk, g, env, force):
     three suites against that one build: `--install-only` is how it asks for exactly this half.
     """
     print("Building app and test APKs ...")
-    r = subprocess.run([g, "--no-daemon", "-q", "assembleDebug", "assembleDebugAndroidTest"],
+    r = subprocess.run([g] + no_daemon() + ["-q", "assembleDebug", "assembleDebugAndroidTest"],
                        cwd=str(ANDROID), env=env, capture_output=True, text=True, timeout=1800)
     if r.returncode != 0:
         print("\n".join(((r.stdout or "") + (r.stderr or "")).strip().splitlines()[-20:]))
@@ -763,9 +784,12 @@ def main(argv):
     for a in argv:
         if a.startswith("--filter"):
             cls = a.split("=", 1)[1] if "=" in a else ""
-    # The runner needs the fully qualified name; a bare class passes through unchanged only
-    # when the caller already wrote it out.
-    fq = (cls if "." in cls else "com.jamlee.ds4ipad.ui." + cls) if cls else ""
+    if any(a == "--smoke" for a in argv):
+        cls = ",".join(SMOKE)
+    # The runner needs the fully qualified name, and takes a comma-separated list as one filter.
+    # A bare class passes through unchanged only when the caller already wrote it out.
+    fq = ",".join(c if "." in c else "com.jamlee.ds4ipad.ui." + c
+                  for c in (cls.split(",") if cls else []) if c.strip())
 
     print("Running device UI cases%s (adb shell am instrument) ..."
           % (" (only %s)" % cls if cls else ""))
