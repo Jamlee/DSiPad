@@ -759,7 +759,7 @@ if not skip_build:
         run("iPad 纯逻辑（small）：下标 / 探针字段 / 语言 / 收件人",
             lambda: suite("test_ipad_small.py"))
 
-    # Eleven small suites that need nothing but this machine, in one pytest process: the interpreter
+    # Twelve small suites that need nothing but this machine, in one pytest process: the interpreter
     # start costs more than the cases do (see `suites`). What they hold down, in order:
     # the iPad's tap hook answers instead of failing when it cannot find a control (26 UI cases ride
     # on it); JUnit XML keeps "did not run" and "ran and failed" two different things; the bench-side
