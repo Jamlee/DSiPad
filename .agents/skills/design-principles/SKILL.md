@@ -35,6 +35,8 @@ Prefer, in order:
   says its premise, expectation, and what a failure means.
 - Shared project skills live in `.agents/skills/`. A skill that only makes sense on one machine is
   named `local-<purpose>` and stays gitignored.
+- PR flow and when local tests may be skipped live in `submit-pr`; worktree sync lives in
+  `rebase-worktree`.
 - A missing environment is exit 2 with a reason. Never `pytest.skip`, never retry red into green.
 - Scratch files stay out of the repo; use a temp directory on the machine.
 
@@ -48,16 +50,6 @@ Prefer, in order:
   changed.
 - When asked to fix an open PR, edit that PR's branch/worktree and push there; do not leave the fix
   only in the main checkout.
-
-## PRs and tests
-
-- A PR that changes no code (docs, skills, Markdown, `.gitignore` only) runs no local tests. Commit
-  and push with the hooks skipped (`git commit --no-verify`, `git push --no-verify`), and say in the
-  PR body that local tests were skipped because nothing executable changed. CI still runs.
-- A PR that changes code (`android/`, `ios/`, `test/`, `scripts/`, `tools/`, `site/`) runs
-  `python test\gate.py --level pre-commit` before commit, and the matching gate before push.
-- A skill's own tests live in `test/test_skills.py`; editing a skill needs no test run unless that
-  test file or another code file changes.
 
 ## Never happens
 
