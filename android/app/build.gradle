@@ -130,21 +130,19 @@ dependencies {
     androidTestImplementation "androidx.test.uiautomator:uiautomator:2.3.0"
 }
 
-// The phone needs help at exactly one point: ColorOS refuses the first install of a package over
-// adb (Failure [-99], logcat "PC install attack detected") and its prompt wants the lock-screen
-// password. test/install_apks.py goes through the phone's own file manager instead. Upgrades of a
-// package that is already present do pass on the adb path, so this only has to succeed once per
-// package.
+// The phone needs help at exactly one point: ColorOS refuses `adb install` (Failure [-99], logcat
+// "PC install attack detected") and answers only a rooted `pm install`. `test/device_ui.py` owns
+// that path, and `--install-only` is the half that builds and installs without running the cases.
 //
 // This task is for a hand install; the UI loop is `python test\device_ui.py`, which installs only
 // what changed and then starts the cases with `am instrument`. It deliberately does not run
 // connectedDebugAndroidTest, whose install step reinstalls both APKs on every run.
 def installApks = tasks.register("installApks", Exec) {
     group = "install"
-    description = "Install the debug APKs through the phone's file manager (ColorOS blocks adb)."
+    description = "Install the debug APKs on the phone as root (ColorOS blocks adb install)."
     dependsOn "assembleDebug", "assembleDebugAndroidTest"
     workingDir rootProject.projectDir.parentFile
-    commandLine "python", "test/install_apks.py"
+    commandLine "python", "test/device_ui.py", "--install-only"
     // An absent phone is an absent environment, not a broken build.
     ignoreExitValue = true
     doLast {

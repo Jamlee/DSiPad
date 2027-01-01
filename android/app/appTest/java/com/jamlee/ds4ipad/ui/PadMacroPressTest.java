@@ -68,6 +68,7 @@ public class PadMacroPressTest {
     private Cfg cfg;
     private String ipWas;
     private int portWas;
+    private boolean comboWas;
     private DatagramSocket rx;
 
     /** 这一下在回环口听见的帧（同一位号同一状态只记一条），失败信息里要说清手指有没有落上去 */
@@ -87,6 +88,11 @@ public class PadMacroPressTest {
         portWas = cfg.port();
         cfg.setIp("127.0.0.1");
         cfg.setPort(LOOP_PORT);
+        // The master combo switch is a saved preference and defaults to on. A phone where a person
+        // turned it off would fire plain buttons instead, and every press below would read as "the
+        // combo never left". Set it here so the case carries its own premise.
+        comboWas = cfg.combo();
+        cfg.setCombo(true);
         MacroStore.clearAll(ctx);
         rx = new DatagramSocket(LOOP_PORT);
         rx.setSoTimeout(1200);
@@ -97,6 +103,7 @@ public class PadMacroPressTest {
         MacroStore.clearAll(ctx);
         cfg.setIp(ipWas);
         cfg.setPort(portWas);
+        cfg.setCombo(comboWas);
         if (rx != null) rx.close();
     }
 
@@ -213,6 +220,8 @@ public class PadMacroPressTest {
     @RealScreen
     @Doc("六条内置连招逐条绑到这一格的 L1+A，按住 L1 再点面键，必须在回环口收到这个包的 MTRIG 报文；"
             + "报文里的位号就是这张卡自己的位号，帧数和这条招解析出来的步数一致。"
+            + "前提是连招开关开着——关着时肩键只当普通按键转出去，一条招都不会发；用例自己把它打开，"
+            + "关完再恢复原状，不靠手机上留下的状态。"
             + "失败会怎样：界面上绑好了、肩键上也亮着计数，游戏里那一招永远不放——用户只会怀疑手柄。")
     public void 屏幕手柄按住L1再点面键每条连招都真的发出去() throws Exception {
         List<String[]> presets = new ArrayList<>();
@@ -253,6 +262,7 @@ public class PadMacroPressTest {
         i.putExtra("port", port);
 
         final int[][] spots = new int[2][];
+        final int[][] local = new int[2][];
         final PadView[] pad = new PadView[1];
         final String[] where = new String[1];
         heard.clear();
@@ -280,8 +290,10 @@ public class PadMacroPressTest {
             while (System.currentTimeMillis() < end) {
                 inst.runOnMainSync(() -> {
                     if (pad[0] == null) return;
-                    spots[0] = onScreen(pad[0], pad[0].centreOf(hold));
-                    spots[1] = onScreen(pad[0], pad[0].centreOf(tap));
+                    local[0] = pad[0].centreOf(hold);
+                    local[1] = pad[0].centreOf(tap);
+                    spots[0] = onScreen(pad[0], local[0]);
+                    spots[1] = onScreen(pad[0], local[1]);
                 });
                 if (spots[0] != null && spots[1] != null && pad[0].hasWindowFocus()) break;
                 SystemClock.sleep(100);
@@ -294,16 +306,37 @@ public class PadMacroPressTest {
                     + "：转屏还没落定，注入进去的手指会被窗口管理器丢掉，"
                     + "这时按不出连招说明不了任何事", pad[0].hasWindowFocus());
             scene = "画布 " + pad[0].getWidth() + "x" + pad[0].getHeight() + " " + where[0]
-                    + " 焦点=" + pad[0].hasWindowFocus() + " 可见=" + pad[0].isShown();
+                    + " 焦点=" + pad[0].hasWindowFocus() + " 可见=" + pad[0].isShown()
+                    + " 画布内 L1@" + (local[0] == null ? "无" : local[0][0] + "," + local[0][1])
+                    + " 面键@" + (local[1] == null ? "无" : local[1][0] + "," + local[1][1]);
             /* 手指到底有没有落到画布上，是这一条最先要排除的：
                挂一层只听不收的监听（返回 false），画布自己的处理照旧跑 */
             final List<String> touches = java.util.Collections.synchronizedList(new ArrayList<String>());
             inst.runOnMainSync(() -> pad[0].setOnTouchListener((v, e) -> {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    lastDown = new int[]{Math.round(e.getX()), Math.round(e.getY())};
+                }
                 if (touches.size() < 8) {
-                    touches.add(e.getActionMasked() + "@" + Math.round(e.getX()) + "," + Math.round(e.getY()));
+                    touches.add("a" + e.getActionMasked()
+                            + " n" + e.getPointerCount()
+                            + " @" + Math.round(e.getX()) + "," + Math.round(e.getY())
+                            + " raw@" + Math.round(e.getRawX()) + "," + Math.round(e.getRawY()));
                 }
                 return false;
             }));
+            /* 量得准不等于按得准：转屏动画还没走完时，窗口拿旧的方向把事件挪到别处，
+               手指落在摇杆上、画布里只剩一个斜向，看起来和「连招不发」一模一样。
+               所以先拿一颗键试投一次，看它是不是真落在这颗键的中心；不对就等下一帧再试。 */
+            boolean landed = false;
+            for (int round = 0; round < 12 && !landed; round++) {
+                landed = tapLandsOn(pad[0], hold);
+                if (!landed) SystemClock.sleep(250);
+            }
+            assertTrue("投进去的手指落不到 L1 上（画布内 L1@" + local[0][0] + "," + local[0][1]
+                    + "，最近一次落在 " + java.util.Arrays.toString(lastDown)
+                    + "）：窗口还在用旧的方向接手指，这一下按不出连招说明不了任何事", landed);
+            /* 校准这一下把 L1 按过好几次，先把它的按下/抬起都收干净，再重读一次位置 */
+            relocalise(pad[0], hold, tap, local, spots);
             drainQuiet();
             twoFingers(spots[0], spots[1]);
             lastWhy = lastWhy + " 画布收到：" + touches;
@@ -311,6 +344,43 @@ public class PadMacroPressTest {
             sc.close();
             return got;
         }
+    }
+
+    /** 最近一次投递到画布上的 ACTION_DOWN，画布内坐标；没收到就是 null */
+    private int[] lastDown;
+
+    /** 试投一下：单指点在 {@code bit} 的中心，看画布收到的 DOWN 是不是就落在那个中心上。 */
+    private boolean tapLandsOn(PadView pad, int bit) {
+        final int[][] local = new int[1][];
+        final int[][] screen = new int[1][];
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            local[0] = pad.centreOf(bit);
+            screen[0] = onScreen(pad, local[0]);
+        });
+        if (screen[0] == null || local[0] == null) return false;
+        lastDown = null;
+        Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+        long t = SystemClock.uptimeMillis();
+        inst.getUiAutomation().injectInputEvent(
+                event(t, t, MotionEvent.ACTION_DOWN, new int[][]{screen[0]}, 0), true);
+        SystemClock.sleep(40);
+        t = SystemClock.uptimeMillis();
+        inst.getUiAutomation().injectInputEvent(
+                event(t, t, MotionEvent.ACTION_UP, new int[][]{screen[0]}, 0), true);
+        SystemClock.sleep(120);
+        return lastDown != null
+                && Math.abs(lastDown[0] - local[0][0]) <= 12
+                && Math.abs(lastDown[1] - local[0][1]) <= 12;
+    }
+
+    /** 画布挪过以后，两颗键的屏幕位置要重新读一遍，免得拿旧坐标去按。 */
+    private void relocalise(PadView pad, int hold, int tap, int[][] local, int[][] spots) {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            local[0] = pad.centreOf(hold);
+            local[1] = pad.centreOf(tap);
+            spots[0] = onScreen(pad, local[0]);
+            spots[1] = onScreen(pad, local[1]);
+        });
     }
 
     private static PadView padOf(VirtualPadActivity a) {
