@@ -55,9 +55,6 @@ adb install -r DSiPad.apk               # phone
 
 Then turn on the DSiPad accessibility service, scan for the iPad and tap it, and connect the pad.
 
-ColorOS refuses the first `adb install` with `Failure [-99]`. Copy the APK to the phone and open it
-from the file manager. Upgrades over `adb` work once the app is installed.
-
 ## 5 Development
 
 You need JDK 17+, the Android SDK, and `uv` for the Python side. Machine paths and device addresses go
