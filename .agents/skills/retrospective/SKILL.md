@@ -61,7 +61,21 @@ One row per finding:
 - Shared skills live in `.agents/skills/`. A skill that only makes sense on one machine is named
   `local-<purpose>`; `.gitignore` keeps it out of git.
 
-## 4. Reply format
+## 4. Skill upkeep
+
+Skills rot: rules go stale when code or tests change, two skills grow the same rule, and a skill
+nobody triggers just adds context. Every retrospective audits `.agents/skills/`:
+
+- Before adding a skill, check whether an existing skill owns the rule; edit the owner instead.
+  One rule lives in one skill.
+- Delete or merge a skill when its rule is now enforced by a test or code, when it duplicates
+  another skill, when it contradicts `AGENTS.md` or the code, or when it has no realistic trigger.
+  Update references in other skills when deleting or renaming.
+- Move machine-only facts out of shared skills into `local-<purpose>`; delete local skills that
+  describe a machine or workflow no longer used.
+- Record the audit result in one line: kept / merged / deleted, with the reason.
+
+## 5. Reply format
 
 Short, conclusion first:
 

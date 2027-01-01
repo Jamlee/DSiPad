@@ -23,6 +23,6 @@ History is one line: rebase or reset, never `git merge main` into a task branch.
    - `git log --oneline --graph --decorate -6` shows a single line.
 5. **Sync the branch.** `git push --force-with-lease origin <branch>` for a rewritten or rebuilt
    branch; never plain `--force`, never push `main`. Skip local hooks with `--no-verify` only when
-   the branch changes no code (see `design-principles`).
+   the branch changes no code (see `submit-pr`).
 6. **Report.** State the resulting commit, the refs (`HEAD`, `main`, `origin/<branch>`) and that the
    tree is clean. Code changes need the gate run on the final commit; docs and skills do not.
