@@ -665,6 +665,11 @@ if level != "pre-release" or not skip_build:
     head("静态检查")
     run("跨端一致性（生成物 / 主题 / 主题图 / 版本号）",
         lambda: suite("test_contract.py"))
+    # The documents state numbers the code owns - the listening ports, the instrumented case count,
+    # the .deb package type. Read the truth out of the code and assert the prose against it, so a
+    # change on one side without the other is red here instead of stale in a reader's hands.
+    run("文档与代码一致（端口 / 用例数 / 包类型）",
+        lambda: suite("test_docs.py"))
 
 # 2) 编译 + 单元 + 自动化测试（JUnit 5，Gradle 的 JVM 测试任务）
 if not skip_build:

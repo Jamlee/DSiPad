@@ -1,0 +1,103 @@
+# The documents state numbers that the code owns: the listening ports, how many instrumented cases
+# exist, and the package type of the .deb. These three cases read the truth out of the code and assert
+# the prose against it, so a change in one without the other is red instead of silently stale.
+
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+pytestmark = [
+    pytest.mark.small,
+    pytest.mark.parent_suite("契约 · 跨端一致性（small）"),
+    pytest.mark.epic("文档与代码一致"),
+    pytest.mark.feature("文档与代码一致"),
+    pytest.mark.suite("文档与代码一致"),
+]
+
+PLAN = ROOT / "TEST-PLAN.zh-CN.md"
+AGENTS = ROOT / "AGENTS.md"
+PROTOCOL = ROOT / "protocol.json"
+APP_TEST = ROOT / "android" / "app" / "appTest" / "java" / "com" / "jamlee" / "ds4ipad" / "ui"
+BUILD_DEB = ROOT / "scripts" / "build_deb.py"
+DEBIAN = ROOT / "scripts" / "DEBIAN"
+
+
+def ports_in_protocol():
+    """Every port the two ends actually use, as `protocol.json` declares them."""
+    body = json.loads(PROTOCOL.read_text(encoding="utf-8"))
+    return {int(spec["value"]) for spec in body["ports"].values()}
+
+
+def ports_in_plan():
+    """The numbers in the section 1.1 table, which is the only place the ports are listed."""
+    text = PLAN.read_text(encoding="utf-8")
+    section = text.split("### 1.1", 1)[1].split("###", 1)[0]
+    return {int(n) for n in re.findall(r"^\|\s*(\d{3,5})\s*\|", section, re.M)}
+
+
+def instrumented_cases():
+    """How many `@Test` methods the instrumented sources declare."""
+    return sum(len(re.findall(r"^\s*@Test\b", p.read_text(encoding="utf-8"), re.M))
+               for p in APP_TEST.glob("*.java"))
+
+
+def deb_arch():
+    """The package type the packaging script builds, read from the script and its control template."""
+    script = re.search(r'^ARCH\s*=\s*"([^"]+)"', BUILD_DEB.read_text(encoding="utf-8"), re.M)
+    control = re.search(r"^Architecture:\s*(\S+)", (DEBIAN / "control").read_text(encoding="utf-8"), re.M)
+    assert script and control, "读不到 .deb 的包类型：scripts/build_deb.py 的 ARCH，或 scripts/DEBIAN/control"
+    return script.group(1), control.group(1)
+
+
+@pytest.mark.title("文档列的端口就是 protocol.json 里的那四个")
+@pytest.mark.description(
+    "真值取自 `protocol.json` 的 ports。期望：`TEST-PLAN.zh-CN.md` 1.1 表格里列出的端口集合与它完全相同，"
+    "不多不少——多一个是不存在监听的口，少一个是文档漏了口。"
+    "失败会怎样：照着文档排查连通性的人会去查一个没人 bind 的端口，或者漏掉真正在听的那个。")
+def test_plan_lists_the_protocol_ports():
+    assert ports_in_plan() == ports_in_protocol(), (
+        "只在文档：%s；只在 protocol.json：%s"
+        % (sorted(ports_in_plan() - ports_in_protocol()),
+           sorted(ports_in_protocol() - ports_in_plan())))
+
+
+@pytest.mark.title("文档写的界面用例数就是 @Test 的条数")
+@pytest.mark.description(
+    "真值取自 `android/app/appTest/**` 里 `@Test` 的个数。期望：`AGENTS.md` 的分层表与 "
+    "`TEST-PLAN.zh-CN.md` 的设备档表写的是同一个数字，且等于真值。"
+    "失败会怎样：删掉或新增一条界面用例，文档继续说旧数字，读报告的人以为跑全了。")
+def test_docs_name_the_real_case_count():
+    count = instrumented_cases()
+    agents = re.search(r"(\d+) instrumented cases", AGENTS.read_text(encoding="utf-8"))
+    plan = re.search(r"手机界面 (\d+) 条（instrumented）", PLAN.read_text(encoding="utf-8"))
+    assert agents and plan, "文档里找不到用例数的说法（AGENTS.md 的 `N instrumented cases`，TEST-PLAN 的 `手机界面 N 条`）"
+    assert (int(agents.group(1)), int(plan.group(1))) == (count, count), (
+        "AGENTS.md 写 %s、TEST-PLAN 写 %s、代码里有 %d 条"
+        % (agents.group(1), plan.group(1), count))
+
+
+@pytest.mark.title(".deb 的包类型在脚本、control 与文档三处一致")
+@pytest.mark.description(
+    "真值取自 `scripts/build_deb.py` 的 `ARCH`。期望：`scripts/DEBIAN/control` 的 `Architecture` 与它相同，"
+    "文档里 `dsipad_<version>_<arch>.deb` 的写法也用同一个值。"
+    "失败会怎样：包名或 control 里换了包类型，用户照着文档敲 `dpkg -i` 找不到文件，或者装到一台认不出它的设备上。")
+def test_deb_package_type_matches_the_docs():
+    arch, control_arch = deb_arch()
+    assert control_arch == arch, "build_deb.py 的 ARCH 是 %s，control 的 Architecture 是 %s" % (arch, control_arch)
+    stale = []
+    for doc in (ROOT / "README.md", ROOT / "README.zh-CN.md", ROOT / "AGENTS.md",
+                ROOT / "docs" / "INSTALL.md", ROOT / "docs" / "INSTALL.zh-CN.md",
+                ROOT / "docs" / "build.md"):
+        for line in doc.read_text(encoding="utf-8").splitlines():
+            for name in re.findall(r"dsipad_[\w.<>]+_([\w-]+)\.deb", line):
+                if name != arch:
+                    stale.append("%s: %s" % (doc.name, line.strip()))
+    assert stale == [], ".deb 的包类型写成了别的：%s" % "；".join(stale)
