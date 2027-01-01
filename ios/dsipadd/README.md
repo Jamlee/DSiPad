@@ -8,7 +8,7 @@ It binds `9000` and receives packets from the phone. Each data packet goes to th
 target is alive: raw to `127.0.0.1:9003` (`rdmfi`, RetroArch) and `127.0.0.1:9004` (`rdmfi`, PPSSPP), and
 with an `@<source ip>#` prefix to `127.0.0.1:9009` (the DsiPad UI).
 
-A port counts as alive for three seconds after the last `UP <port>` heartbeat that names it, so a closed
+A port counts as alive for five seconds after the last `UP <port>` heartbeat that names it, so a closed
 game stops receiving packets instead of collecting them.
 
 Seven kinds are forwarded: `DS4P `, `NAME `, `ID `, `MOVED `, `FORGET `, `GONE ` and `MTRIG `.

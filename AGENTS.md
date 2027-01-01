@@ -68,7 +68,7 @@ cannot do it, fix the script.
 |---|---|
 | `pre-commit` | ~35 s warm, ~60 s from cold |
 | `pre-push` | ~7 min |
-| `pre-release` | ~5 min |
+| `pre-release` | ~7 min |
 | `device` | ~25 min |
 
 `fast`, `push` and `release` are the old names and still work. `real` is `device`.
@@ -83,11 +83,12 @@ written on the console.
   writes `pytest-manual.jsonl`, which `merge()` skips and names on the console.
 - `require_env()` runs before the first case and exits 2 with no results when a dependency is missing.
   `pre-commit` wants python, Gradle/JDK, the SDK and clang, because the loopback suite compiles
-  `fakeipad` for Windows. `pre-push` adds the AVD named by `ANDROID_SERIAL`, and never a physical
-  phone. `pre-release` adds the Mac with Xcode and the four `DSIPAD_*` signing variables;
-  `--skip-archive` drops the signing demand. `device` wants the phone and the iPad, and compiles
-  nothing.
-- No Mac is the one exemption: `pre-push` names the two iPad sections as skipped and runs the rest.
+  `fakeipad` for Windows. `pre-push` adds the AVD named by `ANDROID_SERIAL` (else `EMULATOR_SERIAL`
+  in `.env`), never a physical phone, and a Mac with Xcode. `pre-release` adds the four `DSIPAD_*`
+  signing variables; `--skip-archive` drops the signing demand. `device` wants the phone, the iPad,
+  Gradle and the SDK, because the `ui` section builds both debug APKs itself, and no AVD.
+- A Mac is not an optional dependency: missing one is the same exit 2 as a missing AVD, at `pre-push`
+  and at `pre-release`. `--skip-ipad-ui` drops the two iPad sections and the Mac with them.
 - **One artefact.** `out/DSiPad.apk` is the package this level is about. `pre-release` stages
   `app-release.apk` there, judges that file and archives it. Every other level stages
   `app-debug.apk`. Nothing is copied into `dist/` by hand.
@@ -224,8 +225,9 @@ xcodebuild test -project ios/DsiPad.xcodeproj -scheme DsiPad \
   data and airplane mode off. A scenario that needs the network carries `pytest.mark.real`.
 - A fresh AVD needs `persist.sys.locale` `zh-CN`. A red pixel case on an AVD is not a product defect.
   Mapping, combo and packet cases assert on `page.json` and `vpad.json`, so they are trustworthy.
-- The device UI suite runs on one phone: OPPO R17 Pro, `PBDM00`, ColorOS V7.1 (Android 10). Its
-  installer taps that ROM's screens, so another model exits 2 instead of guessing.
+- The device UI suite runs on this handset: OPPO R17 Pro, `PBDM00`, ColorOS V7.1 (Android 10).
+  Nothing is tapped to install it, so another model, or an AVD that was named, is driven the same
+  way; the pixel cases are the ones that assert on this screen.
 - `test\preflight.py` reads the phone on `adb` and the iPad's heartbeat, and `require_env()` runs it
   for `pre-release`. *Auto-Lock* is the one setting no probe can read.
 - `android/simpad/` drives four real `/dev/uinput` pads. Run `python test\uipad.py prep` once per boot,
