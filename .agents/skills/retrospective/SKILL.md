@@ -53,6 +53,11 @@ One row per finding:
   the smallest skill, compare old and new on the same task when practical, revert if nothing changes.
 - **`ACCEPTED`** only when neither can hold it. State the risk, the trigger that reopens it, and the
   owner.
+- **Resolve every recorded mistake in the same pass.** A finding is not closed by writing it down, and
+  a guard is not fixed by widening it to accept the bad state. Revert the offending change, fix the
+  files, and keep the guard strict. When another commit or thread reintroduces an error the owner
+  already rejected, restore the owner's decision and add or tighten the code guard instead of
+  adapting the rule to the regression.
 - Do not add a prose retrospective to project docs. Documents hold facts and rules, not how they were
   found; only the rule goes into the repo.
 - Never relax a case, widen a timeout, or retry red into green to get past a finding. Fix the machine
