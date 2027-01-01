@@ -98,19 +98,19 @@ L1–L4 是本文的规模分组，不是报告里的字段。报告按工具链
 | 档 | 跑什么 | 耗时 |
 |---|---|---|
 | `--level pre-commit` | L1 的 JVM 与契约部分 + L2。iPad 纯 C 要 Mac 的 clang，不在这档 | 约 40–60 s |
-| `--level pre-push` | 加 APK 构建、androidTest 编译、iPad 纯 C 逻辑（Mac 上编）、手机侧行为（映射与连招、热插拔，在 AVD 上）、iPad 界面 XCUITest（Mac 的模拟器）。不接真机；没有 macOS 时后两段点名略过 | 约 7 min |
-| `--level pre-release` | 加 AVD 上的实体手柄热插拔与发行包上机、iPad 界面 XCUITest（有 macOS 时）、产物校验（APK 与 `.deb`）、归档。不碰真机 | 约 5 min（无 macOS 时） |
+| `--level pre-push` | 加 APK 构建、androidTest 编译、iPad 纯 C 逻辑（Mac 上编）、手机侧行为（映射与连招、热插拔，在 AVD 上）、iPad 界面 XCUITest（Mac 的模拟器）。不接真机；要一台 Mac，够不到就整档 `exit 2` | 约 7 min |
+| `--level pre-release` | 同 `pre-push` 的全套，再加 AVD 上的实体手柄热插拔与发行包上机、产物校验（APK 与 `.deb`）、归档。不碰真机 | 约 7 min |
 | `--level device` | 真机 6 条、手机界面 36 条（手机）、iPad 单机与跨端场景；设备空出来才跑 | 约 25 min |
 
 五条规矩：
 
 - 开跑前先查依赖（`require_env()`）。`pre-commit` 要 python + Gradle/JDK + SDK + clang，因为环回
-  套件要把 `fakeipad` 编成 Windows 程序；`pre-push` 再加 AVD（`ANDROID_SERIAL` 指到实验室的
-  `Android10`，不接真机，本机模拟器不算）；`pre-release` 再加 Mac 上的 Xcode 与四个签名变量；
-  `device` 要真手机与真 iPad。缺一样就 `exit 2`，一条用例都不跑，也不写结果。要少跑某一段，用
-  `--skip-build` / `--skip-ipad-ui` / `--skip-archive` 明说，那几段不进清单。真机不靠旗标，它自成一
-  档。没有 macOS 是唯一不 `exit 2` 的缺项：iPad 纯逻辑与 XCUITest 两段点名略过，其余照跑，`unit`
-  的下限只算 JVM 那批。发版时先跑 `pre-release` 出包，人点名再跑 `device`。
+  套件要把 `fakeipad` 编成 Windows 程序；`pre-push` 再加 AVD（`ANDROID_SERIAL`，没设时用 `.env` 的
+  `EMULATOR_SERIAL`，指到实验室的 `Android10`，不接真机，本机模拟器不算）与一台装着 Xcode 的 Mac；
+  `pre-release` 再加四个签名变量；`device` 要真手机、真 iPad、Gradle 与 SDK，因为手机界面那一段自己
+  编两个 debug APK。缺一样就 `exit 2`，一条用例都不跑，也不写结果。要少跑某一段，用
+  `--skip-build` / `--skip-ipad-ui` / `--skip-archive` 明说，那几段不进清单；`--skip-ipad-ui` 同时把
+  Mac 从依赖里去掉。真机不靠旗标，它自成一档。发版时先跑 `pre-release` 出包，人点名再跑 `device`。
 - 同一时间只跑一个门禁。抢 `out/gate.lock`，抢不到就报占用者 pid 并 `exit 3`，不排队也不覆盖。
 - 每个套件有等待上限（一般 180 s，BDD 600 s）。超时杀掉并记失败，写明「N 秒没有返回」，不挂住
   整轮。
