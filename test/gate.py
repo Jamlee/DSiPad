@@ -209,6 +209,13 @@ def sh(cmd, cwd=None):
                                             r.returncode))
 
 
+def no_daemon():
+    """The Gradle daemon flag, or nothing. One definition, in `device_ui`, because the build there
+    and the build here are the same build."""
+    import device_ui
+    return device_ui.no_daemon()
+
+
 def gradle(*tasks):
     """Run Gradle tasks with the JDK that Gradle actually needs (17+), not whatever JAVA_HOME says."""
     import device_ui
@@ -219,7 +226,7 @@ def gradle(*tasks):
     env["JAVA_HOME"] = jh
     env.setdefault("ANDROID_HOME", str(device_ui.sdk_dir() or ""))
     env.setdefault("ANDROID_SDK_ROOT", env["ANDROID_HOME"])
-    r = subprocess.run([g, "--no-daemon", "-q"] + list(tasks),
+    r = subprocess.run([g] + no_daemon() + ["-q"] + list(tasks),
                        cwd=str(ROOT / "android"), env=env)
     if r.returncode != 0:
         raise RuntimeError("gradle %s exited with %d" % (" ".join(tasks), r.returncode))
@@ -429,6 +436,40 @@ def suite(*target, env=None, timeout=SUITE_TIMEOUT, case_timeout=CASE_TIMEOUT):
     except subprocess.TimeoutExpired:
         raise RuntimeError("%s：%d 秒没有返回，已杀掉。设备掉线、子进程卡住或屏幕没醒，"
                            "不是用例在算。" % (" ".join(target), timeout))
+    out = (r.stdout or "") + (r.stderr or "")
+    tail = out.strip().splitlines()[-40:]
+    if r.returncode != 0:
+        print("\n".join("          " + l for l in tail))
+        raise RuntimeError("\n".join(tail[-12:]) or "pytest failed")
+    skipped = sum(int(m.group(1)) for m in re.finditer(r"(\d+) skipped", out))
+    print("          " + "  ".join(l for l in out.strip().splitlines() if " passed" in l
+                                   or " skipped" in l or " failed" in l)[:200])
+    if skipped:
+        why = [l for l in out.splitlines() if l.startswith("SKIPPED")]
+        print("\n".join("          " + l for l in why[:12]))
+        raise RuntimeError("%s：%d 条用例被跳过。用例跳过了等于没跑："
+                           "要么让 require_env() 拒掉这一轮，要么让它真跑" % (level, skipped))
+
+
+def suites(*target, env=None, timeout=SUITE_TIMEOUT, case_timeout=CASE_TIMEOUT):
+    """Several suites in one pytest process, for the ones that need nothing but this machine.
+
+    A pytest start costs ~1.2 s before the first assertion: pytest itself, pytest-bdd's gherkin
+    parser and pytest-timeout all import first. Ten of those is twelve seconds spent on nothing,
+    which is real money when the suite is meant to run every turn. The cases are unchanged and each
+    still writes its own row, so the layers and the floors read the same.
+    """
+    need_pytest()
+    run_env = dict(os.environ)
+    run_env.update(env or {})
+    try:
+        r = subprocess.run([PY, "-X", "utf8", "-m", "pytest", "-q", "--no-header", "-rs",
+                            "--timeout", str(case_timeout), "--timeout-method", "thread",
+                            "--rootdir", str(ROOT / "test")] + list(target),
+                           cwd=str(ROOT / "test"), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", env=run_env, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("%s：%d 秒没有返回，已杀掉" % (" ".join(target), timeout))
     out = (r.stdout or "") + (r.stderr or "")
     tail = out.strip().splitlines()[-40:]
     if r.returncode != 0:
@@ -711,47 +752,20 @@ if not skip_build:
         run("iPad 纯逻辑（small）：下标 / 探针字段 / 语言 / 收件人",
             lambda: suite("test_ipad_small.py"))
 
-    # The iPad's tap hook answers instead of failing when it cannot find a control. Twenty-six UI
-    # cases ride on it, so "found: 0" has to be a red, not a report to look at later. Pure Python,
-    # no device: this is the cheapest place to keep that promise honest.
-    run("自点口子（small）：找不到控件 / 被盖住 / 没处理函数都要红",
-        lambda: suite("test_hook.py"))
-    # JUnit XML is what CI and editors read. Its whole value is that "did not run" and "ran and
-    # failed" stay two different things, so the writer gets cases of its own.
-    run("报告（small）：JUnit XML 里失败 / 跳过 / 没执行要分得开",
-        lambda: suite("test_junit_xml.py"))
-    # The bench-side adb-text parsers turn shell output into device dicts; synthetic samples keep
-    # their defensive branches honest without a handset attached.
-    run("台架解析（small）：getevent / dumpsys 文本解析与空输入兜底",
-        lambda: suite("test_pads_parse.py"))
-    # The machine-local `.env` reader strips quotes, tolerates `export` and keeps the shell's value
-    # over the file's; synthetic text keeps those rules honest without the gitignored file present.
-    run("本机配置（small）：扁平键 / 去引号 / export 前缀 / 空输入兜底",
-        lambda: suite("test_localenv.py"))
-    # The .deb ar parser reads member names and bodies without dpkg; a hand-built blob keeps the
-    # header offsets, slash stripping and odd-size padding honest offline.
-    run("包解析（small）：deb ar 成员偏移 / 去斜杠 / 奇数填充 / 坏头报错",
-        lambda: suite("test_deb_ar.py"))
-    # Build-tool resolution: cmdline batch wrapping, executable extension order, and the
-    # numeric build-tools pick are pure and run on a temp dir without a real SDK or APK.
-    run("构建工具（small）：批处理包装 / 后缀解析顺序 / 版本号取新",
-        lambda: suite("test_apk_tools.py"))
-    # The Mac ssh chatter filter strips interactive-auth prompts from failure reasons;
-    # the regex is pure, so it runs offline without a Mac attached.
-    run("Mac 连接（small）：ssh 登录 chatter 过滤与空输入兜底",
-        lambda: suite("test_machost.py"))
-    # The standalone CLI and the bench each carry a getevent parser; this keeps their
-    # keys/axes extraction from drifting apart on a synthetic sample.
-    run("解析器一致性（small）：两份 getevent 解析器 keys/axes 对齐",
-        lambda: suite("test_parser_drift.py"))
-    # Escape rules for the Java / C string literals the generators emit; a broken escape
-    # would otherwise only surface in javac / clang. Guarded here offline.
-    run("生成物转义（small）：Java/C 串转义规则",
-        lambda: suite("test_gen_helpers.py"))
-    # Node-id normalization drives dedupe and report rows; a wrong split would merge or
-    # duplicate cases. Guarded here offline.
-    run("用例编号（small）：nodeid 归一与去目录前缀",
-        lambda: suite("test_testresults.py"))
+    # Ten small suites that need nothing but this machine, in one pytest process: the interpreter
+    # start costs more than the cases do (see `suites`). What they hold down, in order:
+    # the iPad's tap hook answers instead of failing when it cannot find a control (26 UI cases ride
+    # on it); JUnit XML keeps "did not run" and "ran and failed" two different things; the bench-side
+    # adb-text parsers; the `.env` reader's quotes, `export` prefix and empty input; the .deb ar
+    # member offsets and odd-size padding; build-tool resolution; the Mac ssh chatter filter; the two
+    # getevent parsers staying in step; the Java/C string escapes the generators emit; node-id
+    # normalization, which drives dedupe and report rows.
+    run("离线小套（10 个套件，一次进程）：自点口子 / 报告 / 台架解析 / 本机配置 / 包解析 / "
+        "构建工具 / Mac 连接 / 解析器一致 / 生成物转义 / 用例编号",
+        lambda: suites("test_hook.py", "test_junit_xml.py", "test_pads_parse.py",
+                       "test_localenv.py", "test_deb_ar.py", "test_apk_tools.py",
+                       "test_machost.py", "test_parser_drift.py", "test_gen_helpers.py",
+                       "test_testresults.py"))
     # The daemon's front door, on loopback: no iPad, no LAN, no jailbreak. ios/test/fakeipad.c
     # compiles the same ios/daddlogic.h the device runs, so this asserts product code.
     run("环回与弱网（medium）：白名单 / 扫描应答 / 镜像来源 / 端口被占 / 进程挂起 / 两路并发 / 丢包乱序重复",
