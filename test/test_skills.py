@@ -60,7 +60,15 @@ def _frontmatter_mismatches():
 
 
 def _shared_skill_files():
-    return [d / "SKILL.md" for d in _dirs() if not d.name.startswith("local-") and (d / "SKILL.md").is_file()]
+    """Every tracked file of a skill that ships with the repo, not just its `SKILL.md`.
+
+    A skill may carry a script, and a script is where a machine path would actually appear — a
+    lock directory, a serial, a drive letter. Scanning the entry document alone would leave the one
+    file that runs unchecked, so the rule covers the whole folder.
+    """
+    return [p for d in _dirs() if not d.name.startswith("local-")
+            for p in sorted(d.rglob("*"))
+            if p.is_file() and "__pycache__" not in p.parts and not p.name.startswith(".")]
 
 
 def _machine_value_hits(text):
@@ -97,7 +105,8 @@ def test_skill_frontmatter_matches_its_folder():
 
 @pytest.mark.title("共享技能里没有本机路径和私有地址")
 @pytest.mark.description(
-    "前提：目录名不以 `local-` 开头的技能会进仓库。期望：这些 `SKILL.md` 不含盘符路径或局域网地址。"
+    "前提：目录名不以 `local-` 开头的技能会进仓库。期望：这些技能目录下的每个文件（含 `scripts/` 里的脚本，"
+    "不只是 `SKILL.md`）都不含盘符路径或局域网地址。"
     "失败会怎样：机器路径或内网地址被推上公开仓库，机器信息泄露。")
 def test_shared_skills_carry_no_machine_values():
     files = _shared_skill_files()
