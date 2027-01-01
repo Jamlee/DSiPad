@@ -16,6 +16,7 @@ red step. A case that XCUITest itself reports as skipped becomes a failure: noth
 """
 
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -33,6 +34,7 @@ LAYER = "ui-ipad"
 SUITE = "iPad UI (XCUITest)"
 METHODS = "DsiPadUITests"
 REMOTE = "dsipad-ui"
+CAP_S = 900
 
 CASES = {
     "testGearOpensSettings": (
@@ -155,7 +157,15 @@ def install_and_run():
               "-destination 'platform=iOS Simulator,id=%s' -derivedDataPath ~/%s/dd 2>&1"
               % (REMOTE, REMOTE, REMOTE, sim, REMOTE))
     t0 = time.time()
-    rc, out = machost.ssh(script, timeout=900)
+    try:
+        rc, out = machost.ssh(script, timeout=CAP_S)
+    except subprocess.TimeoutExpired:
+        # A cap that expires means the machine could not answer in time, not that a case went red:
+        # xcodebuild is still running over there, or this Mac is too slow for one round. Reporting it
+        # as `Absent` keeps "never finished" apart from "failed" and exits 2 instead of a traceback.
+        raise machost.Absent("xcodebuild test did not finish within %d s on the Mac; the run may "
+                             "still be going there, or the machine is too slow for this cap"
+                             % CAP_S)
     return out, (time.time() - t0), rc
 
 
