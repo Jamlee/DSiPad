@@ -38,9 +38,30 @@ Prefer, in order:
 - A missing environment is exit 2 with a reason. Never `pytest.skip`, never retry red into green.
 - Scratch files stay out of the repo; use a temp directory on the machine.
 
+## Talking to the owner
+
+- Reply in the owner's language and lead with the result. Explain an unfamiliar term on first use.
+  When the owner says "没看懂" or "太复杂", stop and restate in plain words with one concrete next
+  step. Do not paste raw logs, long option matrices, or unrequested decision lists.
+- Build only what was asked. Do not add user-visible features or redesign existing screens and
+  interactions unless requested; when a redesign is requested, keep the current flow and say what
+  changed.
+- When asked to fix an open PR, edit that PR's branch/worktree and push there; do not leave the fix
+  only in the main checkout.
+
+## PRs and tests
+
+- A PR that changes no code (docs, skills, Markdown, `.gitignore` only) runs no local tests. Commit
+  and push with the hooks skipped (`git commit --no-verify`, `git push --no-verify`), and say in the
+  PR body that local tests were skipped because nothing executable changed. CI still runs.
+- A PR that changes code (`android/`, `ios/`, `test/`, `scripts/`, `tools/`, `site/`) runs
+  `python test\gate.py --level pre-commit` before commit, and the matching gate before push.
+- A skill's own tests live in `test/test_skills.py`; editing a skill needs no test run unless that
+  test file or another code file changes.
+
 ## Never happens
 
-- Commit, push, tag, release or upload without the owner's explicit go-ahead.
+- Commit, push, tag, release, deploy a site or upload without the owner's explicit go-ahead.
 - Write to the iPad system outside the app directory, the two dylibs, the daemon directory and one
   temp directory; touch another tweak or restart SpringBoard without asking.
 - Hand-edit a generated file (`core/Proto.java`, `ios/proto.h`, `ios/devices.h`, theme art). Edit the

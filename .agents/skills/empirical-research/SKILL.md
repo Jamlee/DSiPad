@@ -31,6 +31,9 @@ If the idea only changes a pure decision, prove it at step 2 and do not touch a 
   `PadBus.TRACE`, HUD, probe files, `ok N/M`, gate timing, `merged.json`.
 - Check that the number measures the cost you think it does: the HUD times the link, not the send
   bus; the frame bitmap does not carry L1/R1. A proxy that cannot move is not evidence.
+- Name the scope before quoting a number: `df /` on macOS is the sealed system volume, not
+  `/System/Volumes/Data`; a preallocated file length is not copied bytes. Say what was measured and
+  do not widen it to the whole machine or run.
 - Compare before and after under the same conditions: same machine, warm Gradle daemon, repeated
   runs. Report the range, not one lucky run.
 - A latency or throughput claim needs a measured baseline first; "looks faster" is not a result.

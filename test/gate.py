@@ -767,12 +767,12 @@ if not skip_build:
     # member offsets and odd-size padding; build-tool resolution; the Mac ssh chatter filter; the two
     # getevent parsers staying in step; the Java/C string escapes the generators emit; node-id
     # normalization, which drives dedupe and report rows.
-    run("离线小套（10 个套件，一次进程）：自点口子 / 报告 / 台架解析 / 本机配置 / 包解析 / "
-        "构建工具 / Mac 连接 / 解析器一致 / 生成物转义 / 用例编号",
+    run("离线小套（11 个套件，一次进程）：自点口子 / 报告 / 台架解析 / 本机配置 / 包解析 / "
+        "构建工具 / Mac 连接 / 解析器一致 / 生成物转义 / 用例编号 / 技能",
         lambda: suites("test_hook.py", "test_junit_xml.py", "test_pads_parse.py",
                        "test_localenv.py", "test_deb_ar.py", "test_apk_tools.py",
                        "test_machost.py", "test_parser_drift.py", "test_gen_helpers.py",
-                       "test_testresults.py"))
+                       "test_testresults.py", "test_skills.py"))
     # The daemon's front door, on loopback: no iPad, no LAN, no jailbreak. ios/test/fakeipad.c
     # compiles the same ios/daddlogic.h the device runs, so this asserts product code.
     run("环回与弱网（medium）：白名单 / 扫描应答 / 镜像来源 / 端口被占 / 进程挂起 / 两路并发 / 丢包乱序重复",
