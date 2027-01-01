@@ -139,6 +139,23 @@ def test_changelog_has_no_cjk():
     assert found == [], "CHANGELOG.md 里还有中文：\n" + "\n".join(found)
 
 
+ENGLISH_DOCS = tuple(p for p in sorted((ROOT / "docs").glob("*.md"))
+                     if not p.name.endswith(".zh-CN.md"))
+
+
+@pytest.mark.title("英文文档（docs/*.md，中文版除外）不夹中文界面词")
+@pytest.mark.description(
+    "真值取自 `docs/*.md` 中文件名不以 `.zh-CN.md` 结尾的英文文档。期望：全文不含 CJK 字符——"
+    "界面按钮用应用里已有的英文文案写进反引号，或像 bench 窗口那样用英文单词描述，不在英文文档里夹"
+    "「换槽」「选右」这类中文界面词。失败会怎样：英文读者在功能说明里遇到没翻译的中文按钮，和代码/界面"
+    "对不上；`AGENTS.md` 规定英文文档只用英语，这条用例把规则钉住。")
+def test_english_docs_have_no_cjk():
+    found = []
+    for doc in ENGLISH_DOCS:
+        found.extend("%s:%s" % (doc.name, hit) for hit in cjk_lines(doc.read_text(encoding="utf-8")))
+    assert found == [], "英文文档里还有中文：\n" + "\n".join(found)
+
+
 @pytest.mark.title("README 和安装文档不写测试机专用安装办法")
 @pytest.mark.description(
     "真值取自 `README.md`、`README.zh-CN.md`、`docs/INSTALL.md`、`docs/INSTALL.zh-CN.md` 四份用户文档。"
