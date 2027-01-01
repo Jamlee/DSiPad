@@ -215,7 +215,7 @@ def main():
 
     if "Unable to find a destination matching" in output:
         why = [l for l in output.splitlines() if "Unable to find a destination" in l][:1]
-        print("no such simulator: %s (mac.simulator in AGENTS.local.md)"
+        print("no such simulator: %s (MAC_SIMULATOR in `.env`)"
               % (why[0].strip() if why else "?"))
         return 2
 

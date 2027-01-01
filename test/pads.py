@@ -93,7 +93,7 @@ def _may_drive(serial):
 
     A local AVD is out, with no override: it shares a userdata image with the lab's Android10 and its
     status bar is a different thickness, so a green there would be read as a verdict about a machine
-    nobody chose. The rule lives in `AGENTS.local.md`.
+    nobody chose. The rule lives in `.env`.
     """
     return not _is_local_avd(serial)
 
@@ -110,7 +110,7 @@ def absent_reason():
     elif usable:
         serial = usable[0]
     elif emu:
-        return "%s 是本机 AVD，不进测试（AGENTS.local.md）：AVD 用实验室的 Android10" % emu[0]
+        return "%s 是本机 AVD，不进测试（`.env` 的规则）：AVD 用实验室的 Android10" % emu[0]
     else:
         return "adb 上没有运行中的模拟器（本工具要 root 与 /dev/uinput，零售机不适用）"
     caps = _run([adb(), "-s", serial, "shell", "ls -l /dev/uinput"])
@@ -159,7 +159,7 @@ class Lab:
         if usable:
             return usable[0]
         if emu:
-            raise Absent("%s 是本机 AVD，不进测试（AGENTS.local.md）：AVD 用实验室的 Android10"
+            raise Absent("%s 是本机 AVD，不进测试（`.env` 的规则）：AVD 用实验室的 Android10"
                          % emu[0])
         raise Absent("adb 上没有运行中的模拟器")
 

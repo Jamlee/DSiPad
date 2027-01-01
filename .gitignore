@@ -25,7 +25,11 @@ android/local.properties
 # release artifacts (generated)
 dist/
 
-# local-only agent notes: real addresses, passwords, drive letters, machine paths
+# machine-local values: real addresses, passwords, drive letters, machine paths.
+# `.env.example` lists the keys with empty values and is the copy that ships.
+.env
+.env.local
+# the file `.env` replaced; still on machines that have not migrated yet. Delete both lines with it.
 AGENTS.local.md
 
 # editor local config: machine paths such as the per-machine cmake source directory

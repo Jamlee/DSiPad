@@ -1,9 +1,12 @@
-"""Reach the Mac over ssh/scp, with the credentials from `AGENTS.local.md`.
+"""Reach the Mac over ssh/scp, with the credentials from `.env`.
 
-Two credential styles exist on purpose. `mac.key` means an OpenSSH key file and the system
-`ssh`/`scp` that can read it; `mac.password` keeps the old PuTTY path, because `plink` 0.85 cannot
+Two credential styles exist on purpose. `MAC_KEY` means an OpenSSH key file and the system
+`ssh`/`scp` that can read it; `MAC_PASSWORD` keeps the old PuTTY path, because `plink` 0.85 cannot
 read a modern OpenSSH key at all. Whichever is configured, a missing Mac raises `Absent` with the
 reason a reader can act on — never a hang, never a pass.
+
+`MAC` is this module's view of the `.env` keys, kept as one dict because `ipad_ui.py` reads
+`MAC["simulator"]` and every caller asks for a host, a port and a user by name.
 """
 
 import re
@@ -14,9 +17,16 @@ from pathlib import Path
 
 import localenv
 
-CFG = localenv.load()
-MAC = CFG.get("mac") or {}
-PLINK = Path(CFG.get("plink") or r"C:\Program Files\PuTTY\plink.exe")
+MAC = {
+    "host": localenv.get("MAC_HOST"),
+    "port": localenv.get("MAC_PORT", "22"),
+    "user": localenv.get("MAC_USER", "jamlee"),
+    "hostkey": localenv.get("MAC_HOSTKEY"),
+    "key": localenv.get("MAC_KEY"),
+    "password": localenv.get("MAC_PASSWORD"),
+    "simulator": localenv.get("MAC_SIMULATOR"),
+}
+PLINK = Path(localenv.get("PLINK", r"C:\Program Files\PuTTY\plink.exe"))
 PSCP = PLINK.with_name("pscp.exe")
 SSH = shutil.which("ssh") or r"C:\Windows\System32\OpenSSH\ssh.exe"
 SCP = shutil.which("scp") or r"C:\Windows\System32\OpenSSH\scp.exe"
@@ -27,7 +37,7 @@ class Absent(RuntimeError):
 
 
 def local():
-    """True when the suite already runs on the Mac — a macOS runner has no `mac.host`.
+    """True when the suite already runs on the Mac — a macOS runner has no `MAC_HOST`.
 
     The credentials exist to reach a Mac from Windows. On Darwin there is nothing to reach, and the
     same commands run in a shell here.
@@ -36,7 +46,7 @@ def local():
 
 
 def key():
-    """`mac.key` wins over `mac.password`; empty means the PuTTY path."""
+    """`MAC_KEY` wins over `MAC_PASSWORD`; empty means the PuTTY path."""
     k = MAC.get("key")
     return str(k) if k else ""
 
@@ -57,7 +67,7 @@ def ssh(cmd, timeout=120):
     if local():
         return _run(["/bin/bash", "-lc", cmd], timeout)
     if not MAC.get("host"):
-        raise Absent("AGENTS.local.md has no mac.host")
+        raise Absent("`.env` has no MAC_HOST")
     port = MAC.get("port", 22)
     user = MAC.get("user", "jamlee")
     if key():

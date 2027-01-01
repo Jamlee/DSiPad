@@ -118,7 +118,7 @@ def main(argv):
     args = p.parse_args(argv)
 
     if not machost.MAC.get("host"):
-        print("AGENTS.local.md has no mac.host: the iPad binaries need Xcode on the Mac")
+        print("`.env` has no MAC_HOST: the iPad binaries need Xcode on the Mac")
         return 2
     try:
         machost.require()

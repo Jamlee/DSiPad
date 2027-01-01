@@ -2,9 +2,9 @@
 #
 #   python -m pytest test\test_device.py
 #
-# Device addresses, passwords and host keys live in AGENTS.local.md at the repo root
-# (gitignored); none of them belongs in the repository. When a device is absent the suite
-# skips and names what is missing — a skip is never a pass.
+# Device addresses, passwords and host keys live in `.env` at the repo root (gitignored);
+# none of them belongs in the repository. When a device is absent the suite skips and names
+# what is missing — a skip is never a pass.
 
 import json
 import os
@@ -20,11 +20,14 @@ import pytest
 import localenv
 
 ROOT = Path(__file__).resolve().parent.parent
-CFG = localenv.load()
-IPAD = CFG.get("ipad", {})
-PLINK = CFG.get("plink") or r"C:\Program Files\PuTTY\plink.exe"
-if CFG.get("adb"):
-    ADB = CFG["adb"]
+IPAD = {
+    "ip": localenv.get("IPAD_IP"),
+    "hostkey": localenv.get("IPAD_HOSTKEY"),
+    "password": localenv.get("IPAD_PASSWORD"),
+}
+PLINK = localenv.get("PLINK", r"C:\Program Files\PuTTY\plink.exe")
+if localenv.get("ADB"):
+    ADB = localenv.get("ADB")
 elif os.name == "nt":
     ADB = str(Path.home() / "AppData/Local/Android/Sdk/platform-tools/adb.exe")
 else:
@@ -34,7 +37,7 @@ CONTRACT = json.loads((ROOT / "test" / "contract.json").read_text(encoding="utf-
 
 def need_ipad():
     if not IPAD.get("ip"):
-        pytest.skip("no ipad.ip in AGENTS.local.md (addresses and passwords are not in the repo)")
+        pytest.skip("no IPAD_IP in `.env` (addresses and passwords are not in the repo)")
     if not Path(PLINK).exists():
         pytest.skip("找不到 plink：%s" % PLINK)
     # A sleeping iPad answers nothing and plink burns its whole timeout per command, so probe
@@ -112,7 +115,7 @@ def phone():
     r = subprocess.run([ADB, "devices"], capture_output=True, text=True)
     serials = [line.split("\t")[0].strip() for line in (r.stdout or "").splitlines()
                if line.strip().endswith("device") and "\t" in line]
-    want = (CFG.get("phone") or {}).get("serial")
+    want = localenv.get("PHONE_SERIAL")
     if want and want in serials:
         return want
     # An emulator on the same adb server would otherwise be taken for the phone. Its 9000 port
