@@ -84,9 +84,10 @@ android {
             t.outputs.upToDateWhen { false }
             // JvmResults appends, so a second invocation in the same directory would add a duplicate
             // set of ids and `test/testresults.py` refuses to merge duplicates. Truncate first.
-            t.doFirst {
-                delete new File(rootDir, "../out/test-results/junit5.jsonl")
-            }
+            // The File is resolved here, not inside `doFirst`: reading `rootDir` while a task runs is
+            // what stops Gradle reusing its configuration, and nothing needs it evaluated that late.
+            def junitRows = new File(rootDir, "../out/test-results/junit5.jsonl")
+            t.doFirst { junitRows.delete() }
             t.useJUnitPlatform {
                 // 重新冻结基准是维护动作，不是用例：平时排除，-PgoldenUpdate=1 时才进来。
                 // 用 tag 排除而不是让它 skipped，因为「跳过」在报告里会被读成「今天没环境」。
