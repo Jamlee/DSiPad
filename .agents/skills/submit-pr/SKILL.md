@@ -11,10 +11,11 @@ Pick the lightest honest path from the diff. Never claim a test ran when it did 
 
 Read the final diff first: `git diff --name-only origin/main...HEAD`.
 
-- **Docs / skills only** — the whole PR touches only `*.md`, `CHANGELOG.md`, `.agents/skills/**`,
-  `.gitignore`, or other non-executable files (no `android/`, `ios/`, `test/`, `scripts/`, `tools/`,
-  `site/`). **Run the two contract suites that read documents and skills**, then skip the rest of the
-  gate:
+- **Docs / skills only** — the whole PR touches only `*.md`, `CHANGELOG.md`, `.agents/skills/**/*.md`,
+  `.gitignore`, or other non-executable files: no `android/`, `ios/`, `test/`, `scripts/`, `tools/`,
+  `site/`, and no executable file anywhere — a `.py`, `.java`, `.m`, `.sh` or `.bat` under
+  `.agents/skills/` is code, whatever folder it sits in. **Run the two contract suites that read
+  documents and skills**, then skip the rest of the gate:
 
   ```sh
   python -m pytest test/test_docs.py test/test_skills.py -q

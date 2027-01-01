@@ -20,12 +20,15 @@ describe the standard path only. Test-lab facts stay out.
 Test-only facts go in `AGENTS.md` (section Devices), `TEST-PLAN.zh-CN.md`, `docs/build.md`, or a
 `local-*` skill:
 
-- our test phone's ROM quirks, root path, or package-manager workaround — for example OPPO R17 Pro /
-  ColorOS `Failure [-99]`, `pm install -r -t` as root, copying the APK and opening it from a file
-  manager;
+- how *we* install onto the lab phone — the root binary, `pm install -r -t` against a copy in
+  `/data/local/tmp`, the accessibility switch written back through `test/phone.py`;
 - lab AVD names and addresses, Mac build hosts, SSH ports, signing keys;
 - test automation commands, probe files, gate internals, and historical workarounds that no longer
   match the supported path.
+
+A ROM that refuses the standard command is not a lab fact: a reader on that ROM hits it too, so the
+sentence stays in `docs/INSTALL*` as one line with the fallback. What goes is the machine — the model,
+the ROM version, the root path.
 
 If an install method is only how we install onto the lab phone, do not add it to README or
 `docs/INSTALL*`. Fix the test docs instead.
