@@ -34,6 +34,11 @@ from pathlib import Path
 import localenv
 import testresults
 
+# `.env` is seeded into the environment here, once, before any probe reads it: `probe("signing")`
+# looks at the environment directly, and a run that skips the build never passes a probe that would
+# have loaded the file on its way (`probe("gradle")` does, `probe("python")` does not).
+localenv.load()
+
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "out"
 RESULTS = OUT / "test-results"
