@@ -40,7 +40,7 @@ same kernel code is a different axis name on a different layout.
 | Switch Pro (HAC-013) | Bluetooth, USB | 10+, if the ROM ships `Vendor_057e_Product_2009.kl` | Left X/Y, right Z/RZ, ZL/ZR are keys, no trigger axis and no HAT |
 | Joy-Con (1st gen), single | Bluetooth | 9+, on `Generic.kl` | Half pad: one stick, its own half of the frame |
 | Joy-Con (1st gen), pair | Bluetooth | as above | Both halves in one slot, one port, one map |
-| Joy-Con 2, Switch 2 Pro, NSO GameCube Controller | Bluetooth LE, private protocol | 9+ | In-app BLE client (设置 → 蓝牙手柄). Pro 2 and two Joy-Con halves decode their model frames; the GC controller has no documented model frame and rides the common input report. None of the three is verified on a real pad. Also works when something else already exposed the pad as HID (a charging grip, or a ROM that knows it) |
+| Joy-Con 2, Switch 2 Pro, NSO GameCube Controller | Bluetooth LE, private protocol | 9+ | In-app BLE client (Settings → Bluetooth pads). Pro 2 and two Joy-Con halves decode their model frames; the GC controller has no documented model frame and rides the common input report. None of the three is verified on a real pad. Also works when something else already exposed the pad as HID (a charging grip, or a ROM that knows it) |
 
 AOSP ships no key layout for the two Joy-Con halves (`Vendor_057e_Product_2006.kl` and `_2007.kl` do
 not exist), so they arrive on `Generic.kl`. There the face buttons keep the kernel's own numbers:
@@ -61,13 +61,13 @@ is why the default has to be per model.
 ### 2.1 Which right half a pair uses
 
 One player holds one left half, and the right half may be any of several in range. The sweep pairs a
-left half with the first right half it finds. The card grows a 选右 button while a spare right half is
-unpaired; only a Joy-Con pair gets that button, since every other pad is a single device.
+left half with the first right half it finds. The card grows a `Right` button while a spare right half
+is unpaired; only a Joy-Con pair gets that button, since every other pad is a single device.
 
 The pick is remembered per left half, keyed on its stable id (`rh_<leftStableId>` in prefs), not per
 port, so the same pair comes back after a replug. Choosing another right half releases the old one.
 
-A right half is half a controller. It is drawn as a quiet line (`右半 · 等左手柄`), never as the drawn
+A right half is half a controller. It is drawn as a quiet line (`Right half only`), never as the drawn
 card, and it carries no port chip. It holds no port either, waiting to be picked or alone in range: a
 player is a left half with a right half chosen for it, or another pad entirely.
 
@@ -75,10 +75,10 @@ A right half that no pair uses is still listed, under every real card, because a
 that the board does not show reads as one that failed to connect. Listing it does not promote it: the
 line cannot become the drawn card, cannot take a port, and a tap does nothing.
 
-The sheet also clears the pick (清空，回到没选过). Clearing is a real unpair: the right half is released,
-the left half stays single and marked as "nobody has picked for me", and the sweep leaves it alone. A
-single left half keeps the 选右 button, and in that state the row reads 恢复自动配对 and lets the sweep
-pair it.
+The sheet also clears the pick (`Clear the pick`). Clearing is a real unpair: the right half is
+released, the left half stays single and marked as "nobody has picked for me", and the sweep leaves it
+alone. A single left half keeps the `Right` button, and in that state the row reads
+`Pair automatically` and lets the sweep pair it.
 
 A tap on a `uiautomator` bound is not a tap on the screenshot: the screenshot is scaled and the bounds
 are pixels.
@@ -96,8 +96,8 @@ has no driver for it. Two consequences:
    scan for Nintendo manufacturer data, read stick calibration from the pad's SPI flash, subscribe to
    the input characteristic, and decode the report into the same slot a HID pad uses.
 
-The app does (2) as well as (1). 设置 → 蓝牙手柄 scans for advertising data under Nintendo's company id
-`0x0553`, offers the pads it finds, and connects the one you tap. The connection fills a normal slot:
+The app does (2) as well as (1). Settings → Bluetooth pads scans for advertising data under Nintendo's
+company id `0x0553`, offers the pads it finds, and connects the one you tap. The connection fills a normal slot:
 `HardwarePad.Slot.ble` marks it, its device id is a negative number nobody else hands out, and the
 device-table sweep skips it. Those are the three places that would otherwise treat a pad Android cannot
 see as a pad that has gone. Ports, mapping tables and the HUD then work as for any other pad.
@@ -138,20 +138,21 @@ A pair of `057e:2006` and `057e:2007` slots in the wire layer is how the pair wa
 Joy-Con: two real `InputDevice`s, one with no X axis, and the app has to merge them, put both sticks in
 one frame and split them again when one leaves.
 
-The slots have a floating window (`float on`, or 悬浮窗): one slot at a time, the keys of the chosen
+The slots have a floating window (`float on`): one slot at a time, the keys of the chosen
 model four to a row, a d-pad that steps and returns, and a knob per stick that reads out analog values
 and returns to centre on release. It stays on top of the app under test. Keys the model lacks are greyed
 rather than omitted, so the window says what the model is missing.
 
-A Joy-Con row offers 建左 and 建右 instead of a single 建, because a pair is two `InputDevice`s and the
-merge happens in the product. The left half takes the row's slot, the right half the last free one, and
-the row says where it landed (右半接上了（设备在 P4）). A failed build (no `/dev/uinput` permission, four
-slots full) is written on the window's status line, which is the only place the window can report it.
+A Joy-Con row offers Build left and Build right instead of a single Build, because a pair is two
+`InputDevice`s and the merge happens in the product. The left half takes the row's slot, the right
+half the last free one, and the row says where it landed ("Right half attached (device at P4)"). A
+failed build (no `/dev/uinput` permission, four slots full) is written on the window's status line,
+which is the only place the window can report it.
 
-The pair then reads as one player, on the screen and in the window: one row, one P, 拼 takes a half at a
-time, 拆 takes both down, a press goes to the half that declares the control (R, ZR and the right stick
-live on the right half), each knob writes its own half, and the status line names the second half's
-stick `rx`, `ry`. The right half still occupies a slot and still appears in `report()`, because the
-kernel really does have two devices, but that slot's row and its 换槽 stop are skipped. That is also why
-the second half goes into the last free slot: the visible players read 1, 2, 3 instead of jumping over
-the hidden row.
+The pair then reads as one player, on the screen and in the window: one row, one P, the half-build
+buttons take a half at a time, Split takes both down, a press goes to the half that declares the
+control (R, ZR and the right stick live on the right half), each knob writes its own half, and the
+status line names the second half's stick `rx`, `ry`. The right half still occupies a slot and still
+appears in `report()`, because the kernel really does have two devices, but that slot's row and its
+change-slot button are skipped. That is also why the second half goes into the last free slot: the
+visible players read 1, 2, 3 instead of jumping over the hidden row.

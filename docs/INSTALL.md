@@ -45,7 +45,7 @@ on again after every install.
 
 Nothing is sent before you bind an iPad, so no phantom pads appear there. Tap *reset* to disconnect.
 
-The `P1` chip picks the slot. `P空` (short for "slot unused") keeps that slot off the iPad while the phone
-still uses the pad.
+The `P1` chip picks the slot. `P empty` keeps that slot off the iPad while the phone still uses the
+pad.
 
 Build and environment problems: [build.md](build.md).
