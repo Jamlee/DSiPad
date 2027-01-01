@@ -24,10 +24,10 @@
 | 机器 | 系统 | 干什么 | 怎么连 |
 |---|---|---|---|
 | 本机 | Windows | 跑门禁、编 Android、跑环回与契约 | — |
-| Mac 虚拟机 | macOS · Xcode · x86_64 | 编 iPad 纯逻辑（`ios/test/LogicTest.m`）、跑 iPad 界面 XCUITest | `mac.host` / `mac.port` / `mac.user`，写在 `AGENTS.local.md` |
-| AVD | 实验室 192.168.1.11 上的 `Android10`（API 29） | 手机侧行为、simpad 假手柄热插拔（要 `/dev/uinput`）、发行包上机 | `ANDROID_SERIAL` 指到它，脚本是 `test/uipad.py` |
-| 手机 | OPPO R17 Pro `PBDM00` · Android 10 · ColorOS V7.1 | 手机界面、跨端的一端 | 无线 `adb`，序列写在 `phone.serial` |
-| iPad | mini 2 · iOS 12.5.8 · 越狱 | 守护进程、`rdmfi`、界面自点 | `plink`，地址与口令写在 `ipad.*` |
+| Mac 虚拟机 | macOS · Xcode · x86_64 | 编 iPad 纯逻辑（`ios/test/LogicTest.m`）、跑 iPad 界面 XCUITest | `MAC_HOST` / `MAC_PORT` / `MAC_USER`，写在 `.env` |
+| AVD | 实验室 192.168.1.11 上的 `Android10`（API 29） | 手机侧行为、simpad 假手柄热插拔（要 `/dev/uinput`）、发行包上机 | `ANDROID_SERIAL` 或 `.env` 的 `EMULATOR_SERIAL` 指到它，脚本是 `test/uipad.py` |
+| 手机 | OPPO R17 Pro `PBDM00` · Android 10 · ColorOS V7.1 | 手机界面、跨端的一端 | 无线 `adb`，序列写在 `PHONE_SERIAL` |
+| iPad | mini 2 · iOS 12.5.8 · 越狱 | 守护进程、`rdmfi`、界面自点 | `plink`，地址与口令写在 `IPAD_IP` / `IPAD_HOSTKEY` / `IPAD_PASSWORD` |
 
 本机启动的模拟器（`emulator-…`）不进测试。它和实验室那台共用一份 userdata，状态栏厚度也不一样，
 所以它的红绿既不代表实验室，也不代表手机。就算 `ANDROID_SERIAL` 指名也拒绝，没有开关能放开。
@@ -55,8 +55,11 @@ iPad 上三件产物（`DsiPad`、`rdmfi.dylib`、`dsipadd`）一律在 Mac 上�
 
 ### 1.4 配置与前置检查
 
-- 唯一配置文件是 `AGENTS.local.md`（gitignore），`test/localenv.py` 按 `key = value` 读。地址、
-  序列、密钥都写死在这里，不靠发现。仓库里不放模板。
+- 本机配置只有 `.env`（gitignore），`test/localenv.py` 按 `KEY=value` 读；键清单是不含值的
+  `.env.example`。地址、序列、密钥都写在这里，不靠发现。
+- 手机侧不再走 `run-as`：`test/phone.py` 以 root 读写 App 的文件与无障碍开关，root 入口由
+  `test/rootshell.py` 找（`su`、Magisk 两条路径、`/data/local/tmp/su`），并探出它的命令形状
+  （`su -c cmd` 或 `su 0 sh -c cmd`）。给不了 root 的机器读回空串、写回 False，不退回对话框。
 - 跑真机前先 `python test\preflight.py`。它看手机的 `mWakefulness`、`stay_on_while_plugged_in`、
   无障碍开关和语言档，也看 iPad 的 `WHOAMI` 应答与日志心跳。哪项不满足，`--level device` 就在第
   一条用例之前拒绝运行，并点名缺什么。
