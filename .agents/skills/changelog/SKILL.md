@@ -14,6 +14,10 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html), and it is the on
   button names. Translate them: `选右` → "pick right"; `锁` → "Lock"; `三国战纪` → "Knights of
   Valour". If a code identifier or preference key is the exact thing that changed, write it in
   backticks; otherwise use plain English.
+- **A quoted label is the app's own English.** The phone app carries both languages in one call
+  (`L.s("清空，回到没选过", "Clear the pick")`), so a backticked label reads that second string out of
+  the source, never a translation of your own. The bench app (`android/simpad`) is Chinese only:
+  there is no second string to quote, so name its buttons as plain words.
 - **User-visible changes only.** One bullet per change the owner or player can notice. Do not list
   internal refactors, test additions that change no behaviour, or file moves unless they change the
   shipped artefact.

@@ -13,8 +13,18 @@ Read the final diff first: `git diff --name-only origin/main...HEAD`.
 
 - **Docs / skills only** — the whole PR touches only `*.md`, `CHANGELOG.md`, `.agents/skills/**`,
   `.gitignore`, or other non-executable files (no `android/`, `ios/`, `test/`, `scripts/`, `tools/`,
-  `site/`). **Skip local tests.** Commit and push with `--no-verify`. Say in the PR body:
-  `Local tests skipped: docs/skills only.`
+  `site/`). **Run the two contract suites that read documents and skills**, then skip the rest of the
+  gate:
+
+  ```sh
+  python -m pytest test/test_docs.py test/test_skills.py -q
+  ```
+
+  They assert the numbers the prose states, the `CHANGELOG.md` language and every skill's
+  frontmatter, so a document is exactly what they catch, and they take seconds where the gate takes a
+  minute. A hand-run pytest writes `pytest-manual.jsonl`, which `merge()` skips. Commit and push with
+  `--no-verify`, and say in the PR body: `Gate skipped: docs/skills only; the doc and skill contract
+  cases pass.`
 - **Owner waives tests** — the owner says “不用测试 / 直接提交 / 直接提 PR” or equivalent. Skip local
   tests for this PR, commit and push with `--no-verify`, and write the waiver and which layers were
   skipped in the PR body. Do not carry the waiver to a later PR.
@@ -30,8 +40,9 @@ Read the final diff first: `git diff --name-only origin/main...HEAD`.
    files from the temp directory, `local-*` skills, `out/`, or unknown files. If the branch is behind `main`, update it
    with the `rebase-worktree` skill first; history must stay one straight line
    (`git log --merges --oneline main..HEAD` is empty).
-2. **Name the branch.** Use `<scope>/<topic>` such as `docs/project-skills`. Rename a generated
-   `t3/*` branch before pushing.
+2. **Name the branch.** A branch a thread's worktree has checked out keeps the name it was given
+   (`t3/<id>`): renaming it detaches that worktree, and the thread's next push lands on a ref nobody
+   reads. A branch you create yourself is `<scope>/<topic>`, such as `docs/project-skills`.
 3. **Commit.** Stage explicit paths. Message on one line: `scope: summary`, imperative,
    capitalized, no trailing period; body says why. Use `--no-verify` only on a skip/waiver path;
    otherwise let the pre-commit hook run.
@@ -40,12 +51,12 @@ Read the final diff first: `git diff --name-only origin/main...HEAD`.
 5. **Open the PR.**
    `gh pr create --repo Jamlee/DSiPad --base main --head <branch> --title "<commit summary>" --body "<body>"`
    The body has two short parts: **Summary** (what changed and why) and **Tests** (what ran with
-   its count, or `Local tests skipped: docs/skills only` / owner waiver, plus the layers not run).
+   its count, or the doc-and-skill contract line / owner waiver, plus the layers not run).
 6. **Report** the PR URL, the commit, and the test statement. Do not merge unless the owner asks.
    After merge, clean the branch and worktree per `local-repo-hygiene` and `rebase-worktree`.
 
 ## Never
 
-- Run tests "just in case" on a docs/skills-only PR or a PR the owner explicitly waived.
+- Run tests "just in case" on a PR the owner explicitly waived.
 - Push or open a PR without the owner's go-ahead.
 - Turn a skipped test into "all tests pass" in the PR body or the reply.
