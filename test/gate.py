@@ -759,20 +759,21 @@ if not skip_build:
         run("iPad 纯逻辑（small）：下标 / 探针字段 / 语言 / 收件人",
             lambda: suite("test_ipad_small.py"))
 
-    # Ten small suites that need nothing but this machine, in one pytest process: the interpreter
+    # Eleven small suites that need nothing but this machine, in one pytest process: the interpreter
     # start costs more than the cases do (see `suites`). What they hold down, in order:
     # the iPad's tap hook answers instead of failing when it cannot find a control (26 UI cases ride
     # on it); JUnit XML keeps "did not run" and "ran and failed" two different things; the bench-side
     # adb-text parsers; the `.env` reader's quotes, `export` prefix and empty input; the .deb ar
     # member offsets and odd-size padding; build-tool resolution; the Mac ssh chatter filter; the two
     # getevent parsers staying in step; the Java/C string escapes the generators emit; node-id
-    # normalization, which drives dedupe and report rows.
-    run("离线小套（11 个套件，一次进程）：自点口子 / 报告 / 台架解析 / 本机配置 / 包解析 / "
-        "构建工具 / Mac 连接 / 解析器一致 / 生成物转义 / 用例编号 / 技能",
+    # normalization, which drives dedupe and report rows; the skills' frontmatter and the lease locks
+    # that keep two agents off one device.
+    run("离线小套（12 个套件，一次进程）：自点口子 / 报告 / 台架解析 / 本机配置 / 包解析 / "
+        "构建工具 / Mac 连接 / 解析器一致 / 生成物转义 / 用例编号 / 技能 / 资源租约",
         lambda: suites("test_hook.py", "test_junit_xml.py", "test_pads_parse.py",
                        "test_localenv.py", "test_deb_ar.py", "test_apk_tools.py",
                        "test_machost.py", "test_parser_drift.py", "test_gen_helpers.py",
-                       "test_testresults.py", "test_skills.py"))
+                       "test_testresults.py", "test_skills.py", "test_lease.py"))
     # The daemon's front door, on loopback: no iPad, no LAN, no jailbreak. ios/test/fakeipad.c
     # compiles the same ios/daddlogic.h the device runs, so this asserts product code.
     run("环回与弱网（medium）：白名单 / 扫描应答 / 镜像来源 / 端口被占 / 进程挂起 / 两路并发 / 丢包乱序重复",
