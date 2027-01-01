@@ -22,16 +22,16 @@ sections list only what changed since the one before.
 ### Fixed
 
 - Closing a pad from its card now takes it off the wire. Closing used to remove only the card and its port: the slot stayed, the kernel kept delivering the pad's keys, and the next press built the slot again, so the game stayed playable on the iPad. Closing now releases the slot and says `GONE`, and the key, stick and touchpad paths refuse a device the card closed.
-- Combos arm on R1 as well as L1. The modifier was read from the mapped bitmap, so R1 alone never armed a combo even though the mapping page says 按住 R1 改成朝右打. It is read from the physical shoulder now, which is also what the on-screen pad already did — a saved map that moves L1 or R1 can no longer disarm every combo on that pad.
+- Combos arm on R1 as well as L1. The modifier was read from the mapped bitmap, so R1 alone never armed a combo even though the mapping page says holding R1 switches the attack to the right. It is read from the physical shoulder now, which is also what the on-screen pad already did — a saved map that moves L1 or R1 can no longer disarm every combo on that pad.
 
 ## [0.4.0] - 2026-12-30
 
 ### Added
 
 - A Joy-Con pair works as one pad. The two halves are separate Android devices; the left half writes the left stick and ZL, the right half writes the right stick and ZR, and both land in one slot with one port and one map. Losing one half leaves the other on its same port.
-- With two right halves in range the pair's card offers 选右: one player holds one left half, and which right half belongs to it is the user's call, not the sweep's. The choice is remembered per left half by stable id, so the same hand comes back after unplugging. Only a Joy-Con pair shows the button.
-- A right Joy-Con half is half a controller: it is drawn as a quiet line (`右半 · 等左手柄`), never as the drawn card, and it shows no port chip. It holds no port whether it is waiting to be picked or alone in range, so the P row only ever lists real players. Unused right halves stay listed under every real card — hiding them made a connected controller look like one whose Bluetooth had failed — and the line cannot be promoted, take a port, or react to a tap.
-- The 选右 sheet can clear the pick (清空，回到没选过). Clearing unpairs for real: the right half is released, the left half stays single and the sweep leaves it alone until a hand is picked by hand; in that state the same row reads 恢复自动配对 and lets the sweep pair it. Deleting the remembered id alone re-paired the same hand on the next frame, which looked like the button did nothing.
+- With two right halves in range the pair's card offers to pick the right half: one player holds one left half, and which right half belongs to it is the user's call, not the sweep's. The choice is remembered per left half by stable id, so the same hand comes back after unplugging. Only a Joy-Con pair shows the button.
+- A right Joy-Con half is half a controller: it is drawn as a quiet line (`right half · waiting for left pad`), never as the drawn card, and it shows no port chip. It holds no port whether it is waiting to be picked or alone in range, so the P row only ever lists real players. Unused right halves stay listed under every real card — hiding them made a connected controller look like one whose Bluetooth had failed — and the line cannot be promoted, take a port, or react to a tap.
+- The pick-right sheet can clear the pick (`Clear, back to never picked`). Clearing unpairs for real: the right half is released, the left half stays single and the sweep leaves it alone until a hand is picked by hand; in that state the same row reads `Resume auto-pair` and lets the sweep pair it. Deleting the remembered id alone re-paired the same hand on the next frame, which looked like the button did nothing.
 - A single Joy-Con is admitted. It has one stick, and the old rule asked for two, so a half pad never appeared at all.
 - Switch Pro Controller, Xbox One S/X, Series X|S and Elite 2 are recognised by vendor and product id, with the pad name as the fallback when Bluetooth reports `0`.
 - `docs/CONTROLLERS.md`: what is read from a pad, the Android version each model needs, and the three layers of simulation.
@@ -39,7 +39,7 @@ sections list only what changed since the one before.
 - A Joy-Con half starts with △ and □ exchanged (`KeyMap.FACE_SWAP`, from `PadKind.defaultMap`). AOSP gives neither half a key layout, so the face buttons arrive on the generic layout's bits and the top button would be □. The table is a starting point: a saved map still wins, and the mapping page loads the same resolved table so the twelve cells show what the pad sends.
 - `android/simpad` simulates every model the app knows, each with the vendor and product id the physical pad reports: DS4, DualSense, DualSense Edge, Xbox Wireless, the 2013 Xbox One, Elite 2, Switch Pro, Pro Controller 2, Joy-Con L/R and Joy-Con 2 L/R. Keys come from the key layout Android ships for that id, so a DualSense's ✕ lands on `0x130` while the DS4's is on `0x131` — the same table would swap ✕ and □. A slot also shows as a floating window: the chosen model's keys, a stepping d-pad, and a knob per stick that returns to centre on release.
 - `android/simpad` keeps a pair in its generation: a Joy-Con 2 pair is built from `057e:2067` and `057e:2066`, not from the first generation's ids. `model <slot> <name>` sets a row without building it, which is what the screen's model button does, and `half <slot> <left|right> [model]` takes the model for a row that was never set.
-- Joy-Con 2 and Switch 2 Pro are read over Bluetooth LE by the app itself, from 设置 → 蓝牙手柄. Android has no driver for them, so they never become an `InputDevice`; the app scans for Nintendo advertising data, reads the stick calibration from the pad's flash, subscribes to the input characteristic and decodes the report into a normal slot, where ports, mapping tables and the HUD work as for any other pad. **Not verified on hardware**: the layout is public reverse engineering, and refused frames are logged with their report id and bytes.
+- Joy-Con 2 and Switch 2 Pro are read over Bluetooth LE by the app itself, from the Bluetooth gamepad screen in Settings. Android has no driver for them, so they never become an `InputDevice`; the app scans for Nintendo advertising data, reads the stick calibration from the pad's flash, subscribes to the input characteristic and decodes the report into a normal slot, where ports, mapping tables and the HUD work as for any other pad. **Not verified on hardware**: the layout is public reverse engineering, and refused frames are logged with their report id and bytes.
 
 ### Changed
 
@@ -47,14 +47,14 @@ sections list only what changed since the one before.
 
 ### Fixed
 
-- `android/simpad` shows a Joy-Con pair as one player: one row, one P, and 拆 takes both halves down. A press is handed to the half that declares the control and each knob writes its own half, so R, ZR and the right stick stop being grey once the second half is built. The right half still occupies a slot — the kernel really does have two devices — but its row and its `换槽` stop are skipped.
+- `android/simpad` shows a Joy-Con pair as one player: one row, one P, and Split takes both halves down. A press is handed to the half that declares the control and each knob writes its own half, so R, ZR and the right stick stop being grey once the second half is built. The right half still occupies a slot — the kernel really does have two devices — but its row and its `Change slot` action are skipped.
 - Each family's sticks and triggers are read from the axes its own key layout names, instead of one fixed pair for every pad. The old pair happened to read DS4 and Xbox correctly and would have read the Switch pads wrongly: on a Switch pad the right stick is `Z/RZ` and ZL/ZR are keys with no axis at all.
 - A pad whose stick is not on X/Y is admitted. The right Joy-Con reports `Z/RZ` and no X axis at all, and the admission rule asked for a -1..1 X range, so that half never appeared and a pair never merged.
 - A merged pair stays merged. Whether the other half is still there is now asked of the device table, not of the slot table; the merged half has no slot of its own, so the old check found it missing on every scan, split the pair, adopted it again and reset the port twice a second.
 - One admission rule for all three entry points (`isPadDevice`, the device scan, `adopt`). A device can no longer be admitted by one path and dropped by another.
 - `android/simpad`: a bare `reset` clears every pad. It has no slot argument, so reading the slot first threw on an empty argument list and skipped every verb after it — the scenario line `reset; half 1 left` stopped after `reset`.
 - A card's 40 ms refresh clock no longer stops when its slot is empty. A card drawn before its slot existed never lit a key again until the screen was re-attached.
-- `android/simpad` gains a 锁 button on the floating window. A finger resting on that window stops the app underneath from showing the frame it has just drawn — the press still reaches it, the card behind just never shows it — so measuring a press there always read as dead. Latched, one tap holds the key down and a second tap releases it, and the finger is gone by the time the card repaints.
+- `android/simpad` gains a Lock button on the floating window. A finger resting on that window stops the app underneath from showing the frame it has just drawn — the press still reaches it, the card behind just never shows it — so measuring a press there always read as dead. Latched, one tap holds the key down and a second tap releases it, and the finger is gone by the time the card repaints.
 
 ## [0.3.1] - 2026-12-28
 
@@ -95,7 +95,7 @@ sections list only what changed since the one before.
 ### Added
 
 - 13 themes, synced both ways: switching one changes background, colours and fonts on both ends. The picker is a thumbnail grid instead of a button row.
-- Combos as one package: L1 plus the four face buttons, mirrored left/right while R1 is held. Six presets for 三国战纪: 3-hit, up-slash, jump attack, crouch attack, dash, back-dash.
+- Combos as one package: L1 plus the four face buttons, mirrored left/right while R1 is held. Six presets for Knights of Valour: 3-hit, up-slash, jump attack, crouch attack, dash, back-dash.
 - The PING/PONG reply, so RetroArch's latency overlay has a number: green under 10 ms, yellow up to 16 ms, red above.
 - Plain text buttons in the UI, no borders or fills; black screen mode with a long-press progress bar.
 - Tooling: `scripts/ipad.py` (`status`, `ra restart`, `ra stop`, `log`, `tweak install`, each with a bounded wait and a named exit code) and `tools/macro-pad/` (send the same combo packets from a desk, in the phone's own notation).

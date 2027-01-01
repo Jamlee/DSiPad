@@ -1,6 +1,7 @@
 # The documents state numbers that the code owns: the listening ports, how many instrumented cases
-# exist, and the package type of the .deb. These three cases read the truth out of the code and assert
-# the prose against it, so a change in one without the other is red instead of silently stale.
+# exist, and the package type of the .deb. These four cases read the truth out of the code and assert
+# the prose against it, so a change in one without the other is red instead of silently stale. The
+# fourth is the language of `CHANGELOG.md`, which the changelog skill keeps English-only.
 
 import json
 import re
@@ -24,10 +25,12 @@ pytestmark = [
 
 PLAN = ROOT / "TEST-PLAN.zh-CN.md"
 AGENTS = ROOT / "AGENTS.md"
+CHANGELOG = ROOT / "CHANGELOG.md"
 PROTOCOL = ROOT / "protocol.json"
 APP_TEST = ROOT / "android" / "app" / "appTest" / "java" / "com" / "jamlee" / "ds4ipad" / "ui"
 BUILD_DEB = ROOT / "scripts" / "build_deb.py"
 DEBIAN = ROOT / "scripts" / "DEBIAN"
+CJK = re.compile(r"[\u4e00-\u9fff]")
 
 
 def ports_in_protocol():
@@ -55,6 +58,12 @@ def deb_arch():
     control = re.search(r"^Architecture:\s*(\S+)", (DEBIAN / "control").read_text(encoding="utf-8"), re.M)
     assert script and control, "读不到 .deb 的包类型：scripts/build_deb.py 的 ARCH，或 scripts/DEBIAN/control"
     return script.group(1), control.group(1)
+
+
+def cjk_lines(text):
+    """Every line of `text` that holds a CJK character, numbered, so the failure names the offender."""
+    return ["第 %d 行：%s" % (number, line.strip())
+            for number, line in enumerate(text.splitlines(), 1) if CJK.search(line)]
 
 
 @pytest.mark.title("文档列的端口就是 protocol.json 里的那四个")
@@ -101,3 +110,15 @@ def test_deb_package_type_matches_the_docs():
                 if name != arch:
                     stale.append("%s: %s" % (doc.name, line.strip()))
     assert stale == [], ".deb 的包类型写成了别的：%s" % "；".join(stale)
+
+
+@pytest.mark.title("CHANGELOG.md 通篇是英语，没有汉字")
+@pytest.mark.description(
+    "真值取自根目录 `CHANGELOG.md` 的全文。期望：全文不含 CJK 字符（`\\u4e00`–`\\u9fff`）——"
+    "连引号里的界面文字（如「选右」「锁」）、按钮名和游戏名也算，译成英语单词，或写成反引号里的标识符。"
+    "失败会怎样：`CHANGELOG.md` 是发版时给外面读的英文文档，一条中文标签就让读它的人看不懂这次改了什么；"
+    "`.agents/skills/changelog/SKILL.md` 说这条文件只能是英语，文件和它写的规则也就对不上。"
+    "修的办法是改文案，不是放松或删掉这条用例。")
+def test_changelog_has_no_cjk():
+    found = cjk_lines(CHANGELOG.read_text(encoding="utf-8"))
+    assert found == [], "CHANGELOG.md 里还有中文：\n" + "\n".join(found)
