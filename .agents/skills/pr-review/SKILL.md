@@ -52,6 +52,10 @@ For each open AI review finding:
 
 - Edit the PR's own branch and worktree, never the main checkout. If another thread's branch owns
   this PR, do not rewrite its commits; add follow-up commits only.
+- Treat another thread's commit as a claim too: inspect its rule, doc and guard-test changes. If it
+  restores something the owner rejected or widens a test to accept it, revert that part and keep the
+  guard strict; a parallel commit is not an owner decision. Never adapt a rule or test to a
+  regression just to get green.
 - Commit with `scope: summary` and a body saying why. Pick tests with `submit-pr` from the current
   diff: docs/skills only runs `test/test_docs.py` and `test/test_skills.py` and uses
   `--no-verify`; code changes run `python test\gate.py --level pre-commit`.
@@ -72,5 +76,6 @@ For each open AI review finding:
 
 - Accept an AI review comment without verifying it against the code.
 - Overwrite, rebase away, or force-push another agent's commit on the PR branch.
+- Use a parallel commit as a reason to weaken a guard or accept content the owner rejected.
 - Hide a red check or skipped test; name it and fail fast with the exit code or link.
 - Merge or approve your own PR without the owner's go-ahead.

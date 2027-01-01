@@ -38,9 +38,11 @@ Read the final diff first: `git diff --name-only origin/main...HEAD`.
 ## Steps
 
 1. **Check the tree.** `git status --short` must show only intended files. Never stage scratch
-   files from the temp directory, `local-*` skills, `out/`, or unknown files. If the branch is behind `main`, update it
-   with the `rebase-worktree` skill first; history must stay one straight line
-   (`git log --merges --oneline main..HEAD` is empty).
+   files from the temp directory, `local-*` skills, `out/`, or unknown files. Before committing or
+   pushing, `git fetch origin`; if `origin/main` moved, update the branch with the `rebase-worktree`
+   skill first and re-run the chosen test path on the rebased tree. History must stay one straight
+   line (`git log --merges --oneline origin/main..HEAD` is empty). CI evaluates the PR merged with
+   the latest `main`, so a green run on an old base does not prove the PR is green.
 2. **Name the branch.** A branch a thread's worktree has checked out keeps the name it was given
    (`t3/<id>`): renaming it detaches that worktree, and the thread's next push lands on a ref nobody
    reads. A branch you create yourself is `<scope>/<topic>`, such as `docs/project-skills`.
@@ -60,4 +62,5 @@ Read the final diff first: `git diff --name-only origin/main...HEAD`.
 
 - Run tests "just in case" on a PR the owner explicitly waived.
 - Push or open a PR without the owner's go-ahead.
+- Push after `main` moved without rebasing and re-running the chosen test path.
 - Turn a skipped test into "all tests pass" in the PR body or the reply.
