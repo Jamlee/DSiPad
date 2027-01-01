@@ -51,9 +51,14 @@ python test\gate.py --level pre-commit     # static checks, compile, JVM cases, 
 python test\gate.py --level pre-push       # + APK and androidTest builds, AVD, iPad UI; no phone
 python test\gate.py --level pre-release    # + artefact checks, archive to dist/; no device
 python test\gate.py --level device         # the phone and the iPad only, when the owner asks
+python test\device_ui.py --smoke           # four UI classes on the phone, ~1 min, not a gate level
 python scripts\build_ios.py                # cross-compile the three iPad binaries on the Mac
 python scripts\install.py                  # the release onto both real devices
 ```
+
+Gradle keeps its daemon between runs: `:app:testDebugUnitTest` takes 16–20 s warm against 37–48 s
+with `--no-daemon`, and the daemon idles out after five minutes (`android/gradle.properties`).
+`DSIPAD_NO_DAEMON=1` turns it off on a machine that cannot spare the memory.
 
 `scripts\install.py` is the only way a release reaches a device: the APK through `test/device_ui.py`,
 and the deb through `dpkg -i` over SSH. Never install a phone by reading screenshots. If the script
@@ -61,7 +66,7 @@ cannot do it, fix the script.
 
 | Level | Time |
 |---|---|
-| `pre-commit` | ~40–60 s |
+| `pre-commit` | ~35 s warm, ~60 s from cold |
 | `pre-push` | ~7 min |
 | `pre-release` | ~5 min |
 | `device` | ~25 min |
@@ -126,6 +131,11 @@ needs to run.
   the iPad. `pre-release` never asks for them, and names the four layers it cannot cover. Run it when
   the devices are free, not while cutting an artefact. `out/test-results/run.json` records
   `layers_not_run` at every other level, and the release note says what was never exercised.
+- **A per-turn look on the phone.** `python test\device_ui.py --smoke` runs four classes
+  (`InstallSmokeTest`, `MapAppliedTest`, `MacroTriggerTest`, `ThemeActivityTest`) in about a minute:
+  the app opens, a pick lands in `page.json`, a combo leaves over UDP, a theme switches. It is not a
+  gate level and it does not carry a floor; it is what makes "I ran it on the phone" cheap enough to
+  say before showing work. The 36 cases stay `--level device`.
 - **The artefact gets a run, on an AVD.** Every probe reads the app's files through `test/phone.py`,
   which asks for root once per machine: `adb root` on a userdebug image, a shell already at uid 0, or
   the binary `test/rootshell.py` finds. A machine that cannot give root reads "" and writes False, so
@@ -197,6 +207,11 @@ xcodebuild test -project ios/DsiPad.xcodeproj -scheme DsiPad \
   denied by SELinux, and the shell uid cannot write a package at all. The path takes about two seconds,
   leaves the accessibility switch alone and needs nothing tapped on the phone. A phone with no root
   exits 2 instead.
+- **A package signed with another key.** `pm install -r` answers `INSTALL_FAILED_UPDATE_INCOMPATIBLE`,
+  and `pm uninstall -k` does not clear it on this handset: the retained data keeps the old signing
+  record, so the next install is refused in the same words. A plain `pm uninstall` clears it and takes
+  the bound address, the maps and the macros with it. Copy `shared_prefs` out first (`test/rootshell.py`
+  reads it as root) and put it back with the uid and group the fresh install was given.
 - iPad: unlocked, *Auto-Lock → Never*. A locked iPad suspends the app and every theme case fails.
 - `lang` is `auto` or `zh` in `shared_prefs/ds4ipad.xml`. `en` fails the cases that assert the app's
   own Chinese wording.
