@@ -795,19 +795,19 @@ def phone_long_press(phone, ms):
 
 
 # ---------------------------------------------------------------------------
-# 主题页 13 格逐个点：判据是每一格换完之后，屏幕上真的是它自己那张插画。
+# 主题页 30 格逐个点：判据是每一格换完之后，屏幕上真的是它自己那张插画。
 # ---------------------------------------------------------------------------
 
 _TILES = {}
 
 
-@when("把 13 套皮肤挨个换一遍")
+@when("把 30 套皮肤挨个换一遍")
 def swap_every_theme(pad):
-    """13 套逐套换、逐套看屏幕上是哪一套。不按名字抽查——抽查过的正是没人验的地方。
+    """30 套逐套换、逐套看屏幕上是哪一套。不按名字抽查——抽查过的正是没人验的地方。
 
     这里走 picktheme 那条口子，不走主题页的格子：点一格主题页就自己关掉（pick: 里 dismiss），
-    要 13 格就得开关 13 次，每次都在 present/dismiss 动画里抢点，hitTest 会命中底下的卡片。
-    「按钮 → 格子 → handler」那一截由上一条场景单独盯，这条只管「13 套各自对不对」。
+    要 30 格就得开关 30 次，每次都在 present/dismiss 动画里抢点，hitTest 会命中底下的卡片。
+    「按钮 → 格子 → handler」那一截由上一条场景单独盯，这条只管「30 套各自对不对」。
     """
     keys = pad.theme_keys()
     before = pad.repainted()
@@ -838,7 +838,7 @@ def every_tile_paints(pad):
     restore = _TILES.get("_restore")
     if restore in keys:
         pad.pick(restore)                   # 换回原样，别把用户停在最后一格
-    assert not bad, "13 格里有 %d 格没换到位：\n  %s" % (len(bad), "\n  ".join(bad))
+    assert not bad, "30 格里有 %d 格没换到位：\n  %s" % (len(bad), "\n  ".join(bad))
 
 
 

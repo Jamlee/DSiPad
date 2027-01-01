@@ -59,7 +59,7 @@ static XCUIElement *ByIdentifier(XCUIApplication *app, NSString *ident)
 
 /// Premise: the same fresh launch.
 /// Expectation: the theme button is present and opens the picker, which lists the tiles by key.
-/// Consequence if it fails: a theme cannot be picked at all, so the 13-skin scenario is dead
+/// Consequence if it fails: a theme cannot be picked at all, so the 30-skin scenario is dead
 /// before it starts.
 - (void)testThemePickerListsTiles
 {

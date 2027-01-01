@@ -45,7 +45,7 @@ class ThemeSyncTest {
 
     @Test
     @DisplayName("两边皮肤数量一致")
-    @Description("iPad 13 套、安卓 13 套。数量不等说明有一边漏了新皮肤。")
+    @Description("iPad 30 套、安卓 30 套。数量不等说明有一边漏了新皮肤。")
     void sameCount() throws Exception {
         assertEquals(Ui.THEMES.length, ipadKeys().size(), "两端皮肤数量必须一致");
     }

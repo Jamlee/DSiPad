@@ -47,7 +47,7 @@ class IncomingPacketTest {
     @Test
     @DisplayName("THEME 后面的空白不算皮肤名")
     @Description("前提：包里带换行（不同发送路径会带 \\r\\n）。期望：key 仍是 galaxy。"
-            + "失败会怎样：key 变成 \"galaxy\\n\"，13 套皮肤一套都对不上，界面停在旧皮肤。")
+            + "失败会怎样：key 变成 \"galaxy\\n\"，30 套皮肤一套都对不上，界面停在旧皮肤。")
     void themeKeyIsTrimmed() {
         FakeSink sink = new FakeSink();
         PadBus.onPacket("THEME galaxy\r\n", sink);
