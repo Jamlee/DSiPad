@@ -47,8 +47,7 @@ def newest_build_tools(sdk):
 ROOT = Path(__file__).resolve().parent.parent
 APK = ROOT / "out" / "DSiPad.apk"
 CFG = json.loads((ROOT / "test" / "contract.json").read_text(encoding="utf-8"))
-LOCAL = localenv.load()
-SDK = Path(LOCAL.get("sdk") or os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or "")
+SDK = Path(localenv.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or "")
 BT = newest_build_tools(SDK)
 
 

@@ -73,12 +73,13 @@ AREAS = [pytest.param(a, marks=pytest.mark.description(AREA_DOC[a.rstrip(":")]),
                       id=a.rstrip(":"))
          for a in ("index:", "probe:", "lang:", "ips:", "offline:", "pad:", "macro:", "hud:", "theme:", "wire:")]
 
-CFG = localenv.load()
-MAC = CFG.get("mac") or {}
-PLINK = Path(CFG.get("plink") or r"C:\Program Files\PuTTY\plink.exe")
-PSCP = PLINK.with_name("pscp.exe")
-SSH = shutil.which("ssh") or r"C:\Windows\System32\OpenSSH\ssh.exe"
-SCP = shutil.which("scp") or r"C:\Windows\System32\OpenSSH\scp.exe"
+import machost  # noqa: E402  (`test/machost.py`: one Mac, one set of credentials)
+
+MAC = machost.MAC
+PLINK = machost.PLINK
+PSCP = machost.PSCP
+SSH = machost.SSH
+SCP = machost.SCP
 MAC_DIR = "dsipad-logic"
 
 
@@ -179,13 +180,14 @@ def build_on_mac():
 
 @pytest.fixture(scope="module")
 def runner(request):
-    """One compile per run on the Mac; no Mac means a skip with a reason."""
+    """One compile per run on the Mac. There is no Mac-less mode: the gate refuses the level before
+    the first case, and a hand-run here is red rather than quietly green."""
     if not MAC.get("host"):
-        pytest.skip("AGENTS.local.md 里没有 mac.host：iPad 的纯逻辑用例在 Mac 上编译运行")
+        pytest.fail("`.env` 里没有 MAC_HOST：iPad 的纯逻辑用例只能在 Mac 上编译运行")
     if not PLINK.exists() or not PSCP.exists():
-        pytest.skip("找不到 plink/pscp：%s" % PLINK)
+        pytest.fail("找不到 plink/pscp：%s" % PLINK)
     if not _mac_ready():
-        pytest.skip("Mac %s:%s 连不上（SSH 隧道没开时就是这样）"
+        pytest.fail("Mac %s:%s 连不上（SSH 隧道没开时就是这样）"
                     % (MAC.get("host"), MAC.get("port", 22)))
     request.node.add_marker(pytest.mark.parameter("host", "mac"))
     return build_on_mac()

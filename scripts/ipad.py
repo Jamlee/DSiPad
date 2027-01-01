@@ -1,6 +1,6 @@
 """Talk to the jailbroken iPad from the host: status, app restart, logs, tweak install.
 
-The credentials come from `AGENTS.local.md` through `test/localenv.py`, so nothing about a real
+The credentials come from `.env` through `test/localenv.py`, so nothing about a real
 machine lives in the repository.
 
 `kill -9` is deliberately absent. A hard-killed app on this device sits in `TXs` — killed but never
@@ -28,9 +28,12 @@ sys.path.insert(0, str(ROOT / "test"))
 
 import localenv  # noqa: E402
 
-CFG = localenv.load()
-IPAD = CFG.get("ipad") or {}
-PLINK = Path(CFG.get("plink") or r"C:\Program Files\PuTTY\plink.exe")
+IPAD = {
+    "ip": localenv.get("IPAD_IP"),
+    "hostkey": localenv.get("IPAD_HOSTKEY"),
+    "password": localenv.get("IPAD_PASSWORD"),
+}
+PLINK = Path(localenv.get("PLINK", r"C:\Program Files\PuTTY\plink.exe"))
 PSCP = PLINK.with_name("pscp.exe")
 
 DEFAULT_APP = "com.libretro.dist.RetroArch"
@@ -52,7 +55,7 @@ class Unreachable(RuntimeError):
 def sh(cmd, timeout=30):
     """Run one shell line on the iPad and return (rc, output)."""
     if not IPAD.get("ip"):
-        raise Unreachable("AGENTS.local.md has no ipad.ip")
+        raise Unreachable("`.env` has no IPAD_IP")
     if not PLINK.exists():
         raise Unreachable("no ssh client: %s" % PLINK)
     argv = [str(PLINK), "-ssh", "-batch", "-hostkey", IPAD.get("hostkey", ""),

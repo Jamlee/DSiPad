@@ -315,19 +315,18 @@ internal sealed class MainForm : Form
 
     private void Say(string line) => _log.AppendText(line + Environment.NewLine);
 
-    /// <summary>The iPad address lives in `AGENTS.local.md` (gitignored), never in this source.
+    /// <summary>The iPad address lives in `.env` (gitignored), never in this source.
     /// Walk up from the binary until that file turns up; an empty box is better than a stale IP.</summary>
     private static string IpadAddress()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         for (var i = 0; i < 8 && dir != null; i++, dir = dir.Parent)
         {
-            var doc = Path.Combine(dir.FullName, "AGENTS.local.md");
+            var doc = Path.Combine(dir.FullName, ".env");
             if (!File.Exists(doc)) continue;
-            var text = File.ReadAllText(doc);
-            var block = Regex.Match(text, @"```ini\s*\n(.*?)```", RegexOptions.Singleline);
-            var scope = block.Success ? block.Groups[1].Value : text;
-            var ip = Regex.Match(scope, @"^\s*ipad\.ip\s*=\s*(\S+)", RegexOptions.Multiline);
+            // Same shape the Python reader accepts: `KEY=value`, optional `export`, quoted values.
+            var ip = Regex.Match(File.ReadAllText(doc), @"^\s*(?:export\s+)?IPAD_IP\s*=\s*(\S+)",
+                                 RegexOptions.Multiline);
             if (ip.Success) return ip.Groups[1].Value.Trim('"', '\'');
         }
         return "";
