@@ -1,7 +1,8 @@
 # The documents state numbers that the code owns: the listening ports, how many instrumented cases
-# exist, and the package type of the .deb. These four cases read the truth out of the code and assert
+# exist, and the package type of the .deb. These cases read the truth out of the code and assert
 # the prose against it, so a change in one without the other is red instead of silently stale. The
-# fourth is the language of `CHANGELOG.md`, which the changelog skill keeps English-only.
+# other two guard the language of `CHANGELOG.md` and keep lab-only install details out of README
+# and the install docs.
 
 import json
 import re
@@ -66,6 +67,23 @@ def cjk_lines(text):
             for number, line in enumerate(text.splitlines(), 1) if CJK.search(line)]
 
 
+README_DOCS = (ROOT / "README.md", ROOT / "README.zh-CN.md")
+INSTALL_DOCS = (ROOT / "docs" / "INSTALL.md", ROOT / "docs" / "INSTALL.zh-CN.md")
+README_WORKAROUND = re.compile(
+    r"Failure \[-99\]|file manager|文件管理器|pm install|/data/local/tmp/su|"
+    r"PC install attack detected|test/phone\.py")
+INSTALL_LAB_ONLY = re.compile(
+    r"pm install|/data/local/tmp/su|PC install attack detected|test/phone\.py|"
+    r"ColorOS V\d|OPPO R17|PBDM00")
+
+
+def lab_only_hits(doc, pattern):
+    """Lines in a user doc that carry a test-only install workaround or lab machine detail."""
+    return ["%s:%d %s" % (doc.name, number, line.strip())
+            for number, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1)
+            if pattern.search(line)]
+
+
 @pytest.mark.title("文档列的端口就是 protocol.json 里的那四个")
 @pytest.mark.description(
     "真值取自 `protocol.json` 的 ports。期望：`TEST-PLAN.zh-CN.md` 1.1 表格里列出的端口集合与它完全相同，"
@@ -122,3 +140,20 @@ def test_deb_package_type_matches_the_docs():
 def test_changelog_has_no_cjk():
     found = cjk_lines(CHANGELOG.read_text(encoding="utf-8"))
     assert found == [], "CHANGELOG.md 里还有中文：\n" + "\n".join(found)
+
+
+@pytest.mark.title("README 不写 ROM 绕过，安装文档不写测试机 root 流程")
+@pytest.mark.description(
+    "真值取自四份用户文档：`README.md`、`README.zh-CN.md`、`docs/INSTALL.md`、`docs/INSTALL.zh-CN.md`。"
+    "期望：README 不出现 ROM 安装绕过办法（`Failure [-99]`、`file manager`、`文件管理器`、`pm install`、"
+    "`/data/local/tmp/su`、`PC install attack detected`、`test/phone.py`）；安装文档可以保留一行面向用户的"
+    "ROM 兜底说明，但不能写测试机的 root 装包办法、机型或 ROM 版本。失败会怎样：新用户照着 README "
+    "去文件管理器装 APK，而普通 Android 的标准路径本来就是 `adb install -r`；测试机限制该留在 "
+    "`AGENTS.md` 和 `TEST-PLAN.zh-CN.md`，混进用户文档就把内部测试环境当成产品说明。")
+def test_user_docs_carry_no_lab_only_install_workaround():
+    found = []
+    for doc in README_DOCS:
+        found.extend(lab_only_hits(doc, README_WORKAROUND))
+    for doc in INSTALL_DOCS:
+        found.extend(lab_only_hits(doc, INSTALL_LAB_ONLY))
+    assert found == [], "用户文档里混入测试机专用说明：\n" + "\n".join(found)

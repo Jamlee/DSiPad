@@ -61,6 +61,23 @@ One row per finding:
 - Shared skills live in `.agents/skills/`. A skill that only makes sense on one machine is named
   `local-<purpose>`; `.gitignore` keeps it out of git.
 
+## Guard selection: code first, skill second
+
+A rule in code is not forgotten; skill text is the fallback. For each finding, pick the cheapest
+code guard that catches this bug class before writing a skill line:
+
+| Bug class | Guard to add first |
+|---|---|
+| Static contract, forbidden text, stale number | A contract test (`test/test_docs.py`, `test/test_contract.py`) or custom lint rule; JS/TS would use oxc. |
+| Test passes while the bug is present | Mutation check: plant a deliberate bug, confirm the named case turns red, remove the plant (`stryker-js` for JS/TS; in this Java/C/Python tree, temporary patch + named case). |
+| Network drop, reorder, crash replay | Deterministic fault injection/replay (`turmoil` for Rust/tokio; loopback and `fakeipad` cases here). |
+| Timing/concurrency that must never break | Model check (TLA+) only for must-never-break invariants, not routine UI or docs. |
+| Logic that must hold for all inputs | Proof (Lean) only for must-never-break invariants such as payments; not routine work. |
+
+Start with the first two for ordinary work: static contract/lint checks and planted-bug/mutation
+checks. The formal tools are reserved for critical invariants. If code can hold the rule, add the
+guard and delete the prose rule; a skill keeps only judgement code cannot express.
+
 ## 4. Skill upkeep
 
 Skills rot: rules go stale when code or tests change, two skills grow the same rule, and a skill
