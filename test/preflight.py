@@ -24,8 +24,8 @@ ROOT = TEST.parent
 sys.path.insert(0, str(TEST))
 
 import localenv  # noqa: E402
+import phone  # noqa: E402  (test/phone.py: the app's files and the accessibility switch)
 
-PHONE_PKG = "com.jamlee.ds4ipad"
 DATA_PORT = 9000
 WHOAMI = b"WHOAMI "
 
@@ -33,14 +33,8 @@ OK, TODO, MANUAL, ABSENT = "ok", "todo", "manual", "absent"
 MARK = {OK: "[ ok ]", TODO: "[todo]", MANUAL: "[?   ]", ABSENT: "[ -- ]"}
 
 
-def _cfg():
-    return localenv.load()
-
-
-def _adb(cfg):
-    if cfg.get("adb"):
-        return cfg["adb"]
-    return str(Path.home() / "AppData/Local/Android/Sdk/platform-tools/adb.exe")
+def _adb():
+    return localenv.get("ADB") or str(Path.home() / "AppData/Local/Android/Sdk/platform-tools/adb.exe")
 
 
 def _sh(cmd, timeout=20):
@@ -49,21 +43,21 @@ def _sh(cmd, timeout=20):
     return (r.stdout or "") + (r.stderr or "")
 
 
-def phone_serial(cfg):
+def phone_serial():
     """One attached machine, or None. Two transports (USB and TCP) mean the same handset.
 
     Order is the project's: a local AVD first, then the handset. An AVD is the machine a mapping
     or macro change is developed on — it resets in a minute and allows the accessibility switch to
     be set from adb — so naming the handset first sent a person to fix the wrong machine on
     2026-12-09, when emulator-5554 sat on the same adb server. `ANDROID_SERIAL` or `phone.serial`
-    in AGENTS.local.md still decides when one of them names a serial.
+    in `.env` (`PHONE_SERIAL`, `ANDROID_SERIAL`) still decides when one of them names a serial.
     """
-    want = (os.environ.get("ANDROID_SERIAL") or (cfg.get("phone") or {}).get("serial") or "").strip()
-    out = _sh([_adb(cfg), "devices"])
+    want = (os.environ.get("ANDROID_SERIAL") or localenv.get("PHONE_SERIAL") or "").strip()
+    out = _sh([_adb(), "devices"])
     serials = [l.split("\t")[0] for l in out.splitlines()[1:] if "\tdevice" in l]
     if want:
         return want if want in serials else None
-    avds = [s for s in serials if is_avd(cfg, s)]
+    avds = [s for s in serials if is_avd(s)]
     if avds:
         return avds[0]
     phones = [s for s in serials if not s.startswith("emulator-")]
@@ -73,30 +67,40 @@ def phone_serial(cfg):
     return usb[0] if usb else phones[0]
 
 
-def is_avd(cfg, serial):
+def is_avd(serial):
     """Whether this serial is an emulator, asked of the device rather than of its name."""
-    qemu = _sh([_adb(cfg), "-s", serial, "shell", "getprop", "ro.kernel.qemu"]).strip()
-    chars = _sh([_adb(cfg), "-s", serial, "shell", "getprop", "ro.build.characteristics"]).strip()
+    qemu = _sh([_adb(), "-s", serial, "shell", "getprop", "ro.kernel.qemu"]).strip()
+    chars = _sh([_adb(), "-s", serial, "shell", "getprop", "ro.build.characteristics"]).strip()
     return qemu == "1" or chars.lower() == "emulator"
 
 
-def check_phone(cfg, serial):
+def _enable_accessibility(serial):
+    """Put the app's accessibility switch back when the machine allows it: an AVD, or a phone with
+    root. One implementation, in `test/phone.py`, so this doctor and the suites repair it the same
+    way; a helper that cannot be imported is a "no" rather than a crash."""
+    try:
+        return bool(phone.enable_accessibility(serial))
+    except Exception:                              # noqa: BLE001
+        return False
+
+
+def check_phone(serial):
     """Screen, stay-awake and the language slot -- the three that silently ruined a run."""
     items = []
     if not serial:
         items.append((ABSENT, "手机", "没连上：插 USB，或 adb connect <手机地址>:5555"))
         return items
     items.append((OK, "手机", "在 adb 上：%s" % serial))
-    avd = is_avd(cfg, serial)
+    avd = is_avd(serial)
 
-    power = _sh([_adb(cfg), "-s", serial, "shell", "dumpsys power"])
+    power = _sh([_adb(), "-s", serial, "shell", "dumpsys power"])
     awake = "mWakefulness=Awake" in power
     items.append((OK if awake else TODO, "手机 · 屏幕",
                   "亮着" if awake else "灭着：按一下电源键点亮，别用音量键凑"))
 
     # 0 means the phone sleeps even while charging; the device suites then screenshot black. An
     # AVD has no battery and no such setting, so the item is not a blocker there.
-    stay = _sh([_adb(cfg), "-s", serial, "shell", "settings", "get", "global",
+    stay = _sh([_adb(), "-s", serial, "shell", "settings", "get", "global",
                 "stay_on_while_plugged_in"]).strip()
     awake_forever = stay not in ("", "0", "null")
     if avd:
@@ -109,36 +113,34 @@ def check_phone(cfg, serial):
     # The pad is only listened to from two places: the activity's own window while it is in
     # front, and this service when it is not. A reinstall drops the service registration, and
     # then the card still says online (the bus keeps beating) while every button does nothing.
-    svc = _sh([_adb(cfg), "-s", serial, "shell", "settings", "get", "secure",
+    svc = _sh([_adb(), "-s", serial, "shell", "settings", "get", "secure",
                "enabled_accessibility_services"]).strip()
-    on = _sh([_adb(cfg), "-s", serial, "shell", "settings", "get", "secure",
+    on = _sh([_adb(), "-s", serial, "shell", "settings", "get", "secure",
               "accessibility_enabled"]).strip()
-    # An AVD allows this switch to be set from adb, so it is turned on here instead of reported:
-    # doing it is the reason mapping work runs on an AVD at all.
-    if avd and not ("PadAccessibilityService" in svc and on == "1"):
-        _sh([_adb(cfg), "-s", serial, "shell", "settings", "put", "secure",
-             "enabled_accessibility_services", "%s/%s.PadAccessibilityService"
-             % (PHONE_PKG, PHONE_PKG)])
-        _sh([_adb(cfg), "-s", serial, "shell", "settings", "put", "secure",
-             "accessibility_enabled", "1"])
-        svc = _sh([_adb(cfg), "-s", serial, "shell", "settings", "get", "secure",
-                   "enabled_accessibility_services"]).strip()
-        on = _sh([_adb(cfg), "-s", serial, "shell", "settings", "get", "secure",
-                  "accessibility_enabled"]).strip()
+    # An AVD allows this switch to be set from adb, and so does a rooted phone; where neither is
+    # true the item stays a blocker, because then only a person can put it back. The attempt lives
+    # in `paddev` so this doctor and the BDD suite repair it the same way.
+    repaired = False
+    if not ("PadAccessibilityService" in svc and on == "1"):
+        repaired = _enable_accessibility(serial)
+        if repaired:
+            svc = _sh([_adb(), "-s", serial, "shell", "settings", "get", "secure",
+                       "enabled_accessibility_services"]).strip()
+            on = _sh([_adb(), "-s", serial, "shell", "settings", "get", "secure",
+                      "accessibility_enabled"]).strip()
     served = "PadAccessibilityService" in svc and on == "1"
     items.append((OK if served else TODO, "手机 · 无障碍服务",
-                  "已接管手柄输入" if served
-                  else "没开（读回 %r）：设置 -> 无障碍 -> DSiPad 打开；"
-                       "装包、`am force-stop` 都会把它清掉，不开只有 App 在前台时按键才算数"
-                       % (svc or on)))
+                  "已接管手柄输入（刚由 adb / root 补回）" if repaired
+                  else "已接管手柄输入" if served
+                  else "没开（读回 %r）：设置 -> 无障碍 -> DSiPad 打开；装包会把它清掉，"
+                       "这台机器没有 root，adb 补不回来" % (svc or on)))
 
     # Second source: what the app itself answered, the same number the home-screen bar is drawn
     # from. The system switch above says what was asked for; acc.json says what the app saw.
     # They disagree only when the service was killed after registration, and then the bar is
     # telling the user the opposite of the truth — silently, because a bar that is wrong looks
     # exactly like a bar that is right.
-    acc = _sh([_adb(cfg), "-s", serial, "shell", "run-as", PHONE_PKG, "cat",
-               "files/acc.json"]).strip()
+    acc = phone.read(serial, "files/acc.json").strip()
     m = re.search(r'"on"\s*:\s*(\d+)', acc)
     if not m:
         items.append((MANUAL, "手机 · 无障碍（App 侧）",
@@ -150,8 +152,7 @@ def check_phone(cfg, serial):
     else:
         items.append((OK, "手机 · 无障碍（App 侧）", "与系统开关一致"))
 
-    prefs = _sh([_adb(cfg), "-s", serial, "shell", "run-as", PHONE_PKG, "cat",
-                 "shared_prefs/ds4ipad.xml"])
+    prefs = phone.read(serial, "shared_prefs/ds4ipad.xml")
     m = re.search(r'name="lang">([^<]*)<', prefs)
     lang = m.group(1) if m else "(读不到)"
     # Every instrumented case asserts Chinese labels on screen, so "en" turns eighteen of
@@ -165,7 +166,7 @@ def check_phone(cfg, serial):
     return items
 
 
-def ipad_foreground(cfg):
+def ipad_foreground():
     """Whether the app is still writing its log, read in one ssh call.
 
     iOS suspends the app the moment the screen goes off, and a sleeping iPad looks exactly
@@ -178,10 +179,11 @@ def ipad_foreground(cfg):
     phone every 5 s and logs each probe, so a log that has not grown for 20 s means suspended,
     whatever the screen looks like.
     """
-    ipad = cfg.get("ipad") or {}
-    plink = cfg.get("plink") or r"C:\Program Files\PuTTY\plink.exe"
+    ipad = {"ip": localenv.get("IPAD_IP"), "hostkey": localenv.get("IPAD_HOSTKEY"),
+            "password": localenv.get("IPAD_PASSWORD")}
+    plink = localenv.get("PLINK", r"C:\Program Files\PuTTY\plink.exe")
     if not (ipad.get("ip") and Path(plink).exists()):
-        return None, "读不到日志心跳（缺 plink 或 ipad.ip）"
+        return None, "读不到日志心跳（缺 plink 或 IPAD_IP）"
     # Pick the newest container by log mtime: reinstalls leave old containers behind, and a
     # glob-first match would read a stale log that stopped growing after the previous install.
     cmd = ('date +%H:%M:%S; f=$(ls -t /var/mobile/Containers/Data/Application/*/Documents/dsipad.log '
@@ -216,12 +218,12 @@ def ipad_foreground(cfg):
                    "设置 -> 显示与亮度 -> 自动锁定 = 永不" % age)
 
 
-def check_ipad(cfg):
+def check_ipad():
     """Reachability by the same packet the app uses, then whether the app is still awake."""
     items = []
-    ip = (cfg.get("ipad") or {}).get("ip")
+    ip = localenv.get("IPAD_IP")
     if not ip:
-        items.append((ABSENT, "iPad", "AGENTS.local.md 里没有 ipad.ip"))
+        items.append((ABSENT, "iPad", "`.env` 里没有 IPAD_IP"))
         return items
     reachable = False
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -243,7 +245,7 @@ def check_ipad(cfg):
     # says nothing about the theme scenarios; only the app's own log does.
     if not reachable:
         return items
-    awake, detail = ipad_foreground(cfg)
+    awake, detail = ipad_foreground()
     if awake is True:
         items.append((OK, "iPad · 前台", detail))
     elif awake is False:
@@ -253,11 +255,10 @@ def check_ipad(cfg):
     return items
 
 
-def report(cfg=None):
+def report():
     """Print the checklist; return the reasons device cases cannot run (empty when ready)."""
-    cfg = cfg or _cfg()
-    serial = phone_serial(cfg)
-    items = check_phone(cfg, serial) + check_ipad(cfg)
+    serial = phone_serial()
+    items = check_phone(serial) + check_ipad()
     for state, name, detail in items:
         print("  %s %-16s %s" % (MARK[state], name, detail))
     blockers = ["%s：%s" % (n, d) for s, n, d in items if s in (TODO, ABSENT)]

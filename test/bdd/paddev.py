@@ -1,6 +1,6 @@
 # Device plumbing for the BDD suite: real iPad over SSH, real phone over adb.
 #
-# Addresses, passwords and host keys come from AGENTS.local.md through localenv, so nothing
+# Addresses, passwords and host keys come from `.env` through localenv, so nothing
 # secret lives in the repository. Every helper raises pytest.skip with a named reason when a
 # device is absent: an absent environment is a skip, never a pass.
 
@@ -22,13 +22,18 @@ TEST = HERE.parent
 ROOT = TEST.parent
 sys.path.insert(0, str(TEST))
 
+import rootshell  # noqa: E402  (test/rootshell.py: where the root binary is, or that there is none)
 import localenv  # noqa: E402
+import phone  # noqa: E402  (test/phone.py: the app's files and the accessibility switch)
 
-CFG = localenv.load()
-IPAD = CFG.get("ipad", {})
-PLINK = CFG.get("plink") or r"C:\Program Files\PuTTY\plink.exe"
-if CFG.get("adb"):
-    ADB = CFG["adb"]
+IPAD = {
+    "ip": localenv.get("IPAD_IP"),
+    "hostkey": localenv.get("IPAD_HOSTKEY"),
+    "password": localenv.get("IPAD_PASSWORD"),
+}
+PLINK = localenv.get("PLINK", r"C:\Program Files\PuTTY\plink.exe")
+if localenv.get("ADB"):
+    ADB = localenv.get("ADB")
 elif os.name == "nt":
     ADB = str(Path.home() / "AppData/Local/Android/Sdk/platform-tools/adb.exe")
 else:
@@ -40,7 +45,7 @@ THEME_SRC = ROOT / "ios" / "DsiPad" / "DsiPad.m"
 def need_ipad():
     """Skip unless the iPad answers on 22. A sleeping iPad answers nothing, so probe once."""
     if not IPAD.get("ip"):
-        pytest.skip("AGENTS.local.md 里没有 ipad.ip（地址和口令不进仓库）")
+        pytest.skip("`.env` 里没有 IPAD_IP（地址和口令不进仓库）")
     if not Path(PLINK).exists():
         pytest.skip("找不到 plink：%s" % PLINK)
     s = socket.socket()
@@ -63,7 +68,7 @@ def ssh(cmd, timeout=60):
     with a named reason instead of hanging the run. Callers that need longer pass their own.
     """
     if not IPAD.get("ip") or not IPAD.get("hostkey"):
-        pytest.fail("AGENTS.local.md 里没有 ipad.ip / ipad.hostkey：这台机器连不到 iPad"
+        pytest.fail("`.env` 里没有 IPAD_IP / IPAD_HOSTKEY：这台机器连不到 iPad"
                     "（不是产品缺陷，也不是本机该跑的用例）")
     r = subprocess.run([PLINK, "-ssh", "-hostkey", IPAD["hostkey"], "-pw", IPAD.get("password", ""),
                         "-batch", "root@" + IPAD["ip"], cmd],
@@ -118,7 +123,7 @@ def phone_serial():
     # `ANDROID_SERIAL` first: it is the one way to point a run at a machine, and honouring the
     # config over it meant `ANDROID_SERIAL=emulator-5554` still drove the handset — which is how a
     # bench step ended up on a phone that cannot create pads.
-    want = (os.environ.get("ANDROID_SERIAL") or (CFG.get("phone") or {}).get("serial") or "").strip()
+    want = (os.environ.get("ANDROID_SERIAL") or localenv.get("PHONE_SERIAL") or "").strip()
     if want and want in serials:
         return want
     if not serials:
@@ -141,20 +146,27 @@ def is_avd(serial):
             == "emulator")
 
 
-def enable_accessibility(serial):
-    """Turn the app's accessibility service on from adb; True when it is on afterwards.
+def su(serial, cmd, timeout=15):
+    """Stdout of one command run as root, or None when this machine has no root.
 
-    Only an AVD answers this: `settings put secure` needs WRITE_SECURE_SETTINGS, which the shell
-    uid has on an AVD with `adb root` and never has on this ColorOS build. Doing it here is the
-    point of running on an AVD at all — every install and every force-stop clears the switch,
-    and on the phone only a person can put it back.
+    The binary is searched for rather than assumed: it is `su` on most phones and
+    `/data/local/tmp/su` on this handset, where `su` is not on PATH at all. `rootshell` owns that
+    search and the short timeout that turns an unanswered prompt into a plain "no".
     """
-    pkg = "com.jamlee.ds4ipad"
-    svc = "%s/%s.PadAccessibilityService" % (pkg, pkg)
-    adb(serial, "shell", "settings", "put", "secure", "enabled_accessibility_services", svc)
-    adb(serial, "shell", "settings", "put", "secure", "accessibility_enabled", "1")
-    got = adb(serial, "shell", "settings", "get", "secure", "enabled_accessibility_services")
-    return "PadAccessibilityService" in got
+    got = rootshell.run(serial, cmd, timeout)
+    return got[1] if got and got[0] == 0 else None
+
+
+def enable_accessibility(serial):
+    """Turn the app's accessibility service on from the outside; True when it is on afterwards.
+
+    Two machines answer this: an AVD, where the shell uid holds WRITE_SECURE_SETTINGS, and a rooted
+    phone, where the same `settings put` runs as uid 0. A phone without root has no way in, and then
+    the switch is the one thing a person has to put back by hand. Every force-stop takes the switch
+    away and a scenario that restarts the app has to leave the bench able to receive keys, so this
+    sits in `test/phone.py` where `preflight` and the UI suite reach the same one.
+    """
+    return phone.enable_accessibility(serial)
 
 
 def phone_focused(serial):
@@ -283,10 +295,7 @@ def accessibility_on(serial):
     pad still reads "online" (the heartbeat keeps going) while every button does nothing, so a
     bench check has to read the switch itself.
     """
-    svc = adb(serial, "shell", "settings get secure enabled_accessibility_services")
-    on = adb(serial, "shell", "settings get secure accessibility_enabled")
-    served = "PadAccessibilityService" in (svc or "") and (on or "").strip() == "1"
-    return 1 if served else 0
+    return 1 if phone.accessibility_on(serial) else 0
 
 
 def phone_acc(serial):
@@ -295,12 +304,12 @@ def phone_acc(serial):
     Written on the same resume pass that decides whether the top bar shows, so a scenario can hold
     the app's opinion next to `settings get secure` instead of trusting either one alone.
     """
-    return _json_of(adb(serial, "shell", "run-as %s cat files/acc.json 2>/dev/null" % PHONE_PKG))
+    return _json_of(phone.read(serial, "files/acc.json"))
 
 
 def phone_state(serial):
-    """Same probe on the phone. A debug build allows `run-as`, so files/ is readable over adb."""
-    return _json_of(adb(serial, "shell", "run-as %s cat files/state.json 2>/dev/null" % PHONE_PKG))
+    """Same probe on the phone: `files/` is read as root, so any build answers it."""
+    return _json_of(phone.read(serial, "files/state.json"))
 
 
 def phone_ui(serial):
@@ -310,7 +319,7 @@ def phone_ui(serial):
     taps ten labelled controls, so the suite was spending its minutes in that JVM. The app walks
     its own window on a 300 ms tick and writes this file, which costs one `cat` instead.
     """
-    return _json_of(adb(serial, "shell", "run-as %s cat files/ui.json 2>/dev/null" % PHONE_PKG))
+    return _json_of(phone.read(serial, "files/ui.json"))
 
 
 def phone_page_state(serial):
@@ -322,8 +331,7 @@ def phone_page_state(serial):
     place, so a reader can see the previous frame or the new one and never a half-written body; a
     read that comes back empty is the app not having written it, and the caller should say so.
     """
-    cmd = "run-as %s cat files/page.json 2>/dev/null" % PHONE_PKG
-    return _json_of(adb(serial, "shell", cmd))
+    return _json_of(phone.read(serial, "files/page.json"))
 
 
 def phone_cfg_ip(serial):
@@ -332,9 +340,8 @@ def phone_cfg_ip(serial):
     Read from the preferences rather than the screen: a card can say "connected" while the target
     is loopback, and that is exactly the state a killed instrumented run leaves behind.
     """
-    out = adb(serial, "shell",
-              "run-as %s cat shared_prefs/ds4ipad.xml 2>/dev/null" % PHONE_PKG) or ""
-    m = re.search(r'name="ip">([^<]*)<', out)
+    out = phone.read(serial, "shared_prefs/ds4ipad.xml")
+    m = re.search(r'name="ip">([^<]*)<', out or "")
     return (m.group(1) if m else "").strip()
 
 

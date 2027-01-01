@@ -543,7 +543,7 @@ def phone_unbind(phone):
 
 
 def _ipad_ip(text):
-    """`iPad 的地址` in a feature stands for `ipad.ip` from `AGENTS.local.md`.
+    """`iPad 的地址` in a feature stands for `IPAD_IP` from `.env`.
 
     An address typed into a feature file breaks the day the LAN changes, and it names a house. The
     step reads the address the run is configured for; anything else in the quotes is used as typed.
@@ -1072,8 +1072,7 @@ def _virt_port(phone):
 
     它落在哪一位由「开的时候哪一位空着」决定，用例写死 P1 会在别的布局下假绿或假红。
     """
-    xml = D.adb(phone.serial, "shell",
-                "run-as com.jamlee.ds4ipad cat shared_prefs/ds4ipad.xml")
+    xml = D.phone.read(phone.serial, "shared_prefs/ds4ipad.xml")
     m = re.search(r'name="own(\d)">virt<', xml or "")
     return int(m.group(1)) + 1 if m else None
 

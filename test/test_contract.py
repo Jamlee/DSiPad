@@ -599,7 +599,9 @@ def test_仓库里没有密钥库与明文口令():
     offenders = []
     for rel in tracked():
         path = ROOT / rel
-        if path.stat().st_size > 512 * 1024:
+        # A file deleted in the working tree but not yet committed is still tracked: it has nothing
+        # to scan, and failing to stat it says nothing about a password in the repository.
+        if not path.exists() or path.stat().st_size > 512 * 1024:
             continue
         try:
             text = path.read_text(encoding="utf-8", errors="ignore")

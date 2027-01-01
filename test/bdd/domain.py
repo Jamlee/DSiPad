@@ -346,7 +346,6 @@ class Phone:
         self._state_hint = ""
         self._dirty = True
         self.acc_off = False
-        self.acc_lost = False
         # Where the wall clock went: a scenario is a dozen reads of a 1.7s dump, and a claim about
         # "it is faster now" needs those numbers, not the total (which also moves with the device).
         self.n_dump = 0
@@ -467,8 +466,8 @@ class Phone:
         """Raise the app and clear whatever sits on top of it.
 
         `am start` on an already-resumed app only hands the intent over: the window above it stays
-        and every wake-up waits out its full timeout for a screen that is the file manager, the
-        installer or the settings page. That is the state a run starts in right after an install,
+        and every wake-up waits out its full timeout for a screen that is the settings page or a
+        leftover install page. That is the state a run starts in after a manual poke at the phone,
         so dismiss the cover instead of waiting for it to leave.
         """
         # --activity-clear-top：上一条场景可能把 App 留在映射页或设置页，那时 `am start`
@@ -504,35 +503,33 @@ class Phone:
     def _kill_process(self):
         """Kill the app for real, and prove it died.
 
-        `am kill` is refused on this ROM — the shell uid has no KILL_BACKGROUND_PROCESSES, and it
-        prints the SecurityException as ordinary output. The step used to look done while the app
-        kept sending, so every "the card goes grey" scenario failed 15 s later as though the
-        offline rule were broken. `am force-stop` is the one that works; it also clears this app's
-        accessibility service, so the switch is read either side and a run that lost it says so
-        rather than leaving a bench where the card reads online and no key arrives.
+        `am force-stop` is the one kill this ROM allows: `am kill` is refused (the shell uid has no
+        KILL_BACKGROUND_PROCESSES, and the refusal arrives as ordinary output, not as an error). It
+        leaves the package stopped and the system answers that by taking the app's service out of the
+        enabled list — `_repair_acc` puts it back, and that repair is what makes a device run
+        unattended.
+
+        The step used to look done while the app kept sending, so every "the card goes grey" scenario
+        failed 15 s later as though the offline rule were broken. The kill is followed by a read of
+        `pidof`, and a process that is still there fails the step.
         """
         self.to_background()
-        was = D.accessibility_on(self.serial)
         D.adb(self.serial, "shell", "am", "force-stop", D.PHONE_PKG)
         if not self._wait(lambda: not D.phone_running(self.serial), 5.0):
             pytest.fail("App 还在跑（force-stop 没生效）：后面那些「卡片变灰」的断言验不出东西")
-        if was:
-            self.acc_lost = True
 
-    def _check_acc_survived(self):
-        """After a kill-and-restart, the switch has to still be on, or every later scenario reads
-        a green card while no key reaches the app."""
-        if not self.acc_lost:
+    def _repair_acc(self):
+        """Put the accessibility switch back after a kill; fail when this machine cannot.
+
+        An AVD and a rooted phone both let adb write the setting, and writing it is also what makes
+        the system bind the service and start the app again — so this runs before `_start`, never
+        where the app is meant to stay dead. A phone with no root has no way in, and there a person
+        has to flip the switch; that is the one step of a device run such a phone cannot do alone.
+        """
+        if D.enable_accessibility(self.serial):
             return
-        self.acc_lost = False
-        if D.accessibility_on(self.serial) >= 1:
-            return
-        # An AVD allows the switch to be set from adb, so a lost switch there is repaired instead
-        # of failing the rest of the run.
-        if D.is_avd(self.serial) and D.enable_accessibility(self.serial):
-            return
-        pytest.fail("强杀 App 之后无障碍开关被系统清掉了：这台 ROM 上只能人手动打开"
-                    "（设置 → 无障碍 → 已下载的服务 → DSiPad），再重跑这一组")
+        pytest.fail("App 被停之后无障碍开关被系统清掉了，这台机器没有 root，adb 补不回来："
+                    "人手动打开（设置 → 无障碍 → 已下载的服务 → DSiPad）再重跑这一组")
 
     def restart(self):
         """Cold start: kill the process, wipe the probe, start again.
@@ -541,14 +538,18 @@ class Phone:
         scenario would pass without the HELLO reunion ever happening.
         """
         self._kill_process()
+        self._repair_acc()
         self.clear_events()
         self._start()
         if not self.in_front():
             pytest.skip("手机上的 App 重启后没回到前台（锁屏或被 ROM 拦了）")
-        self._check_acc_survived()
 
     def stop(self):
-        """Kill the app and leave it dead — the iPad then has nothing sending it pad state."""
+        """Kill the app and leave it dead — the iPad then has nothing sending it pad state.
+
+        No repair here: writing the switch back is what starts the app again. The next `restart`
+        repairs it.
+        """
         self._kill_process()
 
     # ---------- 界面 ----------
@@ -625,7 +626,7 @@ class Phone:
         """The probe file as it stands, deduplicated for a moment only.
 
         `_settle` and `screen()` ask within the same step and both want the same read; one
-        `run-as cat files/ui.json` is 65 ms on an AVD and a step must not pay for it twice. The
+        `phone.read` of `files/ui.json` is 65 ms on an AVD and a step must not pay for it twice. The
         50 ms window is short enough that the settle loop (60 ms apart) still sees every beat.
         """
         now = time.monotonic()
@@ -680,7 +681,7 @@ class Phone:
     def _snapshot(self):
         """The app's own answer to "what is on screen", or [] when it has nothing to say.
 
-        One `run-as cat files/ui.json` instead of a `uiautomator` JVM. The file is rewritten by the
+        One read of `files/ui.json` instead of a `uiautomator` JVM. The file is rewritten by the
         app on a 300 ms tick while one of its windows is attached, so an entry older than
         `SNAP_MAX_AGE` is not a picture of this moment and is treated as absent — the caller then
         pays for a dump. Every read also carries the page it was written on, because a label found
@@ -1027,8 +1028,7 @@ class Phone:
     def prefs(self, key):
         """prefs 里某一项的值。设置页那几条断言要的是「真的落盘了」，
         看界面只能说明这一刻画出来了，看 prefs 才知道下次打开还在不在。"""
-        out = D.adb(self.serial, "shell",
-                    "run-as %s cat shared_prefs/ds4ipad.xml" % D.PHONE_PKG)
+        out = D.phone.read(self.serial, "shared_prefs/ds4ipad.xml")
         m = re.search(r'name="%s">([^<]*)<' % key, out or "")
         return m.group(1) if m else ""
 
@@ -1127,8 +1127,7 @@ class Phone:
         previous process would otherwise describe the screen of a run that already ended.
         """
         D.adb(self.serial, "shell", "logcat", "-c")
-        D.adb(self.serial, "shell",
-              "run-as %s rm -f files/state.json files/ui.json 2>/dev/null" % D.PHONE_PKG)
+        D.phone.remove(self.serial, "files/state.json", "files/ui.json")
         self._snap_ts = 0.0
 
     def events(self):
