@@ -17,7 +17,7 @@ import android.widget.TextView;
 
 /**
  * Theme picker as a full page, matching the proposal: back arrow, tagline,
- * a two-column grid of the 13 skins, and a footer naming the active one.
+ * a two-column grid of the 30 skins, and a footer naming the active one.
  */
 public class ThemeActivity extends Activity {
 
@@ -74,8 +74,8 @@ public class ThemeActivity extends Activity {
         LinearLayout page = Page.screen(this, L.s("主题", "Theme"));
         LinearLayout body = Page.body(this, page);
 
-        TextView tag = Ui.label(this, L.s("13 套皮肤，点哪套用哪套",
-                "13 skins, tap one to apply"), 12, Ui.SUB, false);
+        TextView tag = Ui.label(this, L.s("30 套皮肤，点哪套用哪套",
+                "30 skins, tap one to apply"), 12, Ui.SUB, false);
         LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         tagLp.bottomMargin = Ui.dp(this, 10);

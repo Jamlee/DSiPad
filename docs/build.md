@@ -72,7 +72,9 @@ python scripts/build_ios.py            # DsiPad, rdmfi.dylib, dsipadd -> dist/ip
 python scripts/build_ios.py app        # one product only: app / tweak / daemon
 ```
 
-The app target goes through `xcodebuild` (`iphoneos`, Release, signing off). The tweak and the daemon
+The app target goes through `xcodebuild` (`-target DsiPad`, `iphoneos`, Release, signing off). The
+`-target` route builds against the iPhoneOS SDK bundled with Xcode; the scheme route would also
+require the downloadable iOS platform, which only `test/ipad_ui.py` needs. The tweak and the daemon
 go through `xcrun --sdk iphoneos clang`. The project has signing switched off, so the app target
 produces an unsigned `DsiPad`, and `ldid` signs it at the final path on the device.
 

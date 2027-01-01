@@ -46,7 +46,7 @@ CASES = {
     "testThemePickerListsTiles": (
         "主题页列出全部主题",
         "Premise: the app has just launched on an iPad simulator. Expectation: tapping the theme "
-        "button presents the picker and it lists one tile per theme (13 today), each reachable by "
+        "button presents the picker and it lists one tile per theme (30 today), each reachable by "
         "its `tile:<key>` identifier. Consequence if it fails: a user cannot switch the skin on the "
         "iPad itself, and cross-end theme sync has no local control to fall back on."),
 }
@@ -111,7 +111,7 @@ def publish(records):
 
 
 def pack():
-    """One archive instead of a dozen scp calls: the app, its 13 theme images and the test target."""
+    """One archive instead of a dozen scp calls: the app, its 30 theme images and the test target."""
     tmp = Path(tempfile.gettempdir()) / "dsipad-ui.zip"
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted((ROOT / "ios").rglob("*")):

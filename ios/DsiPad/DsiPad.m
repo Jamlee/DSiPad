@@ -810,10 +810,282 @@ static RDTheme *gTheme;
     if (arr) return arr;
     NSMutableArray *a = [NSMutableArray array];
 
-    /* 1. default: pink-violet */
+    /* 1. juuren: 巨人 */
     RDTheme *t1 = [RDTheme new];
-    t1.key = @"default"; t1.label = @"默认"; t1.glyph = @"柄"; t1.dark = NO; t1.hideBg = NO; t1.bgName = @"bg.jpg";
-    t1.c = @{@"bg": @0xFBEFFF, @"bg2": @0xEDE6FE, @"bg3": @0xFBF3FF,
+    t1.key = @"juuren"; t1.label = @"巨人"; t1.glyph = @"人"; t1.serif = NO; t1.dark = YES; t1.hideBg = NO; t1.bgName = @"bg_juuren.jpg";
+    t1.c = @{@"bg": @0x0E1110, @"bg2": @0x141917, @"bg3": @0x0B0E0D,
+             @"card": @0x171D1B, @"card2": @0x202824, @"card3": @0x27332C,
+             @"text": @0xF2F5F2, @"sub": @0xC0CEC4, @"dim": @0x96A89A, @"dim2": @0x556058,
+             @"ink": @0xCFDAD2, @"ink2": @0xC8D4CB,
+             @"accent": @0x7FB37A, @"accent2": @0x8FC1E0,
+             @"accentDeep": @0x7FB37A, @"accentSoft": @0x1C2A31,
+             @"line": @0x2A332E, @"line2": @0x3A473F, @"lineOn": @0x495F4C,
+             @"lineBtn": @0x344237, @"onText": @0x0B100E,
+             @"barBG": @0x0B0E0D, @"good": @0x6FBF8A, @"warn": @0xE0B256, @"bad": @0xE0604F,
+             @"veil1": @0x0E1110, @"veil2": @0x0E1110, @"veil3": @0x0E1110,
+             @"veilA": @[@0.34, @0.74, @0.93]};
+    [a addObject:t1];
+
+    /* 2. haizei: 海贼 */
+    RDTheme *t2 = [RDTheme new];
+    t2.key = @"haizei"; t2.label = @"海贼"; t2.glyph = @"贼"; t2.serif = NO; t2.dark = YES; t2.hideBg = NO; t2.bgName = @"bg_haizei.jpg";
+    t2.c = @{@"bg": @0x120E0A, @"bg2": @0x1A140E, @"bg3": @0x0E0B07,
+             @"card": @0x1E1710, @"card2": @0x282017, @"card3": @0x33261A,
+             @"text": @0xFFF4E4, @"sub": @0xD8C3A4, @"dim": @0xA8957A, @"dim2": @0x615444,
+             @"ink": @0xE4D2B7, @"ink2": @0xDECAAE,
+             @"accent": @0xF0A03C, @"accent2": @0xFFC86E,
+             @"accentDeep": @0xF0A03C, @"accentSoft": @0x33220F,
+             @"line": @0x32271B, @"line2": @0x453324, @"lineOn": @0x6B4B29,
+             @"lineBtn": @0x49361F, @"onText": @0x1A1208,
+             @"barBG": @0x0E0B07, @"good": @0x64C08A, @"warn": @0xF0C040, @"bad": @0xE05540,
+             @"veil1": @0x120E0A, @"veil2": @0x120E0A, @"veil3": @0x120E0A,
+             @"veilA": @[@0.34, @0.74, @0.93]};
+    [a addObject:t2];
+
+    /* 3. sishen: 死神 */
+    RDTheme *t3 = [RDTheme new];
+    t3.key = @"sishen"; t3.label = @"死神"; t3.glyph = @"神"; t3.serif = NO; t3.dark = YES; t3.hideBg = NO; t3.bgName = @"bg_sishen.jpg";
+    t3.c = @{@"bg": @0x0B0C0F, @"bg2": @0x12141A, @"bg3": @0x08090C,
+             @"card": @0x16181E, @"card2": @0x1F222A, @"card3": @0x272B34,
+             @"text": @0xF4F5F7, @"sub": @0xC2C7D0, @"dim": @0x8F97A3, @"dim2": @0x50565E,
+             @"ink": @0xD1D5DC, @"ink2": @0xCACED6,
+             @"accent": @0xE4523F, @"accent2": @0xFF7A5C,
+             @"accentDeep": @0xE4523F, @"accentSoft": @0x2B1512,
+             @"line": @0x2A2E36, @"line2": @0x3A3F49, @"lineOn": @0x5F4347,
+             @"lineBtn": @0x403237, @"onText": @0x0A0B0E,
+             @"barBG": @0x08090C, @"good": @0x62C08F, @"warn": @0xE0A24B, @"bad": @0xD9453F,
+             @"veil1": @0x0B0C0F, @"veil2": @0x0B0C0F, @"veil3": @0x0B0C0F,
+             @"veilA": @[@0.34, @0.74, @0.93]};
+    [a addObject:t3];
+
+    /* 4. longzhu: 龙珠 */
+    RDTheme *t4 = [RDTheme new];
+    t4.key = @"longzhu"; t4.label = @"龙珠"; t4.glyph = @"珠"; t4.serif = NO; t4.dark = NO; t4.hideBg = NO; t4.bgName = @"bg_longzhu.jpg";
+    t4.c = @{@"bg": @0xFDF6EA, @"bg2": @0xF5EBD8, @"bg3": @0xFFFFFA,
+             @"card": @0xFFFFFF, @"card2": @0xF4EEE0, @"card3": @0xECE2CE,
+             @"text": @0x1A1612, @"sub": @0x4E463B, @"dim": @0x585045, @"dim2": @0xA39F99,
+             @"ink": @0x716B62, @"ink2": @0x8C8780,
+             @"accent": @0xC8500F, @"accent2": @0x9C3B0E,
+             @"accentDeep": @0xC64F0F, @"accentSoft": @0xF6E2C8,
+             @"line": @0xE2D8C4, @"line2": @0xD0C4AC, @"lineOn": @0xCEAA89,
+             @"lineBtn": @0xDFC8AE, @"onText": @0xFFFFFF,
+             @"barBG": @0xFFFFFA, @"good": @0x2E7A57, @"warn": @0x8A5A12, @"bad": @0x9C2B22,
+             @"veil1": @0xFDF6EA, @"veil2": @0xFDF6EA, @"veil3": @0xFDF6EA,
+             @"veilA": @[@0.11, @0.4, @0.72]};
+    [a addObject:t4];
+
+    /* 5. zhoushu: 咒术 */
+    RDTheme *t5 = [RDTheme new];
+    t5.key = @"zhoushu"; t5.label = @"咒术"; t5.glyph = @"术"; t5.serif = NO; t5.dark = YES; t5.hideBg = NO; t5.bgName = @"bg_zhoushu.jpg";
+    t5.c = @{@"bg": @0x0A0B12, @"bg2": @0x11131C, @"bg3": @0x07080D,
+             @"card": @0x151822, @"card2": @0x1D2130, @"card3": @0x252A3B,
+             @"text": @0xF2F4FA, @"sub": @0xC3C9DC, @"dim": @0x8E96AD, @"dim2": @0x505464,
+             @"ink": @0xD1D6E5, @"ink2": @0xCACFE0,
+             @"accent": @0x60D2E8, @"accent2": @0x9AE6F5,
+             @"accentDeep": @0x60D2E8, @"accentSoft": @0x12303C,
+             @"line": @0x262B3A, @"line2": @0x363D4F, @"lineOn": @0x3F5E71,
+             @"lineBtn": @0x2D3F4F, @"onText": @0x071019,
+             @"barBG": @0x07080D, @"good": @0x5DCB99, @"warn": @0xE5B45A, @"bad": @0xE0556D,
+             @"veil1": @0x0A0B12, @"veil2": @0x0A0B12, @"veil3": @0x0A0B12,
+             @"veilA": @[@0.34, @0.74, @0.93]};
+    [a addObject:t5];
+
+    /* 6. lieren: 猎人 */
+    RDTheme *t6 = [RDTheme new];
+    t6.key = @"lieren"; t6.label = @"猎人"; t6.glyph = @"人"; t6.serif = NO; t6.dark = YES; t6.hideBg = NO; t6.bgName = @"bg_lieren.jpg";
+    t6.c = @{@"bg": @0x0B1109, @"bg2": @0x121A11, @"bg3": @0x080D07,
+             @"card": @0x162016, @"card2": @0x1F2A1E, @"card3": @0x273427,
+             @"text": @0xF3F7EF, @"sub": @0xC8D4C0, @"dim": @0x9AA994, @"dim2": @0x566252,
+             @"ink": @0xD5DECE, @"ink2": @0xCED9C7,
+             @"accent": @0x7CCB5A, @"accent2": @0xB4E884,
+             @"accentDeep": @0x7CCB5A, @"accentSoft": @0x1C3018,
+             @"line": @0x2A3524, @"line2": @0x3A4732, @"lineOn": @0x49643B,
+             @"lineBtn": @0x34472A, @"onText": @0x0A1208,
+             @"barBG": @0x080D07, @"good": @0x68C08A, @"warn": @0xE4B95C, @"bad": @0xE05F4E,
+             @"veil1": @0x0B1109, @"veil2": @0x0B1109, @"veil3": @0x0B1109,
+             @"veilA": @[@0.34, @0.74, @0.93]};
+    [a addObject:t6];
+
+    /* 7. guimie: 鬼灭 */
+    RDTheme *t7 = [RDTheme new];
+    t7.key = @"guimie"; t7.label = @"鬼灭"; t7.glyph = @"灭"; t7.serif = NO; t7.dark = YES; t7.hideBg = NO; t7.bgName = @"bg_guimie.jpg";
+    t7.c = @{@"bg": @0x120D09, @"bg2": @0x16100B, @"bg3": @0x0E0A07,
+             @"card": @0x1D1610, @"card2": @0x292017, @"card3": @0x362213,
+             @"text": @0xFFFFFF, @"sub": @0xE6D8C5, @"dim": @0xC7B095, @"dim2": @0x6E6050,
+             @"ink": @0xEEE4D6, @"ink2": @0xEADECE,
+             @"accent": @0xFF9F4D, @"accent2": @0xFFC25C,
+             @"accentDeep": @0xFF9F4D, @"accentSoft": @0x422714,
+             @"line": @0x4D3623, @"line2": @0x915022, @"lineOn": @0xA9612B,
+             @"lineBtn": @0x624328, @"onText": @0x120B06,
+             @"barBG": @0x0E0A07, @"good": @0x38A169, @"warn": @0xFFD277, @"bad": @0xF87171,
+             @"veil1": @0x120D09, @"veil2": @0x120D09, @"veil3": @0x120D09,
+             @"veilA": @[@0.34, @0.74, @0.93]};
+    [a addObject:t7];
+
+    /* 8. guimie_giyu: 义勇 */
+    RDTheme *t8 = [RDTheme new];
+    t8.key = @"guimie_giyu"; t8.label = @"义勇"; t8.glyph = @"勇"; t8.serif = NO; t8.dark = YES; t8.hideBg = NO; t8.bgName = @"bg_guimie_giyu.jpg";
+    t8.c = @{@"bg": @0x0A111A, @"bg2": @0x0D1622, @"bg3": @0x080E16,
+             @"card": @0x121F2E, @"card2": @0x1A2D42, @"card3": @0x19334D,
+             @"text": @0xFFFFFF, @"sub": @0xCDE0F0, @"dim": @0x92B3CC, @"dim2": @0x506477,
+             @"ink": @0xDCE9F4, @"ink2": @0xD4E5F2,
+             @"accent": @0x6BCBFF, @"accent2": @0x8CDDFF,
+             @"accentDeep": @0x6BCBFF, @"accentSoft": @0x1A3C5C,
+             @"line": @0x294D6E, @"line2": @0x3373A6, @"lineOn": @0x3F86BA,
+             @"lineBtn": @0x315C7F, @"onText": @0x071019,
+             @"barBG": @0x080E16, @"good": @0x38BDF8, @"warn": @0x6EE7B7, @"bad": @0xF87171,
+             @"veil1": @0x0A111A, @"veil2": @0x0A111A, @"veil3": @0x0A111A,
+             @"veilA": @[@0.34, @0.74, @0.93]};
+    [a addObject:t8];
+
+    /* 9. guimie_yiye: 义夜 */
+    RDTheme *t9 = [RDTheme new];
+    t9.key = @"guimie_yiye"; t9.label = @"义夜"; t9.glyph = @"夜"; t9.serif = NO; t9.dark = YES; t9.hideBg = NO; t9.bgName = @"bg_guimie_yiye.jpg";
+    t9.c = @{@"bg": @0x0B0F17, @"bg2": @0x0E131D, @"bg3": @0x090C13,
+             @"card": @0x131B28, @"card2": @0x1B2638, @"card3": @0x2B1921,
+             @"text": @0xFFFFFF, @"sub": @0xCEDAEB, @"dim": @0x8896AB, @"dim2": @0x4B5464,
+             @"ink": @0xDDE5F1, @"ink2": @0xD5E0EE,
+             @"accent": @0x55CBFF, @"accent2": @0x70DCFF,
+             @"accentDeep": @0x55CBFF, @"accentSoft": @0x173252,
+             @"line": @0x2A415E, @"line2": @0x3273AB, @"lineOn": @0x3A86BD,
+             @"lineBtn": @0x2F5271, @"onText": @0x06101A,
+             @"barBG": @0x090C13, @"good": @0xE14B4B, @"warn": @0xF59E0B, @"bad": @0x34D399,
+             @"veil1": @0x0B0F17, @"veil2": @0x0B0F17, @"veil3": @0x0B0F17,
+             @"veilA": @[@0.34, @0.74, @0.93]};
+    [a addObject:t9];
+
+    /* 10. guimie_wuyi: 无一 */
+    RDTheme *t10 = [RDTheme new];
+    t10.key = @"guimie_wuyi"; t10.label = @"无一"; t10.glyph = @"一"; t10.serif = NO; t10.dark = YES; t10.hideBg = NO; t10.bgName = @"bg_guimie_wuyi.jpg";
+    t10.c = @{@"bg": @0x091317, @"bg2": @0x0C181D, @"bg3": @0x070F13,
+             @"card": @0x112228, @"card2": @0x1A333B, @"card3": @0x183942,
+             @"text": @0xFFFFFF, @"sub": @0xCDE5EA, @"dim": @0x8EBAC2, @"dim2": @0x4D6970,
+             @"ink": @0xDCEDF0, @"ink2": @0xD4E9ED,
+             @"accent": @0x87EEF7, @"accent2": @0xA8F5FF,
+             @"accentDeep": @0x87EEF7, @"accentSoft": @0x1A4650,
+             @"line": @0x295863, @"line2": @0x308391, @"lineOn": @0x439BA7,
+             @"lineBtn": @0x346A75, @"onText": @0x071216,
+             @"barBG": @0x070F13, @"good": @0x2DD4BF, @"warn": @0x60A5FA, @"bad": @0xFBBF24,
+             @"veil1": @0x091317, @"veil2": @0x091317, @"veil3": @0x091317,
+             @"veilA": @[@0.34, @0.74, @0.93]};
+    [a addObject:t10];
+
+    /* 11. guimie_dieren: 蝶忍 */
+    RDTheme *t11 = [RDTheme new];
+    t11.key = @"guimie_dieren"; t11.label = @"蝶忍"; t11.glyph = @"忍"; t11.serif = NO; t11.dark = YES; t11.hideBg = NO; t11.bgName = @"bg_guimie_dieren.jpg";
+    t11.c = @{@"bg": @0x100C18, @"bg2": @0x140F1F, @"bg3": @0x0D0914,
+             @"card": @0x1B1429, @"card2": @0x261C3B, @"card3": @0x33234F,
+             @"text": @0xFFFFFF, @"sub": @0xDFD2F2, @"dim": @0xBAA3D4, @"dim2": @0x67597A,
+             @"ink": @0xE9E0F6, @"ink2": @0xE4D9F4,
+             @"accent": @0xD1ABFF, @"accent2": @0xE0C4FF,
+             @"accentDeep": @0xD1ABFF, @"accentSoft": @0x3B275C,
+             @"line": @0x4C3570, @"line2": @0x794DB5, @"lineOn": @0x8C62C5,
+             @"lineBtn": @0x5C4381, @"onText": @0x0F091A,
+             @"barBG": @0x0D0914, @"good": @0xF472B6, @"warn": @0x38BDF8, @"bad": @0x34D399,
+             @"veil1": @0x100C18, @"veil2": @0x100C18, @"veil3": @0x100C18,
+             @"veilA": @[@0.34, @0.74, @0.93]};
+    [a addObject:t11];
+
+    /* 12. guimie_shanyi: 善逸 */
+    RDTheme *t12 = [RDTheme new];
+    t12.key = @"guimie_shanyi"; t12.label = @"善逸"; t12.glyph = @"逸"; t12.serif = NO; t12.dark = YES; t12.hideBg = NO; t12.bgName = @"bg_guimie_shanyi.jpg";
+    t12.c = @{@"bg": @0x121008, @"bg2": @0x17140A, @"bg3": @0x0E0C06,
+             @"card": @0x1F1A0D, @"card2": @0x2B2413, @"card3": @0x382C12,
+             @"text": @0xFFFFFF, @"sub": @0xE8DFC2, @"dim": @0xC9BA8E, @"dim2": @0x70674C,
+             @"ink": @0xEFE9D4, @"ink2": @0xEBE4CB,
+             @"accent": @0xFFE066, @"accent2": @0xFFEB8A,
+             @"accentDeep": @0xFFE066, @"accentSoft": @0x473712,
+             @"line": @0x54431C, @"line2": @0x91701D, @"lineOn": @0xA9892D,
+             @"lineBtn": @0x695625, @"onText": @0x120E05,
+             @"barBG": @0x0E0C06, @"good": @0xF59E0B, @"warn": @0x38BDF8, @"bad": @0xFB7185,
+             @"veil1": @0x121008, @"veil2": @0x121008, @"veil3": @0x121008,
+             @"veilA": @[@0.34, @0.74, @0.93]};
+    [a addObject:t12];
+
+    /* 13. huoying: 火影 */
+    RDTheme *t13 = [RDTheme new];
+    t13.key = @"huoying"; t13.label = @"火影"; t13.glyph = @"影"; t13.serif = NO; t13.dark = YES; t13.hideBg = NO; t13.bgName = @"bg_huoying.jpg";
+    t13.c = @{@"bg": @0x120F0C, @"bg2": @0x1E1813, @"bg3": @0x16120E,
+             @"card": @0x1A1511, @"card2": @0x241C15, @"card3": @0x2C221A,
+             @"text": @0xF6EEE4, @"sub": @0xC6B4A2, @"dim": @0x9E8D7C, @"dim2": @0x5E5248,
+             @"ink": @0xD4C5B6, @"ink2": @0xCDBDAC,
+             @"accent": @0xF07A28, @"accent2": @0xF2C14E,
+             @"accentDeep": @0xF07A28, @"accentSoft": @0x33231A,
+             @"line": @0x3A2C21, @"line2": @0x49382A, @"lineOn": @0x6E472A,
+             @"lineBtn": @0x503522, @"onText": @0x1A1208,
+             @"barBG": @0x16120E, @"good": @0x6BC98A, @"warn": @0xE8B33C, @"bad": @0xD8443C,
+             @"veil1": @0x120F0C, @"veil2": @0x120F0C, @"veil3": @0x120F0C,
+             @"veilA": @[@0.34, @0.74, @0.93]};
+    [a addObject:t13];
+
+    /* 14. jojo: 乔乔 */
+    RDTheme *t14 = [RDTheme new];
+    t14.key = @"jojo"; t14.label = @"乔乔"; t14.glyph = @"乔"; t14.serif = NO; t14.dark = YES; t14.hideBg = NO; t14.bgName = @"bg_jojo.jpg";
+    t14.c = @{@"bg": @0x120A1C, @"bg2": @0x1E1030, @"bg3": @0x150C22,
+             @"card": @0x1A0F29, @"card2": @0x241537, @"card3": @0x2C1B42,
+             @"text": @0xF4EBF8, @"sub": @0xC4ACD2, @"dim": @0x9E86AC, @"dim2": @0x5E4B6E,
+             @"ink": @0xD2BFDD, @"ink2": @0xCBB5D8,
+             @"accent": @0xB45CF0, @"accent2": @0xE4B23C,
+             @"accentDeep": @0xB45CF0, @"accentSoft": @0x2B1742,
+             @"line": @0x3A2450, @"line2": @0x4A2F63, @"lineOn": @0x613982,
+             @"lineBtn": @0x492B63, @"onText": @0x120A1C,
+             @"barBG": @0x150C22, @"good": @0x58D6A8, @"warn": @0xE4B23C, @"bad": @0xE0405A,
+             @"veil1": @0x120A1C, @"veil2": @0x120A1C, @"veil3": @0x120A1C,
+             @"veilA": @[@0.34, @0.74, @0.93]};
+    [a addObject:t14];
+
+    /* 15. xianni: 仙逆 */
+    RDTheme *t15 = [RDTheme new];
+    t15.key = @"xianni"; t15.label = @"仙逆"; t15.glyph = @"逆"; t15.serif = YES; t15.dark = NO; t15.hideBg = NO; t15.bgName = @"bg_xianni.jpg";
+    t15.c = @{@"bg": @0xF4F5F7, @"bg2": @0xE8EAEF, @"bg3": @0xFAFAFB,
+             @"card": @0xFFFFFF, @"card2": @0xF2F3F6, @"card3": @0xE9EBF0,
+             @"text": @0x14161A, @"sub": @0x474C55, @"dim": @0x5A6068, @"dim2": @0xA4A8AC,
+             @"ink": @0x6C7077, @"ink2": @0x878B90,
+             @"accent": @0x1F2A44, @"accent2": @0x9E2B22,
+             @"accentDeep": @0x1F2A44, @"accentSoft": @0xE4E6EB,
+             @"line": @0xD2D6DD, @"line2": @0xC0C5CE, @"lineOn": @0x9DA3B0,
+             @"lineBtn": @0xBDC1CB, @"onText": @0xFFFFFF,
+             @"barBG": @0xFAFAFB, @"good": @0x2E7A5A, @"warn": @0x8A6420, @"bad": @0x96261F,
+             @"veil1": @0xF4F5F7, @"veil2": @0xF4F5F7, @"veil3": @0xF4F5F7,
+             @"veilA": @[@0.11, @0.4, @0.72]};
+    [a addObject:t15];
+
+    /* 16. mushenji: 牧神 */
+    RDTheme *t16 = [RDTheme new];
+    t16.key = @"mushenji"; t16.label = @"牧神"; t16.glyph = @"神"; t16.serif = YES; t16.dark = YES; t16.hideBg = NO; t16.bgName = @"bg_mushenji.jpg";
+    t16.c = @{@"bg": @0x14120B, @"bg2": @0x201C12, @"bg3": @0x181509,
+             @"card": @0x1B170F, @"card2": @0x262014, @"card3": @0x2E2718,
+             @"text": @0xF2EADA, @"sub": @0xC0B49A, @"dim": @0x9C917A, @"dim2": @0x5E5646,
+             @"ink": @0xCFC4AD, @"ink2": @0xC8BCA4,
+             @"accent": @0xB98A3E, @"accent2": @0x6FA88F,
+             @"accentDeep": @0xB98A3E, @"accentSoft": @0x2E2515,
+             @"line": @0x3A3223, @"line2": @0x4A4030, @"lineOn": @0x625033,
+             @"lineBtn": @0x493D26, @"onText": @0x14120B,
+             @"barBG": @0x181509, @"good": @0x68C08C, @"warn": @0xD6A94A, @"bad": @0xD0483C,
+             @"veil1": @0x14120B, @"veil2": @0x14120B, @"veil3": @0x14120B,
+             @"veilA": @[@0.34, @0.74, @0.93]};
+    [a addObject:t16];
+
+    /* 17. fanren: 凡人 */
+    RDTheme *t17 = [RDTheme new];
+    t17.key = @"fanren"; t17.label = @"凡人"; t17.glyph = @"人"; t17.serif = YES; t17.dark = YES; t17.hideBg = NO; t17.bgName = @"bg_fanren.jpg";
+    t17.c = @{@"bg": @0x0A0F0C, @"bg2": @0x131A15, @"bg3": @0x0D140F,
+             @"card": @0x101812, @"card2": @0x17211B, @"card3": @0x1E2A22,
+             @"text": @0xEAF2E8, @"sub": @0xAEC0AE, @"dim": @0x8FA48F, @"dim2": @0x515F52,
+             @"ink": @0xC0CFBF, @"ink2": @0xB7C8B7,
+             @"accent": @0x63B06A, @"accent2": @0xC9A85C,
+             @"accentDeep": @0x63B06A, @"accentSoft": @0x1B2A1D,
+             @"line": @0x212F24, @"line2": @0x2C3E30, @"lineOn": @0x38573D,
+             @"lineBtn": @0x293E2C, @"onText": @0x060C08,
+             @"barBG": @0x0D140F, @"good": @0x6BC98A, @"warn": @0xC9A85C, @"bad": @0xD0483C,
+             @"veil1": @0x0A0F0C, @"veil2": @0x0A0F0C, @"veil3": @0x0A0F0C,
+             @"veilA": @[@0.34, @0.74, @0.93]};
+    [a addObject:t17];
+
+    /* 18. default: pink-violet */
+    RDTheme *t18 = [RDTheme new];
+    t18.key = @"default"; t18.label = @"默认"; t18.glyph = @"柄"; t18.dark = NO; t18.hideBg = NO; t18.bgName = @"bg.jpg";
+    t18.c = @{@"bg": @0xFBEFFF, @"bg2": @0xEDE6FE, @"bg3": @0xFBF3FF,
              @"card": @0xFFFFFF, @"card2": @0xF3EBFB, @"card3": @0xF0E6FB,
              @"text": @0x3B2E4F, @"sub": @0x74658D, @"dim": @0xA99BBE, @"dim2": @0xC9BFD6,
              @"ink": @0x6B5B80, @"ink2": @0x7C6C92,
@@ -824,12 +1096,12 @@ static RDTheme *gTheme;
              @"barBG": @0xF8F2FF, @"good": @0x35C8A0, @"warn": @0xD9A21B, @"bad": @0xD2453F,
              @"veil1": @0xFFFFFF, @"veil2": @0xFFFFFF, @"veil3": @0xFFFFFF,
              @"veilA": @[@0.16, @0.62, @0.90]};
-    [a addObject:t1];
+    [a addObject:t18];
 
-    /* 2. ink wash: paper ground, ink text, cinnabar dots, pine-soot green. The illustration is off, since only whitespace reads as paper */
-    RDTheme *t2 = [RDTheme new];
-    t2.key = @"ink"; t2.label = @"水墨"; t2.glyph = @"墨"; t2.serif = YES; t2.dark = NO; t2.hideBg = NO; t2.bgName = @"bg_ink.jpg";
-    t2.c = @{@"bg": @0xF3EEE4, @"bg2": @0xE5DBCB, @"bg3": @0xF8F4EC,
+    /* 19. ink wash: paper ground, ink text, cinnabar dots, pine-soot green. The illustration is off, since only whitespace reads as paper */
+    RDTheme *t19 = [RDTheme new];
+    t19.key = @"ink"; t19.label = @"水墨"; t19.glyph = @"墨"; t19.serif = YES; t19.dark = NO; t19.hideBg = NO; t19.bgName = @"bg_ink.jpg";
+    t19.c = @{@"bg": @0xF3EEE4, @"bg2": @0xE5DBCB, @"bg3": @0xF8F4EC,
              @"card": @0xFCFAF4, @"card2": @0xEFE8DA, @"card3": @0xE8DFCE,
              @"text": @0x211E19, @"sub": @0x5E564A, @"dim": @0x938A7B, @"dim2": @0xC2B8A5,
              @"ink": @0x4A4237, @"ink2": @0x6A6152,
@@ -840,12 +1112,12 @@ static RDTheme *gTheme;
              @"barBG": @0xEEE6D8, @"good": @0x4E7A57, @"warn": @0xB5852F, @"bad": @0x9C3A2C,
              @"veil1": @0xF3EEE4, @"veil2": @0xF3EEE4, @"veil3": @0xF3EEE4,
              @"veilA": @[@0.12, @0.42, @0.72]};
-    [a addObject:t2];
+    [a addObject:t19];
 
-    /* 3. galaxy: deep-space ground, star blue and violet glow, the illustration dimmed into a nebula */
-    RDTheme *t3 = [RDTheme new];
-    t3.key = @"galaxy"; t3.label = @"星河"; t3.glyph = @"星"; t3.dark = YES; t3.hideBg = NO; t3.bgName = @"bg_galaxy.jpg";
-    t3.c = @{@"bg": @0x0B1020, @"bg2": @0x1A2244, @"bg3": @0x121A33,
+    /* 20. galaxy: deep-space ground, star blue and violet glow, the illustration dimmed into a nebula */
+    RDTheme *t20 = [RDTheme new];
+    t20.key = @"galaxy"; t20.label = @"星河"; t20.glyph = @"星"; t20.dark = YES; t20.hideBg = NO; t20.bgName = @"bg_galaxy.jpg";
+    t20.c = @{@"bg": @0x0B1020, @"bg2": @0x1A2244, @"bg3": @0x121A33,
              @"card": @0x161E38, @"card2": @0x1E2745, @"card3": @0x222C4E,
              @"text": @0xE6ECFF, @"sub": @0x93A0C8, @"dim": @0x6B789E, @"dim2": @0x404B70,
              @"ink": @0xA8B6E0, @"ink2": @0x8E9CC6,
@@ -856,12 +1128,12 @@ static RDTheme *gTheme;
              @"barBG": @0x111A32, @"good": @0x4FE0C0, @"warn": @0xE0B14A, @"bad": @0xE05A50,
              @"veil1": @0x0B1020, @"veil2": @0x0B1020, @"veil3": @0x0B1020,
              @"veilA": @[@0.35, @0.75, @0.94]};
-    [a addObject:t3];
+    [a addObject:t20];
 
-    /* 4. abyss: black hills under a thin moon, cold blue light, dark */
-    RDTheme *t4 = [RDTheme new];
-    t4.key = @"abyss"; t4.label = @"大墟"; t4.glyph = @"墟"; t4.serif = YES; t4.dark = YES; t4.hideBg = NO; t4.bgName = @"bg_abyss.jpg";
-    t4.c = @{@"bg": @0x0C1220, @"bg2": @0x161F30, @"bg3": @0x111A29,
+    /* 21. abyss: black hills under a thin moon, cold blue light, dark */
+    RDTheme *t21 = [RDTheme new];
+    t21.key = @"abyss"; t21.label = @"大墟"; t21.glyph = @"墟"; t21.serif = YES; t21.dark = YES; t21.hideBg = NO; t21.bgName = @"bg_abyss.jpg";
+    t21.c = @{@"bg": @0x0C1220, @"bg2": @0x161F30, @"bg3": @0x111A29,
              @"card": @0x141C2C, @"card2": @0x1B2436, @"card3": @0x212B40,
              @"text": @0xDCE6F5, @"sub": @0x94A3BC, @"dim": @0x6B7A94, @"dim2": @0x3E4A61,
              @"ink": @0xA9B8D2, @"ink2": @0x8C9CB8,
@@ -872,12 +1144,12 @@ static RDTheme *gTheme;
              @"barBG": @0x101828, @"good": @0x4FE0C0, @"warn": @0xE0B14A, @"bad": @0xE05A50,
              @"veil1": @0x0C1220, @"veil2": @0x0C1220, @"veil3": @0x0C1220,
              @"veilA": @[@0.38, @0.78, @0.94]};
-    [a addObject:t4];
+    [a addObject:t21];
 
-    /* 5. blood sect: dark red sky, blood moon and sigils, dark */
-    RDTheme *t5 = [RDTheme new];
-    t5.key = @"blood"; t5.label = @"天魔"; t5.glyph = @"魔"; t5.serif = YES; t5.dark = YES; t5.hideBg = NO; t5.bgName = @"bg_blood.jpg";
-    t5.c = @{@"bg": @0x140A0C, @"bg2": @0x231114, @"bg3": @0x1A0D10,
+    /* 22. blood sect: dark red sky, blood moon and sigils, dark */
+    RDTheme *t22 = [RDTheme new];
+    t22.key = @"blood"; t22.label = @"天魔"; t22.glyph = @"魔"; t22.serif = YES; t22.dark = YES; t22.hideBg = NO; t22.bgName = @"bg_blood.jpg";
+    t22.c = @{@"bg": @0x140A0C, @"bg2": @0x231114, @"bg3": @0x1A0D10,
              @"card": @0x201014, @"card2": @0x2A161A, @"card3": @0x322024,
              @"text": @0xF0DCD8, @"sub": @0xC0908C, @"dim": @0x8C625F, @"dim2": @0x55393A,
              @"ink": @0xD8AEA8, @"ink2": @0xC09490,
@@ -888,13 +1160,13 @@ static RDTheme *gTheme;
              @"barBG": @0x180C0E, @"good": @0x59C08E, @"warn": @0xE0B14A, @"bad": @0xE0483E,
              @"veil1": @0x140A0C, @"veil2": @0x140A0C, @"veil3": @0x140A0C,
              @"veilA": @[@0.40, @0.80, @0.95]};
-    [a addObject:t5];
+    [a addObject:t22];
 
-    /* 6. qingshan: a rainy alley, paper ground and ink green, light */
-    RDTheme *t6 = [RDTheme new];
-    t6.key = @"qingshan"; t6.label = @"青衫"; t6.glyph = @"衫"; t6.serif = YES;
-    t6.dark = NO; t6.hideBg = NO; t6.bgName = @"bg_qingshan.jpg";
-    t6.c = @{@"bg": @0xEDF0E9, @"bg2": @0xDDE4DC, @"bg3": @0xF4F6F0,
+    /* 23. qingshan: a rainy alley, paper ground and ink green, light */
+    RDTheme *t23 = [RDTheme new];
+    t23.key = @"qingshan"; t23.label = @"青衫"; t23.glyph = @"衫"; t23.serif = YES;
+    t23.dark = NO; t23.hideBg = NO; t23.bgName = @"bg_qingshan.jpg";
+    t23.c = @{@"bg": @0xEDF0E9, @"bg2": @0xDDE4DC, @"bg3": @0xF4F6F0,
              @"card": @0xFAFBF7, @"card2": @0xE8EDE6, @"card3": @0xDFE6DE,
              @"text": @0x1F2A26, @"sub": @0x55605A, @"dim": @0x8A948D, @"dim2": @0xBDC6BE,
              @"ink": @0x3E4A44, @"ink2": @0x5E6A62,
@@ -905,13 +1177,13 @@ static RDTheme *gTheme;
              @"barBG": @0xE7EEE6, @"good": @0x3F7A57, @"warn": @0xA17A2E, @"bad": @0x9C3A2C,
              @"veil1": @0xEDF0E9, @"veil2": @0xEDF0E9, @"veil3": @0xEDF0E9,
              @"veilA": @[@0.10, @0.38, @0.70]};
-    [a addObject:t6];
+    [a addObject:t23];
 
-    /* 7. jianqi: a thousand swords above the wall, cold blue night, dark */
-    RDTheme *t7 = [RDTheme new];
-    t7.key = @"jianqi"; t7.label = @"剑气"; t7.glyph = @"剑"; t7.serif = YES;
-    t7.dark = YES; t7.hideBg = NO; t7.bgName = @"bg_jianqi.jpg";
-    t7.c = @{@"bg": @0x0B1420, @"bg2": @0x152233, @"bg3": @0x101C2B,
+    /* 24. jianqi: a thousand swords above the wall, cold blue night, dark */
+    RDTheme *t24 = [RDTheme new];
+    t24.key = @"jianqi"; t24.label = @"剑气"; t24.glyph = @"剑"; t24.serif = YES;
+    t24.dark = YES; t24.hideBg = NO; t24.bgName = @"bg_jianqi.jpg";
+    t24.c = @{@"bg": @0x0B1420, @"bg2": @0x152233, @"bg3": @0x101C2B,
              @"card": @0x131F2E, @"card2": @0x1B2839, @"card3": @0x223043,
              @"text": @0xE4EEF7, @"sub": @0x9AAFBF, @"dim": @0x6E8398, @"dim2": @0x40536A,
              @"ink": @0xAEC4D6, @"ink2": @0x90A6B8,
@@ -922,13 +1194,13 @@ static RDTheme *gTheme;
              @"barBG": @0x0E1826, @"good": @0x55C7A6, @"warn": @0xD9B36B, @"bad": @0xE05A50,
              @"veil1": @0x0B1420, @"veil2": @0x0B1420, @"veil3": @0x0B1420,
              @"veilA": @[@0.34, @0.74, @0.93]};
-    [a addObject:t7];
+    [a addObject:t24];
 
-    /* 8. sword god: one blade drawn against a night wall, white-gold light, dark */
-    RDTheme *t8 = [RDTheme new];
-    t8.key = @"swordgod"; t8.label = @"剑神"; t8.glyph = @"剑"; t8.serif = YES;
-    t8.dark = YES; t8.hideBg = NO; t8.bgName = @"bg_swordgod.jpg";
-    t8.c = @{@"bg": @0x070B14, @"bg2": @0x111A2A, @"bg3": @0x0C1320,
+    /* 25. sword god: one blade drawn against a night wall, white-gold light, dark */
+    RDTheme *t25 = [RDTheme new];
+    t25.key = @"swordgod"; t25.label = @"剑神"; t25.glyph = @"剑"; t25.serif = YES;
+    t25.dark = YES; t25.hideBg = NO; t25.bgName = @"bg_swordgod.jpg";
+    t25.c = @{@"bg": @0x070B14, @"bg2": @0x111A2A, @"bg3": @0x0C1320,
              @"card": @0x101826, @"card2": @0x18222F, @"card3": @0x1F2A3A,
              @"text": @0xF1EBDE, @"sub": @0xA9A597, @"dim": @0x7B7A72, @"dim2": @0x494A4A,
              @"ink": @0xC9C2B2, @"ink2": @0xA8A292,
@@ -939,13 +1211,13 @@ static RDTheme *gTheme;
              @"barBG": @0x0A111C, @"good": @0x5BD0A8, @"warn": @0xE3C98F, @"bad": @0xE06055,
              @"veil1": @0x070B14, @"veil2": @0x070B14, @"veil3": @0x070B14,
              @"veilA": @[@0.32, @0.70, @0.92]};
-    [a addObject:t8];
+    [a addObject:t25];
 
-    /* 9. zixu: a lone blade in white on snow, cold white ground, light */
-    RDTheme *t9 = [RDTheme new];
-    t9.key = @"zixu"; t9.label = @"子虚"; t9.glyph = @"虚"; t9.serif = YES;
-    t9.dark = NO; t9.hideBg = NO; t9.bgName = @"bg_zixu.jpg";
-    t9.c = @{@"bg": @0xF2F4F6, @"bg2": @0xE2E7EC, @"bg3": @0xF8FAFB,
+    /* 26. zixu: a lone blade in white on snow, cold white ground, light */
+    RDTheme *t26 = [RDTheme new];
+    t26.key = @"zixu"; t26.label = @"子虚"; t26.glyph = @"虚"; t26.serif = YES;
+    t26.dark = NO; t26.hideBg = NO; t26.bgName = @"bg_zixu.jpg";
+    t26.c = @{@"bg": @0xF2F4F6, @"bg2": @0xE2E7EC, @"bg3": @0xF8FAFB,
              @"card": @0xFFFFFF, @"card2": @0xEDF1F5, @"card3": @0xE4EAF0,
              @"text": @0x1A2028, @"sub": @0x4E5866, @"dim": @0x8A94A2, @"dim2": @0xC2CAD4,
              @"ink": @0x39424E, @"ink2": @0x55606C,
@@ -956,13 +1228,13 @@ static RDTheme *gTheme;
              @"barBG": @0xECF0F4, @"good": @0x3F7A6A, @"warn": @0xA17A2E, @"bad": @0x9C3A2C,
              @"veil1": @0xF2F4F6, @"veil2": @0xF2F4F6, @"veil3": @0xF2F4F6,
              @"veilA": @[@0.10, @0.40, @0.72]};
-    [a addObject:t9];
+    [a addObject:t26];
 
-    /* 10. yuanying: leaving the body on a peak, jade and gold, dark */
-    RDTheme *t10 = [RDTheme new];
-    t10.key = @"yuanying"; t10.label = @"元婴"; t10.glyph = @"婴"; t10.serif = YES;
-    t10.dark = YES; t10.hideBg = NO; t10.bgName = @"bg_yuanying.jpg";
-    t10.c = @{@"bg": @0x07120F, @"bg2": @0x122019, @"bg3": @0x0D1714,
+    /* 27. yuanying: leaving the body on a peak, jade and gold, dark */
+    RDTheme *t27 = [RDTheme new];
+    t27.key = @"yuanying"; t27.label = @"元婴"; t27.glyph = @"婴"; t27.serif = YES;
+    t27.dark = YES; t27.hideBg = NO; t27.bgName = @"bg_yuanying.jpg";
+    t27.c = @{@"bg": @0x07120F, @"bg2": @0x122019, @"bg3": @0x0D1714,
              @"card": @0x101C18, @"card2": @0x18261F, @"card3": @0x1F2E27,
              @"text": @0xE6F0E8, @"sub": @0x9BB0A6, @"dim": @0x6E837A, @"dim2": @0x41534B,
              @"ink": @0xB4C8BD, @"ink2": @0x96AA9F,
@@ -973,13 +1245,13 @@ static RDTheme *gTheme;
              @"barBG": @0x0A1512, @"good": @0x4FD8A8, @"warn": @0xE4C36A, @"bad": @0xE06055,
              @"veil1": @0x07120F, @"veil2": @0x07120F, @"veil3": @0x07120F,
              @"veilA": @[@0.34, @0.74, @0.93]};
-    [a addObject:t10];
+    [a addObject:t27];
 
-    /* 11. jianma: the sword bearer under the bridge, reflection on the river, dark and cool */
-    RDTheme *t11 = [RDTheme new];
-    t11.key = @"jianma"; t11.label = @"剑妈"; t11.glyph = @"桥"; t11.serif = YES;
-    t11.dark = YES; t11.hideBg = NO; t11.bgName = @"bg_jianma.jpg";
-    t11.c = @{@"bg": @0x0A1218, @"bg2": @0x14202A, @"bg3": @0x0E1922,
+    /* 28. jianma: the sword bearer under the bridge, reflection on the river, dark and cool */
+    RDTheme *t28 = [RDTheme new];
+    t28.key = @"jianma"; t28.label = @"剑妈"; t28.glyph = @"桥"; t28.serif = YES;
+    t28.dark = YES; t28.hideBg = NO; t28.bgName = @"bg_jianma.jpg";
+    t28.c = @{@"bg": @0x0A1218, @"bg2": @0x14202A, @"bg3": @0x0E1922,
              @"card": @0x121D26, @"card2": @0x1A2732, @"card3": @0x20303C,
              @"text": @0xE4EEF4, @"sub": @0x9CB0BC, @"dim": @0x6C8090, @"dim2": @0x3F505C,
              @"ink": @0xB2C4D0, @"ink2": @0x94A8B4,
@@ -990,13 +1262,13 @@ static RDTheme *gTheme;
              @"barBG": @0x0C161E, @"good": @0x5FD0B4, @"warn": @0xD9BE85, @"bad": @0xE06055,
              @"veil1": @0x0A1218, @"veil2": @0x0A1218, @"veil3": @0x0A1218,
              @"veilA": @[@0.32, @0.72, @0.93]};
-    [a addObject:t11];
+    [a addObject:t28];
 
-    /* 12. aliang: one cut through mountain and cloud, warm gold light, dark */
-    RDTheme *t12 = [RDTheme new];
-    t12.key = @"aliang"; t12.label = @"阿良"; t12.glyph = @"良"; t12.serif = YES;
-    t12.dark = YES; t12.hideBg = NO; t12.bgName = @"bg_aliang.jpg";
-    t12.c = @{@"bg": @0x12100C, @"bg2": @0x241F18, @"bg3": @0x1A1712,
+    /* 29. aliang: one cut through mountain and cloud, warm gold light, dark */
+    RDTheme *t29 = [RDTheme new];
+    t29.key = @"aliang"; t29.label = @"阿良"; t29.glyph = @"良"; t29.serif = YES;
+    t29.dark = YES; t29.hideBg = NO; t29.bgName = @"bg_aliang.jpg";
+    t29.c = @{@"bg": @0x12100C, @"bg2": @0x241F18, @"bg3": @0x1A1712,
              @"card": @0x1E1A15, @"card2": @0x28231C, @"card3": @0x302A22,
              @"text": @0xF2EADA, @"sub": @0xB3A794, @"dim": @0x847968, @"dim2": @0x514A40,
              @"ink": @0xCFC2AC, @"ink2": @0xB0A490,
@@ -1007,13 +1279,13 @@ static RDTheme *gTheme;
              @"barBG": @0x14110D, @"good": @0x62C89C, @"warn": @0xE8C27A, @"bad": @0xE06055,
              @"veil1": @0x12100C, @"veil2": @0x12100C, @"veil3": @0x12100C,
              @"veilA": @[@0.30, @0.70, @0.92]};
-    [a addObject:t12];
+    [a addObject:t29];
 
-    /* 13. zhenhun: rough impasto, blood threads pulling, ghost hands reaching up, dark and high contrast */
-    RDTheme *t13 = [RDTheme new];
-    t13.key = @"zhenhun"; t13.label = @"镇魂"; t13.glyph = @"魂"; t13.serif = YES;
-    t13.dark = YES; t13.hideBg = NO; t13.bgName = @"bg_zhenhun.jpg";
-    t13.c = @{@"bg": @0x0F0A0C, @"bg2": @0x201214, @"bg3": @0x170D10,
+    /* 30. zhenhun: rough impasto, blood threads pulling, ghost hands reaching up, dark and high contrast */
+    RDTheme *t30 = [RDTheme new];
+    t30.key = @"zhenhun"; t30.label = @"镇魂"; t30.glyph = @"魂"; t30.serif = YES;
+    t30.dark = YES; t30.hideBg = NO; t30.bgName = @"bg_zhenhun.jpg";
+    t30.c = @{@"bg": @0x0F0A0C, @"bg2": @0x201214, @"bg3": @0x170D10,
              @"card": @0x1B1114, @"card2": @0x261619, @"card3": @0x2E1C1F,
              @"text": @0xF0E6E2, @"sub": @0xBB9A97, @"dim": @0x8A6B6A, @"dim2": @0x553C3C,
              @"ink": @0xD6BDB8, @"ink2": @0xB89C98,
@@ -1024,7 +1296,7 @@ static RDTheme *gTheme;
              @"barBG": @0x130C0E, @"good": @0x5CC0A0, @"warn": @0xD9B060, @"bad": @0xE0483E,
              @"veil1": @0x0F0A0C, @"veil2": @0x0F0A0C, @"veil3": @0x0F0A0C,
              @"veilA": @[@0.34, @0.74, @0.93]};
-    [a addObject:t13];
+    [a addObject:t30];
 
     arr = a;
     return arr;
@@ -1178,9 +1450,8 @@ static UIColor *RDt(NSString *k, CGFloat a) {
        a change to this panel only */
     CGFloat gap = 16, left = 24, head = 58, footH = 24;
     NSArray *allThemes = [RDTheme all];
-    /* 13 tiles plus the note card at bottom right spanning two columns, 15 cells in all: the cell
-       size is derived from filling this screen, which lands 5x3 in landscape and 3x5 in portrait
-       with the last row always against the bottom edge */
+    /* The tiles plus two spare cells reserved for the note card at the end: the cell size is
+       derived from filling this screen, so the last row always ends against the bottom edge */
     DSIThemeGrid gr = DSIThemeGridFor(size.width, size.height,
                                       (NSInteger)allThemes.count + 2,
                                       gap, left, head, footH);
@@ -1291,8 +1562,8 @@ static UIColor *RDt(NSString *k, CGFloat a) {
         [sc addSubview:b];
     }
 
-    /* 13 tiles leave two cells in the third row, and the design fills that gap with a note card
-       rather than an empty floor — which is also where "why both sides change" gets explained */
+    /* When the tiles leave columns free in the last row, the design fills that gap with a note
+       card rather than an empty floor — which is also where "why both sides change" gets explained */
     NSInteger ni = (NSInteger)all.count;
     NSInteger nCol = ni % cols;
     if (nCol > 0 && nCol < cols) {
@@ -2547,7 +2818,7 @@ static UIImage *DSIGearIcon(CGFloat size) {
     /* Theme: one tap moves to the next skin, the choice is kept in NSUserDefaults and survives a
        restart. The label sits on solid accentSoft in body text colour: accent on accentSoft is only
        1.5:1 in the default skin and 3.5:1 in galaxy, which is no background at all, while body text
-       on accentSoft is at least 9:1 across all 13 skins */
+       on accentSoft is at least 9:1 across all 30 skins */
     self.themeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     self.themeBtn.frame = CGRectMake(w - 116, 21, 52, 34);
     [self.themeBtn setTitle:[RDTheme cur].label forState:UIControlStateNormal];

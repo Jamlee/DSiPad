@@ -27,9 +27,10 @@ import machost  # noqa: E402
 
 REMOTE = "dsipad-build"
 SRC_REMOTE = "~/%s/ios" % REMOTE
-DD_REMOTE = "~/%s/dd" % REMOTE
+SYM_REMOTE = "~/%s/sym" % REMOTE
 PROD_REMOTE = "~/%s/out" % REMOTE
-APP_PRODUCT = "%s/Build/Products/Release-iphoneos/DsiPad.app/DsiPad" % DD_REMOTE
+# -target writes straight into SYMROOT, so the product path is fixed without DerivedData.
+APP_PRODUCT = "%s/Release-iphoneos/DsiPad.app/DsiPad" % SYM_REMOTE
 OUT_DIR = ROOT / "dist" / "ipad"
 
 
@@ -50,9 +51,9 @@ def stage():
     if rc != 0:
         raise machost.Absent("cannot copy the ios tree to the Mac: %s"
                              % machost.clean(out)[-200:])
-    script = ("rm -rf ~/%s && mkdir -p ~/%s/ios ~/%s/dd ~/%s/out && "
+    script = ("rm -rf ~/%s && mkdir -p ~/%s/ios ~/%s/sym ~/%s/obj ~/%s/out && "
               "cd ~/%s/ios && unzip -q -o /tmp/dsipad-build.zip && rm -f /tmp/dsipad-build.zip"
-              % (REMOTE, REMOTE, REMOTE, REMOTE, REMOTE))
+              % (REMOTE, REMOTE, REMOTE, REMOTE, REMOTE, REMOTE))
     rc, out = machost.ssh(script, timeout=180)
     if rc != 0:
         raise machost.Absent("staging the tree on the Mac failed: %s"
@@ -72,9 +73,14 @@ def run(script, timeout):
 
 
 def build_app():
-    script = ("xcodebuild -project %s/DsiPad.xcodeproj -scheme DsiPad "
-              "-sdk iphoneos -configuration Release -derivedDataPath %s "
-              "CODE_SIGNING_ALLOWED=NO 2>&1" % (SRC_REMOTE, DD_REMOTE))
+    """-target, not -scheme: the scheme route asks for an eligible iOS destination, which Xcode
+    only offers once the downloadable iOS platform is installed. The SDK inside Xcode.app is
+    enough to compile and package the app, and $HOME expands to an absolute SYMROOT because
+    xcodebuild passes build settings through unexpanded."""
+    script = ("xcodebuild -project %s/DsiPad.xcodeproj -target DsiPad "
+              "-sdk iphoneos -configuration Release "
+              "SYMROOT=$HOME/%s/sym OBJROOT=$HOME/%s/obj "
+              "CODE_SIGNING_ALLOWED=NO 2>&1" % (SRC_REMOTE, REMOTE, REMOTE))
     return run(script, 600)
 
 
