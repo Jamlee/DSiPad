@@ -35,6 +35,7 @@ public class BleActivity extends Activity {
 
     private LinearLayout list;
     private TextView statusLine;
+    private TextView emptyHint;
     private BluetoothAdapter adapter;
     private BluetoothLeScanner scanner;
     private boolean scanning;
@@ -148,6 +149,11 @@ public class BleActivity extends Activity {
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         listCard.addView(list);
+        /* A heading alone reads as an empty broken card; say that results will land here */
+        emptyHint = Ui.label(this, L.s("还没有找到手柄，结果会列在这里",
+                "Nothing found yet - matches appear here"), 12, Ui.DIM, false);
+        emptyHint.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 8));
+        listCard.addView(emptyHint);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = Ui.dp(this, 10);
@@ -159,6 +165,7 @@ public class BleActivity extends Activity {
         if (scanner == null) { say(L.s("拿不到扫描器", "No scanner")); return; }
         found.clear();
         list.removeAllViews();
+        if (emptyHint != null) emptyHint.setVisibility(View.VISIBLE);
         try {
             scanner.startScan(scanCb);
             scanning = true;
@@ -200,6 +207,7 @@ public class BleActivity extends Activity {
         it.pid = pid;
         it.name = name;
         found.put(addr, it);
+        if (emptyHint != null) emptyHint.setVisibility(View.GONE);
         say(L.s("找到 ", "Found ") + name);
 
         final Item f = it;

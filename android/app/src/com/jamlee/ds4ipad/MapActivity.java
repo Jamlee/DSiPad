@@ -434,6 +434,7 @@ public class MapActivity extends Activity {
         dzSeek = new SeekBar(this);
         dzSeek.setMax(1000);
         dzSeek.setProgress(dzEffective());
+        dzSeek.setContentDescription(L.s("这只手柄的摇杆原点死区", "Stick origin band for this pad"));
         dzSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
                 cfg.setDeadzoneFor(pad, progress);

@@ -60,7 +60,9 @@ public class SettingsActivity extends Activity {
         return i == 1 ? "中文" : (i == 2 ? "English" : L.s("跟随系统", "Follow system"));
     }
 
-    private View row(String key, String value) {
+    /* chevron marks rows that open another page; rows that cycle or toggle a value carry none,
+       and their value uses the accent ink so they still read as the tappable part */
+    private View row(String key, String value, boolean chevron) {
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -68,13 +70,15 @@ public class SettingsActivity extends Activity {
         TextView k = Ui.label(this, key, 15, Ui.TEXT, false);
         r.addView(k, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView v = Ui.label(this, value, 14, Ui.SUB, false);
+        TextView v = Ui.label(this, value, 14, chevron ? Ui.SUB : Ui.ACCENT_INK, false);
         r.addView(v);
-        TextView a = Ui.label(this, "›", 17, Ui.SUB, false);
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        alp.leftMargin = Ui.dp(this, 8);
-        r.addView(a, alp);
+        if (chevron) {
+            TextView a = Ui.label(this, "›", 17, Ui.SUB, false);
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            alp.leftMargin = Ui.dp(this, 8);
+            r.addView(a, alp);
+        }
         return r;
     }
 
@@ -100,7 +104,7 @@ public class SettingsActivity extends Activity {
         TextView head = Ui.label(this, L.s("语言", "Language"), 11.5f, Ui.SUB, false);
         card.addView(head);
 
-        final View langRow = row(L.s("界面语言", "Language"), langName(lang));
+        final View langRow = row(L.s("界面语言", "Language"), langName(lang), false);
         langValue = (TextView) ((LinearLayout) langRow).getChildAt(1);
         langRow.setClickable(true);
         langRow.setOnClickListener(new View.OnClickListener() {
@@ -114,8 +118,8 @@ public class SettingsActivity extends Activity {
         lrp.topMargin = Ui.dp(this, 4);
         card.addView(langRow, lrp);
 
-        TextView hint = Ui.label(this, L.s("跟随系统 / 中文 / English 三选一，换完重建主界面",
-                "Follow system, Chinese or English - the main screen rebuilds after saving"),
+        TextView hint = Ui.label(this, L.s("跟随系统 / 中文 / English 三选一，点按切换，保存后生效",
+                "Follow system, Chinese or English - tap to cycle, applied on Save"),
                 11, Ui.DIM, false);
         hint.setLineSpacing(Ui.dp(this, 2), 1f);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
@@ -146,6 +150,7 @@ public class SettingsActivity extends Activity {
         SeekBar seek = new SeekBar(this);
         seek.setMax(1000);
         seek.setProgress(deadzone);
+        seek.setContentDescription(L.s("摇杆原点死区", "Stick origin band"));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
                 deadzone = progress;
@@ -180,7 +185,7 @@ public class SettingsActivity extends Activity {
         TextView head5 = Ui.label(this, L.s("满偏辅助", "Full-scale assist"), 11.5f, Ui.SUB, false);
         card5.addView(head5);
 
-        LinearLayout fullRow = (LinearLayout) row(L.s("推满即满偏", "Lift the rim to full"), onOff(assist));
+        LinearLayout fullRow = (LinearLayout) row(L.s("推满即满偏", "Lift the rim to full"), onOff(assist), false);
         assistValue = (TextView) fullRow.getChildAt(1);
         fullRow.setClickable(true);
         fullRow.setOnClickListener(new View.OnClickListener() {
@@ -214,7 +219,7 @@ public class SettingsActivity extends Activity {
         LinearLayout card4 = Ui.card(this);
         card4.setPadding(Ui.dp(this, 12), Ui.dp(this, 11), Ui.dp(this, 12), Ui.dp(this, 11));
         View bleRow = row(L.s("蓝牙手柄", "Bluetooth pads"),
-                L.s("Joy-Con 2 / Switch 2 Pro", "Joy-Con 2 / Switch 2 Pro"));
+                L.s("Joy-Con 2 / Switch 2 Pro", "Joy-Con 2 / Switch 2 Pro"), true);
         bleRow.setClickable(true);
         bleRow.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { startActivity(new Intent(SettingsActivity.this, BleActivity.class)); }
@@ -235,7 +240,7 @@ public class SettingsActivity extends Activity {
         /* run log */
         LinearLayout card2 = Ui.card(this);
         card2.setPadding(Ui.dp(this, 12), Ui.dp(this, 11), Ui.dp(this, 12), Ui.dp(this, 11));
-        View logRow = row(L.s("运行日志", "Run log"), "");
+        View logRow = row(L.s("运行日志", "Run log"), "", true);
         logRow.setClickable(true);
         logRow.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { startActivity(new Intent(SettingsActivity.this, LogActivity.class)); }
