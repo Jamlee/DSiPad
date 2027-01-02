@@ -750,10 +750,18 @@ public class PadBus {
      * which is what the per-thread sender did inline before the queue existed.
      */
     private void flush() {
-        while (!outbox.isEmpty()) {
-            String m = outbox.peekMessage();
-            int to = outbox.peekPort();
-            outbox.remove();
+        while (true) {
+            String m;
+            int to;
+            /* Peek and remove under one lock: a producer on the UI thread may add while this runs,
+               and when the queue is full add() drops the oldest entry (the head this loop is about
+               to send), so a peek outside the lock could pair with a remove that takes the next. */
+            synchronized (outbox) {
+                if (outbox.isEmpty()) break;
+                m = outbox.peekMessage();
+                to = outbox.peekPort();
+                outbox.remove();
+            }
             if (m == null) continue;
             if (udp.send(m, to)) continue;
             android.util.Log.w("DSiPad", "padbus queue drop " + m);

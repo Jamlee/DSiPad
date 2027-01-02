@@ -10,7 +10,9 @@ package com.jamlee.ds4ipad.core;
  * racing the frame beside it reads on the iPad as "pressed it, nothing happened". One thread sending
  * in enqueue order makes the order the call order.
  *
- * <p>No socket, no clock, no thread here: a case on the desktop can hold the order to account.
+ * <p>No socket, no clock, no thread spawn here: a case on the desktop can hold the order to account.
+ * Callers sit on the input, UI and BLE threads while the bus thread drains, so every method is
+ * synchronized; the bus takes the same monitor around peek and remove so the pair is atomic.
  */
 public final class Outbox {
 
@@ -28,7 +30,7 @@ public final class Outbox {
     private long dropped;
 
     /** @param message datagram body, never null; a null is ignored so a caller cannot wedge the queue */
-    public void add(String message, int port) {
+    public synchronized void add(String message, int port) {
         if (message == null) return;
         if (count == MAX) {
             head = (head + 1) % MAX;
@@ -41,17 +43,17 @@ public final class Outbox {
         count++;
     }
 
-    public int size() { return count; }
+    public synchronized int size() { return count; }
 
-    public boolean isEmpty() { return count == 0; }
+    public synchronized boolean isEmpty() { return count == 0; }
 
     /** First entry, or null when empty. Pair it with {@link #remove()}. */
-    public String peekMessage() { return count == 0 ? null : msg[head]; }
+    public synchronized String peekMessage() { return count == 0 ? null : msg[head]; }
 
     /** Destination of {@link #peekMessage()}; 0 when empty. */
-    public int peekPort() { return count == 0 ? 0 : to[head]; }
+    public synchronized int peekPort() { return count == 0 ? 0 : to[head]; }
 
-    public void remove() {
+    public synchronized void remove() {
         if (count == 0) return;
         msg[head] = null;
         count--;
@@ -59,9 +61,9 @@ public final class Outbox {
     }
 
     /** Entries thrown away by {@link #add} at full depth. Non-zero means nothing is draining. */
-    public long dropped() { return dropped; }
+    public synchronized long dropped() { return dropped; }
 
-    public void clear() {
+    public synchronized void clear() {
         for (int k = 0; k < count; k++) msg[(head + k) % MAX] = null;
         count = 0;
         head = 0;
