@@ -932,6 +932,13 @@ static void rd_udp_thread(void)
             if (gp >= 0) gp = RDCollapsePort(gIsPsp, gp);   /* collapse every slot onto P1 (PPSSPP binds only P1) */
             if (gp >= 0) {
                 gPorts[gp].have = 0;
+                /* A rebuilt port starts a new baseline for the frame counters too: keeping hi from
+                   the old session would hide every loss until the phone's seq climbed past it, and
+                   an old seq would make the first frames of the new one read as stale. */
+                gPorts[gp].seq = 0;
+                gPorts[gp].hi = 0;
+                gPorts[gp].stale = 0;
+                gPorts[gp].missed = 0;
                 gPorts[gp].lastPkt = 0;
                 gPorts[gp].bits = 0;
                 gPorts[gp].hatX = gPorts[gp].hatY = 0;
