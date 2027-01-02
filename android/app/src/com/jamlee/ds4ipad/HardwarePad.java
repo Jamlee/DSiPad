@@ -163,7 +163,7 @@ public class HardwarePad {
            -1..1. The dead-zone band is a generic threshold around 0, not a per-handle rest baseline;
            values outside it pass through unchanged. The full-scale assist, when on, only lifts a pad
            that cannot reach its own edge and holds the rim so a contact flicker cannot drop a run;
-           a healthy pad learns a reach of 1.0 and is untouched. */
+           a healthy pad learns a reach of 1.0, which leaves mid-travel untouched. */
         float rawLX = 0f, rawLY = 0f;
         if (plan[com.jamlee.ds4ipad.core.PadAxes.LX] != com.jamlee.ds4ipad.core.PadAxes.NONE) {
             rawLX = axis(e, me(plan[com.jamlee.ds4ipad.core.PadAxes.LX]));
