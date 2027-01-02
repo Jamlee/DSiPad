@@ -27,8 +27,8 @@ Test-only facts go in `AGENTS.md` (section Devices), `TEST-PLAN.zh-CN.md`, `docs
   match the supported path;
 - the lab phone's ROM install refusal (`Failure [-99]`, `PC install attack detected`) and its
   copy-APK/open-from-file-manager workaround. The standard user path is `adb install -r DSiPad.apk`;
-  do not add a ROM bypass paragraph to README or `docs/INSTALL*`, keep it with the lab phone notes
-  in `AGENTS.md`.
+  do not add a ROM bypass paragraph to README or `docs/INSTALL*`, keep it in gitignored local lab
+  notes (a `local-*` skill).
 
 If an install method is only how we install onto the lab phone, do not add it to README or
 `docs/INSTALL*`. Fix the test docs instead.

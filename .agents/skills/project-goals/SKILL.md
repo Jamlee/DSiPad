@@ -1,48 +1,29 @@
 ---
 name: project-goals
-description: DSiPad's priorities and how each one is measured. Use to rank competing work, judge whether a task is done, or decide what wins when two goals conflict.
+description: DSiPad's priorities, each with its measure, baseline, target and guardrail. Use to rank competing work, judge whether a task is done, or decide what wins when goals conflict.
 ---
 
 # Project goals
 
-DSiPad turns a gamepad read by an Android phone into small UDP frames that a jailbroken iPad
-presents to RetroArch or PPSSPP as a fake MFi controller. The goal is play that feels native: every
-press, release and stick movement reaches the game, in order, with no freeze and no stuck button.
+Higher goal wins when two conflict.
 
-## Priorities, highest first
+| # | Goal | Measure | Baseline | Target | Guardrail (must not get worse) |
+|---|---|---|---|---|---|
+| 1 | Correct input path on real devices | `--level device` layers; probe files (`files/state.json`, `vpad.json`, `acc.json`, `page.json`; iPad `Documents/state.json`); HUD latency | Read the last green device run in `out/test-results/run.json`; do not copy a stale number | Press and release both arrive; controller appears when a port is assigned | Press/release mismatch = 0; reorder = 0; HUD under 10 ms green, up to 16 ms yellow, above red |
+| 2 | Honest verification | `out/test-results/run.json` `layers_not_run`; gate floors | Current `test/floors.json` | Owed layers run on real hardware; skipped cases = 0 | Floors never lower; missing hardware is named or exit 2, never skipped or faked |
+| 3 | Repeatable release | `test/contract.json` version; staged artefact per level; `dist/v<version>/` | Last released version | SemVer alpha → beta → rc → release; rc is promoted, not rebuilt | One artefact per level; no hand copy into `dist/`; changelog and every version mention move in one commit |
+| 4 | Small and true repo | `test/test_docs.py`, `test/test_contract.py` | Current green gate | Docs match code; one source per fact | No machine values or secrets in repo; stale components deleted |
+| 5 | Reach (more controllers, themes, UI polish) | Supported models and themes in `devices.json` / `assets/themes/` | Current list | New capability covered by its layer | Cannot lower goals 1–4 |
 
-1. **The input path is correct on real devices.** Press and release both arrive; no packet stalls
-   behind control work; the controller appears when a port is assigned. A change is done when it is
-   verified at the layer that can fail, not at a proxy.
-2. **Verification is honest.** A green run states what it covered and what it did not. Missing
-   hardware is named, never skipped or faked. Floors only go up.
-3. **Releases are repeatable.** SemVer stages alpha → beta → rc → release; one artefact per level;
-   rc is promoted, not rebuilt.
-4. **The repo stays small and true.** One source per fact, docs match code, stale components are
-   deleted.
-5. **Reach** (more controller models, themes, UI polish) comes after the four above.
-
-## How each is measured
-
-| Goal | Measure |
-|---|---|
-| Input path | `python test\gate.py --level pre-commit` green, floors from `test/floors.json`; phone probes `files/state.json`, `vpad.json`, `acc.json`, `page.json`; iPad `Documents/state.json`; HUD latency under 10 ms green, up to 16 ms yellow, above red; reorder count stays 0 |
-| Daily phone check | `python test\device_ui.py --smoke`: 4 classes in about a minute |
-| Honest verification | `out/test-results/run.json` lists `layers_not_run`; floor only rises on a green run; iPad suite prints `ok N/M` per area against `EXPECTED` |
-| Build and artefact | `--level pre-push`: APK, androidTest, AVD, iPad UI. `--level pre-release`: artefact checks, archive to `dist/v<version>/`, `test_deb.py`. `--level device` only when the owner asks |
-| Release | one version in `test/contract.json`; package named `dsipad_<version>_iphoneos-arm.deb`; changelog and every version mention move in the same commit |
-| Docs | `test/test_docs.py` and `test/test_contract.py` pass; docs state facts and rules only |
-
-## What "done" means
+## Done means
 
 - The change is in the working tree, or committed with the owner's go-ahead, with no unrelated edits.
-- The lowest gate that covers it has run and passed, or the reason it could not is stated.
+- The lowest gate that covers it ran and passed, or the reply says why not.
 - The reply names the verified numbers and the layers that did not run.
 
-## When goals conflict
+## Conflict defaults
 
-- Offline green conflicts with "the device was never exercised": say so before a release, and run
-  `--level device` when the owner is present and asks.
-- Speed conflicts with wire correctness: every packet is an absolute snapshot, so a late packet
-  overwrites newer state. Measure the cost that matters before changing a cadence.
-- A new feature conflicts with simplicity: ship the version that deletes or reuses first.
+- Input correctness beats latency tuning; every packet is an absolute snapshot, so measure the cost
+  that matters before changing cadence.
+- Offline green does not prove the real device path; say what was not exercised.
+- A new feature loses to the version that deletes or reuses first.

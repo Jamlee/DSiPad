@@ -612,6 +612,18 @@ def test_仓库里没有密钥库与明文口令():
     assert not offenders, "这些文件写死了签名口令，改成读环境变量：%s" % ", ".join(offenders)
 
 
+@pytest.mark.title("仓库没有新增的 .ps1 / .cmd / .bat 包装脚本")
+@pytest.mark.description(
+    "前置：仓库里的脚本统一用 Python，只有 Gradle 自带的 `android/gradlew.bat` 例外。"
+    "期望：被 git 跟踪的 `.ps1` / `.cmd` / `.bat` 只有 `android/gradlew.bat`。"
+    "失败会怎样：Windows 专用包装脚本越积越多，Linux/CI 跑不了同一套入口，脚本也各写各的。")
+def test_no_new_shell_wrapper_scripts():
+    wrappers = [p for p in tracked()
+                if p.lower().endswith((".ps1", ".cmd", ".bat"))
+                and p != "android/gradlew.bat"]
+    assert not wrappers, "不要新增包装脚本，改用 Python：%s" % ", ".join(wrappers)
+
+
 FLOORS = ROOT / "test" / "floors.json"
 # Every file that registers a step: the conftest that owns the fixtures, plus one module per page or
 # machine. They are read as one set — a step registered in `steps/mapping.py` counts exactly like one
