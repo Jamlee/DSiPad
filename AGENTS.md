@@ -23,8 +23,10 @@ moment of work.
   `DSIPAD_KEYSTORE`, `DSIPAD_STORE_PASSWORD`, `DSIPAD_KEY_ALIAS` and `DSIPAD_KEY_PASSWORD` in `.env` or
   in the environment, which wins; without them the build uses the debug key.
 - **Do not change the iPad system.** Write only to the app directory, our two dylibs, our daemon
-  directory and one temp directory. Back up with `cp x x.bak`. Ask before you install or remove a
-  package, touch another tweak, or restart SpringBoard.
+  directory and one temp directory. Back up with `cp x x.bak`. What a run may do to a device is the
+  `device` lease's call, not this file's: hold the lease and installing our own package, running a
+  device gate and restarting what the run needs are all inside it; without the lease, none of them.
+  The lease is the single answer to "may I test on real hardware" — `.agents/skills/resource-lock`.
 - **English first.** Docs, commits, class names, method names, comments and issues are English.
 - **Chinese only where a person reads it.** That is `README.zh-CN.md`, `docs/INSTALL.zh-CN.md` and
   `TEST-PLAN.zh-CN.md`, with code-block comments in English. Test function names and the `@Doc` /
