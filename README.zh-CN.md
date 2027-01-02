@@ -27,10 +27,13 @@ iPad；iPad 上的守护进程把包交给插件，插件再以普通 MFi 手柄
 手机只翻译输入，不渲染，也不投屏。
 
 ```
-DS4 (蓝牙)     ─┐
-                ├─▶ 安卓 DSiPad ──UDP 9000──▶ iPad dsipadd ─┬─▶ 9003 rdmfi ─▶ RetroArch
-Xbox 360 (USB) ─┘                     (守护进程)              ├─▶ 9004 rdmfi ─▶ PPSSPP
-                                                        └─▶ 9009 DsiPad 界面
+DS4 (Bluetooth) --+
+                  +--> Android: DSiPad --UDP 9000--> iPad: dsipadd (daemon) --+
+Xbox 360 (USB)  --+
+                                                                              |
+                                                                              +--> 9003 rdmfi --> RetroArch
+                                                                              +--> 9004 rdmfi --> PPSSPP
+                                                                              +--> 9009 DsiPad UI
 ```
 
 端口与协议字只有一份来源：`protocol.json`。一个报文的字节冻结在 `test/golden/pad_frame.txt`，
