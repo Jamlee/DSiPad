@@ -4,10 +4,10 @@
     "ui": 36
   },
   "pre-commit": {
-    "bdd-module": 35,
+    "bdd-module": 36,
     "contract": 99,
     "loopback": 40,
-    "unit": 517
+    "unit": 519
   },
   "pre-push": {
     "bdd-module": 35,
