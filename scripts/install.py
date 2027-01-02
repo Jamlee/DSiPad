@@ -37,6 +37,7 @@ sys.path.insert(0, str(ROOT / "test"))
 
 import ipad as ipadctl  # noqa: E402  (scripts/ipad.py: the bounded SSH helpers)
 import device_ui  # noqa: E402
+import leases  # noqa: E402
 
 REMOTE_DIR = "/tmp/doubao"
 
@@ -146,12 +147,18 @@ def main(argv):
     args = p.parse_args(argv)
 
     ver = args.version or version()
-    rc = 0
-    if args.target in ("all", "phone"):
-        rc |= install_phone(Path(args.apk) if args.apk else default_apk(ver), args.force)
-    if args.target in ("all", "ipad"):
-        rc |= install_ipad(Path(args.deb) if args.deb else default_deb(ver), args.force)
-    return rc
+    wanted = {"all": ["phone", "ipad"], "phone": ["phone"], "ipad": ["ipad"]}[args.target]
+    try:
+        with leases.hold(wanted, "scripts/install.py %s" % args.target):
+            rc = 0
+            if args.target in ("all", "phone"):
+                rc |= install_phone(Path(args.apk) if args.apk else default_apk(ver), args.force)
+            if args.target in ("all", "ipad"):
+                rc |= install_ipad(Path(args.deb) if args.deb else default_deb(ver), args.force)
+            return rc
+    except leases.Busy as e:
+        print(str(e), file=sys.stderr)
+        return 3
 
 
 if __name__ == "__main__":

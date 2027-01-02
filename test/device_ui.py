@@ -41,6 +41,7 @@ import sys
 import time
 from pathlib import Path
 
+import leases
 import localenv
 import phone
 import rootshell
@@ -835,4 +836,9 @@ def main(argv):
     return 0 if not bad else 1
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        with leases.hold(["phone"], "device_ui.py"):
+            sys.exit(main(sys.argv[1:]))
+    except leases.Busy as e:
+        print(str(e), file=sys.stderr)
+        sys.exit(3)

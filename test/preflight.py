@@ -23,6 +23,7 @@ TEST = Path(__file__).resolve().parent
 ROOT = TEST.parent
 sys.path.insert(0, str(TEST))
 
+import leases  # noqa: E402
 import localenv  # noqa: E402
 import phone  # noqa: E402  (test/phone.py: the app's files and the accessibility switch)
 
@@ -276,7 +277,12 @@ def report():
 
 def main():
     print("真机前置检查")
-    blockers = report()
+    try:
+        with leases.hold(["phone", "ipad"], "preflight.py"):
+            blockers = report()
+    except leases.Busy as e:
+        print(str(e), file=sys.stderr)
+        return 3
     if blockers:
         print("\n前置未就绪：%d 项要人先做" % len(blockers))
         return 2

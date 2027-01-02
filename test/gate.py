@@ -22,6 +22,7 @@
 # half of itself is the failure this file exists to prevent. --skip-ipad-ui drops both, and takes the
 # Mac out of the dependency list with them.
 
+import atexit
 import json
 import os
 import re
@@ -29,8 +30,10 @@ import shutil
 import subprocess
 import sys
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
+import leases
 import localenv
 import testresults
 
@@ -172,6 +175,21 @@ if LOCK is None:
     print("另一个门禁正在跑（%s），这一轮不启动：两轮共用 out/test-results，"
           "同时跑会互相清空结果。等它结束，或先停掉它。" % (holder or "pid 未知"))
     sys.exit(3)
+
+# Resource leases from the shared OS-temp lock directory. A gate-level lock only serializes runs
+# in this checkout; these stop another worktree or agent from driving the same phone, iPad, AVD or
+# Mac at the same time. Sections take only the resource they touch and release it when done.
+LEASE_STACK = ExitStack()
+atexit.register(LEASE_STACK.close)
+
+
+def lease(resources, purpose):
+    try:
+        LEASE_STACK.enter_context(leases.hold(resources, purpose))
+    except leases.Busy as e:
+        print("\n%s" % e)
+        print("资源被占用（%s），这一轮不启动。" % ", ".join(resources))
+        sys.exit(3)
 
 
 def head(t):
@@ -675,7 +693,18 @@ os.environ["DSIPAD_RUN"] = RUN_ID
 print("run %s" % RUN_ID)
 
 # 依赖先查，缺就拒绝：这一步之后每个 run() 都假定环境在场，任何 Absent 都是检查漏了，算红。
+probe_locks = []
+if device_only:
+    probe_locks = ["phone", "ipad"]
+elif not skip_build and level != "pre-commit":
+    probe_locks.append("avd")
+    if not skip_ipad_ui:
+        probe_locks.append("mac")
+if probe_locks:
+    lease(probe_locks, "gate --level %s environment check" % level)
 require_env()
+if not device_only:
+    LEASE_STACK.close()
 
 def wipe(d):
     """Delete a results directory, tolerating a handle someone still holds.
@@ -787,6 +816,7 @@ if level != "pre-commit" and not skip_build:
     # 而两个真实的缺陷都落在手机侧：映射表按位号存、连招只量了 P4 —— 两个都在没有任何设备
     # 参与时全绿。
     head("手机侧行为（AVD）")
+    lease(["avd"], "gate --level %s AVD section" % level)
     dev = handset_for(avd_only=True)        # require_env() 已经确认这台 AVD 在场，真机不算
     # The mapping/combo scenarios bind a real iPad through a LAN scan; an emulator behind NAT cannot
     # reach it, so they are marked `real` and run only in the pre-release real-device section. The
@@ -816,6 +846,7 @@ if level != "pre-commit" and not skip_build:
 
         run("发行包上机（large）：装得上 / 不是调试包 / 起得来 / 版本行 / 地址行", shipped)
 
+    LEASE_STACK.close()
     head("iPad 界面")
     # XCUITest is the only suite that taps a control on the iPad build: the self-tap hook answers a
     # verdict, it does not press anything. The project is compiled and driven on the Mac; exit 2
@@ -836,7 +867,9 @@ if level != "pre-commit" and not skip_build:
     if "--skip-ipad-ui" in args:
         print("   UI · iPad 屏幕：这一轮不跑（--skip-ipad-ui）")
     else:
+        lease(["mac"], "gate --level %s iPad UI" % level)
         run("UI · iPad 屏幕（medium）：齿轮开设置页 / 主题页列出全部主题", ipad_ui)
+        LEASE_STACK.close()
 
 # 4) 产物校验 + 归档。真机那一段不在这里：它是 `--level device`，单独跑。
 if level == "pre-release":
@@ -910,6 +943,7 @@ if device_only:
             raise RuntimeError("not every device UI case passed")
 
     run("UI · 手机界面（large）：首页 / 配置页 / 屏幕手柄", ui)
+    LEASE_STACK.close()
 
 # 5) 合并结果：所有 runner 写同一份 JSONL，这里只做合并、校验、出页面
 report_error = None
