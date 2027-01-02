@@ -299,7 +299,7 @@ public class MainActivity extends Activity {
                         "Turn on Accessibility to receive pad input"),
                 13, Ui.BAD_INK, false);
         accBar.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
-        accBar.setBackground(Ui.round(Ui.mix(Ui.CARD, Ui.BAD, 0.18), 12, this));
+        accBar.setBackground(Ui.tapRound(Ui.mix(Ui.CARD, Ui.BAD, 0.18), 12, this));
         accBar.setVisibility(View.GONE);
         accBar.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -1635,7 +1635,7 @@ public class MainActivity extends Activity {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setBackground(Ui.round(Ui.CARD_HI, 14, this));
+            row.setBackground(Ui.tapRound(Ui.CARD_HI, 14, this));
             row.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
             row.setClickable(true);
             row.addView(Ui.label(this, PadBus.get().rightLabel(id), 14, Ui.TEXT, true),
@@ -1707,7 +1707,7 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(Ui.round(cur ? Ui.mix(Ui.CARD, Ui.ACCENT_SOFT, 0.55) : Ui.CARD_HI, 14, this));
+        row.setBackground(Ui.tapRound(cur ? Ui.mix(Ui.CARD, Ui.ACCENT_SOFT, 0.55) : Ui.CARD_HI, 14, this));
         row.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         row.setClickable(true);
 

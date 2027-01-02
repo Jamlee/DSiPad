@@ -65,7 +65,7 @@ public class Page {
            看起来总往右下坠，换字体换字号还会再偏一次。这里改成用 Canvas 画两笔，
            几何中心就是控件中心，跟字体无关 */
         FrameLayout back = new FrameLayout(a);
-        back.setBackground(Ui.round(Ui.CARD, 12, a));
+        back.setBackground(Ui.tapRound(Ui.CARD, 12, a));
         back.setClickable(true);
         back.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { a.finish(); }
