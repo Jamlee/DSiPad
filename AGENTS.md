@@ -316,6 +316,13 @@ place.
   reports a few thousandths and a band of 0 lets that walk the character; 0 turns it off. Each pad can
   set its own band, which overrides the global when set. Values outside the band pass through
   unchanged. No centering, no 8-way snapping.
+- Full-scale assist is on by default (`full`, one switch for every pad, on the settings page).
+  `core/StickFull` learns the reach a pad really has, per channel, and scales that reach to 1.0, so a
+  worn stick whose rim reads 0.86 still arrives as a full push; it then holds full at the rim until
+  the sample falls back under 0.88, which is what keeps a run from dropping when the contact flickers
+  at the end of travel. Nothing is lifted until a pad pushes past 0.75, and a pad that reaches 1.0
+  lands on a gain of 1.0 and passes through untouched. Off sends the raw value. The learned reach
+  belongs to one pad and is reset when the slot changes hands.
 - Combos are L1 or R1 plus the four face buttons. R1 fires to the right, L1 to the left, both held
   fires right, L2 unused. The modifier is read from the physical shoulder, not from the mapped bitmap,
   so a saved map cannot disarm the combo. Off — the default — every shoulder forwards as a plain

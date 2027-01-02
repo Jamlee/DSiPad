@@ -7,7 +7,7 @@
     "bdd-module": 35,
     "contract": 98,
     "loopback": 40,
-    "unit": 508
+    "unit": 517
   },
   "pre-push": {
     "bdd-module": 35,
