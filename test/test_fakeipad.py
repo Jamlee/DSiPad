@@ -474,6 +474,31 @@ class TestWeakNetwork:
         assert got == [], "包都丢光了还有日志：%s" % got[:2]
 
 
+@pytest.mark.epic("环回 · 弱网（medium）")
+@pytest.mark.story("帧序号")
+class TestFrameOrder:
+    @pytest.mark.description('帧号 1、2、4、3 到齐时，第 4 帧被判为丢 1 帧，尾随的 3 判为落后一帧。'
+                            '算错就分不清「链路丢包」和「手机重放」，真机上永远读不出丢包率。')
+    def test_跳号记丢包落后记乱序(self, ipad):
+        _send(ipad, b"DS4P 2 5001 0000 K")
+        _send(ipad, b"DS4P 2 5002 0000 K")
+        _send(ipad, b"DS4P 2 5004 0000 K")
+        _send(ipad, b"DS4P 2 5003 0000 K")
+        time.sleep(1.0)
+        got = [ln for ln in _log().splitlines() if ln.startswith("ORDR") and " 50" in ln]
+        assert got == ["ORDR P2 new 5001 lost 0 behind 0",
+                       "ORDR P2 new 5002 lost 0 behind 0",
+                       "ORDR P2 lost 5004 lost 1 behind 0",
+                       "ORDR P2 behind 5003 lost 1 behind 1"], "帧序判定变了：%s" % got
+
+    @pytest.mark.description('先到 400 再到 1 是手机重启，不是乱序；重启后帧号重新计数，'
+                            '把重启当丢包会让丢包数在每次重开应用时虚增。')
+    def test_大幅回退算重启(self, doctor):
+        line = [ln for ln in doctor.splitlines() if ln.startswith("SEQ ")][0]
+        assert line.split()[1:] == ["1", "1", "1", "1", "1", "lost", "2", "behind", "1"], \
+            "帧序纯判定变了：%s" % line
+
+
 @pytest.mark.epic("环回 · 探针应答（medium）")
 @pytest.mark.story("探针应答")
 class TestProbeAnswer:

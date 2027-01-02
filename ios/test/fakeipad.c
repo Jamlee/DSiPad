@@ -39,6 +39,7 @@ typedef socklen_t sock_arglen;
 #endif
 
 static FILE *gOut;
+static d_ord gOrd[4];   /* frame order per slot, counted exactly as the daemon counts it */
 
 static void say(const char *fmt, ...) {
     va_list ap;
@@ -102,6 +103,23 @@ int main(int argc, char **argv) {
         printf("IPADOS %d %d %d\n",
                d_is_ipados("iPad7,5", 13), d_is_ipados("iPad7,5", 12),
                d_is_ipados("iPhone12,1", 13));
+        /* Frame order, the receive side's only evidence of a lossy link: a forward skip is lost
+           frames, a small step back is a late packet, a huge one is the phone starting over. */
+        {
+            d_ord o;
+            d_ord_reset(&o);
+            int first = d_ord_note(&o, 6);      /* nothing before it: new */
+            int step = d_ord_note(&o, 7);       /* one on: new */
+            int gap = d_ord_note(&o, 10);       /* 8 and 9 never came: 2 lost */
+            int back = d_ord_note(&o, 9);       /* late, behind the newest */
+            d_ord fresh;
+            d_ord_reset(&fresh);
+            d_ord_note(&fresh, 900);
+            int restart = d_ord_note(&fresh, 1);
+            printf("SEQ %d %d %d %d %d lost %ld behind %ld\n",
+                   first == D_ORD_NEW, step == D_ORD_NEW, gap == D_ORD_LOST,
+                   back == D_ORD_BEHIND, restart == D_ORD_RESTART, o.lost, o.behind);
+        }
         return 0;
     }
     if (argc != 3) {
@@ -138,6 +156,7 @@ int main(int argc, char **argv) {
         return 3;
     }
     say("READY %d", port);
+    for (int p = 0; p < 4; p++) d_ord_reset(&gOrd[p]);
 
     static char buf[2048];
     for (;;) {
@@ -156,6 +175,15 @@ int main(int argc, char **argv) {
         d_msg m = d_classify(buf, (size_t)n);
         /* Heartbeat: state only, never logged as a frame or mirrored. */
         if (m.kind == D_UP) continue;
+        /* Frame numbers are the only evidence of loss and reorder a receiver can produce, so the
+           harness reports what the daemon would: one ORDR line per numbered frame. */
+        if (m.kind == D_DS4P && m.port >= 0 && m.seq >= 0) {
+            int r = d_ord_note(&gOrd[m.port], m.seq);
+            say("ORDR P%d %s %ld lost %ld behind %ld", m.port,
+                r == D_ORD_LOST ? "lost" : r == D_ORD_BEHIND ? "behind"
+                : r == D_ORD_RESTART ? "restart" : "new",
+                m.seq, gOrd[m.port].lost, gOrd[m.port].behind);
+        }
         /* One datagram stays one log line: newlines inside a payload become \n. */
         char text[512];
         size_t k = 0;

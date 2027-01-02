@@ -29,6 +29,7 @@ enum {
 typedef struct {
     int kind;
     int port;       /* D_DS4P only: slot on the wire, -1 when unreadable or not 0..3 */
+    long seq;       /* D_DS4P only: the phone's frame number, -1 when unreadable */
 } d_msg;
 
 static inline const char *d_kind_name(int kind) {
@@ -57,6 +58,7 @@ static inline d_msg d_classify(const char *b, size_t n) {
     d_msg m;
     m.kind = D_IGNORE;
     m.port = -1;
+    m.seq = -1;
     if (d_starts(b, n, "WHOAMI")) { m.kind = D_WHOAMI; return m; }
     if (n == 4 && memcmp(b, "MODE", 4) == 0) { m.kind = D_MODE; return m; }
     if (d_starts(b, n, "OPEN "))  { m.kind = D_OPEN;   return m; }
@@ -71,7 +73,11 @@ static inline d_msg d_classify(const char *b, size_t n) {
     else return m;
     if (m.kind == D_DS4P) {
         int p = -1;
-        if (sscanf(b, "DS4P %d", &p) == 1 && p >= 0 && p < 4) m.port = p;
+        long q = -1;
+        /* "DS4P <slot> <seq> ...": the frame number is the only ordering evidence the daemon has,
+           and it is what makes loss readable without a listener on the far side. */
+        if (sscanf(b, "DS4P %d %ld", &p, &q) >= 1 && p >= 0 && p < 4) m.port = p;
+        if (p >= 0 && p < 4 && q >= 0) m.seq = q;
     }
     return m;
 }
@@ -101,6 +107,71 @@ static inline int d_parse_up_port(const char *b, size_t n) {
    is not alive, so a closed port gets no frames before the first UP arrives. */
 static inline int d_target_alive(long long seen, long long now, long long ttl) {
     return seen > 0 && now - seen <= ttl;
+}
+
+/* ---------------- frame order, measured on the receive side ----------------
+   The phone numbers every frame and never goes back, so the gap between two arriving numbers is
+   the loss: nothing else on the wire can report it, because the far end of a dropped packet does
+   not know it was dropped. The sent count lives on the phone and the two sides cannot be joined
+   without a clock; the number does it on its own.
+
+   A frame that arrives behind the newest one is either a reordered packet (a handful late, and the
+   next frame overtakes it) or the phone restarting, which begins again near zero. Those two are
+   told apart by distance, and the distance is chosen from what each looks like: a Wi-Fi reorder is
+   a few packets, while a restart is every frame of the session. */
+
+#define D_SEQ_RESET_BACK 512   /* frames; at 8 ms a step, a reorder 4 s late is not a reorder */
+
+/* Frames the link lost between the newest arrival and this one. Malformed, first, in-order and
+   backward numbers all give 0: only a forward skip is a loss. */
+static inline long d_seq_lost(long last, long seq) {
+    if (last < 0 || seq < 0 || seq <= last) return 0;
+    return seq - last - 1;
+}
+
+/* A number far enough behind the newest to be the phone starting over, not a late packet. */
+static inline int d_seq_restarted(long last, long seq) {
+    return last >= 0 && seq >= 0 && seq < last && (last - seq) > D_SEQ_RESET_BACK;
+}
+
+/* What one arrival did to the slot's order. The caller logs the words; the arithmetic is here so
+   the daemon and the desktop harness count the same link the same way. */
+enum { D_ORD_NEW = 0, D_ORD_LOST, D_ORD_BEHIND, D_ORD_RESTART };
+
+typedef struct {
+    long last;      /* newest frame number, -1 before the first */
+    long lost;      /* frames the gaps added up to */
+    long behind;    /* frames that arrived behind the newest */
+    long frames;    /* frames counted, any category */
+} d_ord;
+
+static inline void d_ord_reset(d_ord *o) {
+    o->last = -1;
+    o->lost = 0;
+    o->behind = 0;
+    o->frames = 0;
+}
+
+static inline int d_ord_note(d_ord *o, long seq) {
+    long last = o->last;
+    o->frames++;
+    if (d_seq_restarted(last, seq)) {
+        o->last = seq;
+        o->behind = 0;
+        return D_ORD_RESTART;
+    }
+    long lost = d_seq_lost(last, seq);
+    if (lost > 0) {
+        o->lost += lost;
+        o->last = seq;
+        return D_ORD_LOST;
+    }
+    if (last >= 0 && seq < last) {
+        o->behind++;
+        return D_ORD_BEHIND;
+    }
+    o->last = seq;
+    return D_ORD_NEW;
 }
 
 /* One number for a human to read, not a distribution: the newest sample gets 30%. */

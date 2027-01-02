@@ -74,6 +74,7 @@ static long gLogLines = 0;
 static char gSrcIp[64];           /* last source address; PING goes here */
 static volatile long long gPadSeen[4];   /* when each port last received a packet, ms */
 static volatile double gRtt[4];          /* per-port smoothed round trip */
+static d_ord gOrd[4];                    /* per-port frame order: lost, behind, counted */
 
 /* Loopback targets by index: 0 = RDMFI/9003 (RetroArch), 1 = RDMFI_PSP/9004 (PPSSPP). A target
    is forwarded to only while its rdmfi heartbeat stays fresh; a closed listener gets no frames. */
@@ -107,6 +108,29 @@ static void L(const char *fmt, ...) {
     time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
     dprintf(gLog, "%02d:%02d:%02d %s\n", tm.tm_hour, tm.tm_min, tm.tm_sec, b);
     if ((++gLogLines % 2000) == 0) rotate_if_needed();
+}
+
+/* Record one arriving frame number. A forward skip is a loss and is logged the moment it happens,
+   because the number of a lost frame never comes back: a counter read at the end of a session says
+   how many, not when, and "when" is what separates a busy Wi-Fi from a phone that stalled.
+   A number behind the newest is either a late packet or a restart; see d_seq_restarted. */
+static void seq_note(int p, long seq)
+{
+    d_ord *o = &gOrd[p];
+    long last = o->last;
+    switch (d_ord_note(o, seq)) {
+        case D_ORD_LOST:
+            L("P%d lost %ld: seq %ld after %ld (%ld so far)", p, seq - last - 1, seq, last, o->lost);
+            break;
+        case D_ORD_BEHIND:
+            L("P%d behind: seq %ld after %ld (%ld so far)", p, seq, last, o->behind);
+            break;
+        case D_ORD_RESTART:
+            L("P%d restarted: seq %ld after %ld", p, seq, last);
+            break;
+        default:
+            break;
+    }
 }
 
 /* The board app's bundle id; an OPEN that lands on the already-front target falls back to it. */
@@ -324,6 +348,7 @@ int main(void) {
     gLog = open(LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (gLog < 0) return 1;
     rotate_if_needed();
+    for (int p = 0; p < 4; p++) d_ord_reset(&gOrd[p]);
 
     int s = socket(AF_INET, SOCK_DGRAM, 0);
     int on = 1;
@@ -383,6 +408,7 @@ int main(void) {
         snprintf(sip, sizeof sip, "%s", inet_ntoa(from.sin_addr));
         if (strcmp(gSrcIp, sip) != 0) snprintf(gSrcIp, sizeof gSrcIp, "%s", sip);
         if (m.port >= 0) gPadSeen[m.port] = now_ms();
+        if (m.kind == D_DS4P && m.port >= 0 && m.seq >= 0) seq_note(m.port, m.seq);
         if (m.kind == D_MTRIG) L("macro packet %dB -> rdmfi replay", (int)n);
         long long now = now_ms();
         if (d_target_alive(gTargetSeen[0], now, TARGET_TTL_MS))
@@ -395,7 +421,14 @@ int main(void) {
         int ml = d_mirror(mb, sizeof mb, inet_ntoa(from.sin_addr), buf, (size_t)n);
         if (ml > 0) sendto(f, mb, ml, 0, (struct sockaddr *)&ui, sizeof ui);
         cnt++;
-        if (cnt == 1 || cnt % 500 == 0)
+        if (cnt == 1 || cnt % 500 == 0) {
             L("forwarded #%ld from %s:%d %zdB", cnt, inet_ntoa(from.sin_addr), ntohs(from.sin_port), n);
+            /* One line per slot that carried frames: a reader comparing two of these gets the
+               link's loss without touching the phone. */
+            for (int p = 0; p < 4; p++)
+                if (gOrd[p].frames > 0)
+                    L("P%d frames %ld lost %ld behind %ld newest %ld",
+                      p, gOrd[p].frames, gOrd[p].lost, gOrd[p].behind, gOrd[p].last);
+        }
     }
 }
