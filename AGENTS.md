@@ -54,7 +54,6 @@ python test\gate.py --level pre-commit     # static checks, compile, JVM cases, 
 python test\gate.py --level pre-push       # + APK and androidTest builds, AVD, iPad UI; no phone
 python test\gate.py --level pre-release    # + artefact checks, archive to dist/; no device
 python test\gate.py --level device         # the phone and the iPad only, when the owner asks
-python test\device_ui.py --smoke           # four UI classes on the phone, ~1 min, not a gate level
 python scripts\build_ios.py                # cross-compile the three iPad binaries on the Mac
 python scripts\install.py                  # the release onto both real devices
 ```
@@ -135,11 +134,11 @@ needs to run.
   the iPad. `pre-release` never asks for them, and names the four layers it cannot cover. Run it when
   the devices are free, not while cutting an artefact. `out/test-results/run.json` records
   `layers_not_run` at every other level, and the release note says what was never exercised.
-- **A per-turn look on the phone.** `python test\device_ui.py --smoke` runs four classes
-  (`InstallSmokeTest`, `MapAppliedTest`, `MacroTriggerTest`, `ThemeActivityTest`) in about a minute:
-  the app opens, a pick lands in `page.json`, a combo leaves over UDP, a theme switches. It is not a
-  gate level and it does not carry a floor; it is what makes "I ran it on the phone" cheap enough to
-  say before showing work. The 36 cases stay `--level device`.
+- **One device window, every device question.** The phone and iPad are lent for a moment, not parked
+  on the desk for the task: one `--level device` run answers everything they can (install,
+  `device-real`, `bdd-single`, `bdd-cross`, all 36 UI cases) under one `device` lease. Do not add or
+  use a narrower entry (a class preset, `--filter`) to check sooner; ask the offline layers first, and
+  bring what is left to that single pass.
 - **The artefact gets a run, on an AVD.** Every probe reads the app's files through `test/phone.py`,
   which asks for root once per machine: `adb root` on a userdebug image, a shell already at uid 0, or
   the binary `test/rootshell.py` finds. A machine that cannot give root reads "" and writes False, so
