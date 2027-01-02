@@ -42,6 +42,10 @@ If an install method is only how we install onto the lab phone, do not add it to
   checks the pinned ones.
 - Inline code for commands, flags, paths and file names; product names plain. Keep prose short and
   simple.
+- Diagrams are ASCII — `-`, `|`, `+`, `>` — padded to fixed columns, and both READMEs carry the same
+  drawing; only the prose around it is translated. Box drawing (`─│┌┬└`) and `▶` are
+  East-Asian-ambiguous: a CJK font draws them two columns wide, so one drawing shifts by a column
+  per glyph. `test/test_docs.py` refuses those glyphs inside a fence and refuses two drawings.
 - After removing a stale note, search all four files (`README.md`, `README.zh-CN.md`,
   `docs/INSTALL.md`, `docs/INSTALL.zh-CN.md`) for the same paragraph so it does not survive in one
   translation. Run `test/test_docs.py` for a docs edit.
