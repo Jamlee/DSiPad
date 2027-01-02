@@ -60,8 +60,17 @@ public class PadBus {
 
     private final Object wake = new Object();
     private boolean dirty;               /* guarded by `wake` */
+    private boolean urgent;              /* guarded by `wake`: a key changed, do not thin it out */
     private long lastPassMs;             /* when the last pass started, change-driven or not */
     private long lastChangeMs;           /* when the last change-driven pass started */
+
+    /* Every non-frame datagram (MODE, GONE, THEME, TARGET, a macro table) waits here and leaves on the
+       bus thread, in enqueue order. Before this each of those callers made its own thread and the
+       order two datagrams left in was whatever the scheduler picked: GONE overtaking the frame of the
+       card it deletes resurrects that card, and MODE crossing the frame beside it reads on the iPad as
+       "pressed it, nothing happened". Frames are computed by the bus pass itself and go out before the
+       queue is drained, so a GONE is always last for its port. */
+    private final com.jamlee.ds4ipad.core.Outbox outbox = new com.jamlee.ds4ipad.core.Outbox();
 
     /* Per-key and per-frame logcat lines cost a string concat and a write on the input thread and on
        every frame sent — 120 lines/s while playing. They are worth having while chasing a report and
@@ -74,12 +83,31 @@ public class PadBus {
     private volatile long lastEvMs;
 
     /** The input thread calls this after a slot changed: send it on the next pass, now. */
-    private void kick() {
+    private void kick() { kick(false); }
+
+    /**
+     * @param fromKey a press, a release or a d-pad edge caused this change; see
+     *                {@link com.jamlee.ds4ipad.core.FrameCadence#waitUntil(long, long, boolean, boolean)}
+     */
+    private void kick(boolean fromKey) {
         synchronized (wake) {
             if (TRACE) lastEvMs = System.currentTimeMillis();
             dirty = true;
+            if (fromKey) urgent = true;
             wake.notifyAll();
         }
+    }
+
+    /** Wake the bus without claiming a pad change: a control datagram is waiting in the outbox. */
+    private void wakeBus() {
+        synchronized (wake) { wake.notifyAll(); }
+    }
+
+    /** Queue one datagram for the bus thread. Callable from any thread, including the UI one. */
+    private void post(String msg, int port) {
+        if (msg == null) return;
+        outbox.add(msg, port);
+        wakeBus();
     }
 
     private PadBus() {
@@ -319,9 +347,11 @@ public class PadBus {
         boolean used = HardwarePad.onKey(s, e, port, comboOn, new HardwarePad.OnMacro() {
             public void macro(int port, int slot, boolean flip) { trigger(port, slot, flip); }
         }, map);
-        /* The slot just changed: let the bus send it now instead of at the next tick. */
+        /* The slot just changed: let the bus send it now instead of at the next tick. A key is not
+           thinned by the 8 ms gap — that gap is for stick sweeps, and holding a press back is the
+           one delay a player feels. */
         if (used) {
-            kick();
+            kick(true);
             tellTail(e.getAction() == KeyEvent.ACTION_DOWN, e.getRepeatCount() > 0);
         }
         return used;
@@ -482,25 +512,14 @@ public class PadBus {
         String pkt = com.jamlee.ds4ipad.core.MacroWire.packet(port, frames, flip);
         if (pkt == null) return;
         /* Send the whole table twice: one lost UDP packet would cut the combo in half on the iPad.
-           It has to leave the main thread. This runs from onKey, which is the UI thread, and
-           touching a socket there is refused as NetworkOnMainThreadException, swallowed by
-           Transport's catch — which looks exactly like "pressed it, nothing happened, only one
-           `padbus macro` line in the log". The on-screen pad already sends on its own thread. */
-        final String packet = pkt;
-        final int fp = port;
-        final int fn = steps.size();
-        new Thread(new Runnable() {
-            public void run() {
-                boolean a = udp.send(packet, udpPort);
-                boolean b = udp.send(packet, udpPort);
-                /* Shoulder button and card look fine on screen, but this line missing means no
-                   packet left at all: replay timing is the iPad's own clock, so this log is the
-                   only observable point left on the phone. */
-                android.util.Log.i("DSiPad", "padbus macro p" + fp + " s" + slot
-                        + " n" + fn + " flip=" + flip
-                        + (a || b ? "" : " skip: socket not ready"));
-            }
-        }, "pad-macro").start();
+           Both copies sit in the outbox, so they leave back to back on the bus thread in this order
+           and nothing else slips between them. Queuing is cheap on the caller: this runs from onKey,
+           which is the UI thread, and a socket write there is refused as NetworkOnMainThreadException
+           — swallowed by Transport's catch, which looks exactly like "pressed it, nothing happened". */
+        post(pkt, udpPort);
+        post(pkt, udpPort);
+        android.util.Log.i("DSiPad", "padbus macro p" + port + " s" + slot
+                + " n" + steps.size() + " flip=" + flip + " queued");
     }
 
     /* ---------------- 发送 ---------------- */
@@ -571,6 +590,9 @@ public class PadBus {
             if (sock != null) {
                 for (int i = 0; i < slots.length; i++) send(i);
             }
+            /* Frames first, then the queue: a GONE always leaves after the frame of the card it
+               deletes, which is the order that cannot resurrect it. */
+            flush();
             if (t0 - lastTick > 5000) {
                 lastTick = t0;
                 android.util.Log.i("DSiPad", "padbus tick used=" + used()
@@ -585,13 +607,22 @@ public class PadBus {
                would hold every press back by up to the gap, which a housekeeping pass alone can fill. */
             synchronized (wake) {
                 while (true) {
-                    long target = com.jamlee.ds4ipad.core.FrameCadence.waitUntil(
-                            lastChangeMs, lastPassMs, dirty);
+                    if (dirty && urgent) break;      /* a key changed: no thinning, send it now */
+                    long target;
+                    if (dirty) {
+                        target = com.jamlee.ds4ipad.core.FrameCadence.waitUntil(
+                                lastChangeMs, lastPassMs, true, false);
+                    } else if (!outbox.isEmpty()) {
+                        break;                           /* a control datagram is waiting */
+                    } else {
+                        target = com.jamlee.ds4ipad.core.FrameCadence.waitUntil(
+                                lastChangeMs, lastPassMs, false, false);
+                    }
                     long left = target - System.currentTimeMillis();
                     if (left <= 0) break;
                     try { wake.wait(left); } catch (InterruptedException ignored) { }
                 }
-                if (dirty) lastChangeMs = System.currentTimeMillis();
+                if (dirty) { lastChangeMs = System.currentTimeMillis(); urgent = false; }
                 dirty = false;
             }
         }
@@ -687,18 +718,11 @@ public class PadBus {
 
     /** 主题同步：把皮肤 key 发给 iPad，它照着换同一套。
         走 9009 —— iPad 界面自己的监听口，绕过只镜像手柄帧的守护进程。
-        必须离开主线程：主线程发 UDP 会被 NetworkOnMainThreadException 拦下 */
+        进队列，由总线线程发；调用方可能在主线程，那儿不许碰 socket */
     public void sendTheme(final String key) {
         if (key == null) return;
-        new Thread(new Runnable() {
-            public void run() {
-                if (!udp.send(Proto.TOK_THEME + key, Proto.PORT_APP)) {
-                    android.util.Log.w("DSiPad", "theme skip: socket not ready");
-                    return;
-                }
-                android.util.Log.i("DSiPad", "theme -> ipad " + key);
-            }
-        }, "pad-theme").start();
+        post(Proto.TOK_THEME + key, Proto.PORT_APP);
+        android.util.Log.i("DSiPad", "theme -> ipad " + key);
     }
 
     /** Mirror the chosen MODE-key target to the iPad app (9009), so its card hint and guide
@@ -706,28 +730,37 @@ public class PadBus {
         daemon: this is UI state, the daemon does not render it. */
     public void sendTarget(final String target) {
         if (target == null) return;
-        new Thread(new Runnable() {
-            public void run() {
-                if (!udp.send(Proto.TOK_TARGET + target, Proto.PORT_APP)) {
-                    android.util.Log.w("DSiPad", "target skip: socket not ready");
-                    return;
-                }
-                android.util.Log.i("DSiPad", "target -> ipad " + target);
-            }
-        }, "pad-target").start();
+        post(Proto.TOK_TARGET + target, Proto.PORT_APP);
+        android.util.Log.i("DSiPad", "target -> ipad " + target);
     }
 
     /** Send the MODE-key edge to the daemon (9000). It decides: a target app in front returns
         to the board; otherwise it mirrors the MODE to the app so the chooser toggles. */
     public void sendMode() {
-        new Thread(new Runnable() {
-            public void run() {
-                if (!udp.send(Proto.TOK_MODE, Proto.PORT_DATA)) {
-                    android.util.Log.w("DSiPad", "mode skip: socket not ready");
-                    return;
-                }
+        post(Proto.TOK_MODE, Proto.PORT_DATA);
+    }
+
+    /**
+     * Send everything the outbox holds, in enqueue order, on the bus thread.
+     *
+     * <p>A failed GONE is the one message whose loss is permanent: the card stays on the iPad forever
+     * and keeps its port. It is handed back to the slot that owned the port so the next pass retries,
+     * which is what the per-thread sender did inline before the queue existed.
+     */
+    private void flush() {
+        while (!outbox.isEmpty()) {
+            String m = outbox.peekMessage();
+            int to = outbox.peekPort();
+            outbox.remove();
+            if (m == null) continue;
+            if (udp.send(m, to)) continue;
+            android.util.Log.w("DSiPad", "padbus queue drop " + m);
+            int gone = com.jamlee.ds4ipad.core.PadFrame.gonePort(m);
+            if (gone < 0) continue;
+            for (com.jamlee.ds4ipad.core.PadBook b : books) {
+                if (b.wire() == gone) b.abandon(gone);
             }
-        }, "pad-mode").start();
+        }
     }
 
     private void send(int slot) {
@@ -804,22 +837,12 @@ public class PadBus {
      */
     public void dropPort(final int port) {
         if (port < 1 || port > com.jamlee.ds4ipad.core.Owners.MAXP) return;
-        /* 这一句多半从界面上来（关屏幕手柄、改位号），主线程发 UDP 会被
-           NetworkOnMainThreadException 拦下——GONE 根本出不去，iPad 上就留一张
-           永远离线的卡，而手机这边已经当它让位了。发不出去只记一行，不挡界面。 */
-        new Thread(new Runnable() {
-            public void run() {
-                if (udp.send(com.jamlee.ds4ipad.core.PadFrame.gone(port - 1), udpPort)) {
-                    android.util.Log.i("DSiPad", "padbus gone " + (port - 1));
-                    return;
-                }
-                /* 没发出去：记在占过这个位号的那一路账上，下一拍由它补发，否则 iPad 上那张卡永远在 */
-                for (com.jamlee.ds4ipad.core.PadBook b : books) {
-                    if (b.wire() == port - 1) b.abandon(port - 1);
-                }
-                android.util.Log.w("DSiPad", "padbus gone " + (port - 1) + " failed; queued");
-            }
-        }, "pad-gone").start();
+        /* Queued, not threaded: this call comes from the UI (releasing the on-screen pad, changing a
+           port number), where a socket write is refused as NetworkOnMainThreadException and the GONE
+           never leaves — the iPad then keeps a card that is forever offline. A failed send is caught
+           in flush() and handed back to the slot that owned the port. */
+        post(com.jamlee.ds4ipad.core.PadFrame.gone(port - 1), udpPort);
+        android.util.Log.i("DSiPad", "padbus gone " + (port - 1) + " queued");
     }
 
     /**
