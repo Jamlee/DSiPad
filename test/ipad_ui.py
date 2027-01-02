@@ -27,6 +27,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 
+import leases  # noqa: E402
 import machost  # noqa: E402
 import testresults  # noqa: E402
 
@@ -242,4 +243,9 @@ def main():
 
 if __name__ == "__main__":
     testresults.OUT.mkdir(parents=True, exist_ok=True)
-    sys.exit(main())
+    try:
+        with leases.hold(["mac"], "ipad_ui.py"):
+            sys.exit(main())
+    except leases.Busy as e:
+        print(str(e), file=sys.stderr)
+        sys.exit(3)

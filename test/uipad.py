@@ -19,6 +19,8 @@ import shutil
 import subprocess
 import sys
 
+import leases
+
 PKG = "com.jamlee.simpad"
 RECEIVER = PKG + "/.SimReceiver"
 ACTION = PKG + ".CMD"
@@ -273,4 +275,9 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        with leases.hold(["avd"], "uipad.py"):
+            sys.exit(main())
+    except leases.Busy as e:
+        print(str(e), file=sys.stderr)
+        sys.exit(3)

@@ -23,6 +23,7 @@ import sys
 import time
 from pathlib import Path
 
+import leases
 import testresults
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -308,13 +309,26 @@ def main():
     state = {}
     try:
         SERIAL = args.serial.strip() or pick_device()
-        state["install_out"] = install()
-        launch()
     except Absent as e:
         print(e)
         write_results(state, absent=str(e))
         return 2
-    return write_results(state)
+    import device_ui
+    sdk = device_ui.sdk_dir()
+    resource = "avd" if sdk and device_ui.is_avd(sdk, SERIAL) else "phone"
+    try:
+        with leases.hold([resource], "release_smoke.py"):
+            try:
+                state["install_out"] = install()
+                launch()
+            except Absent as e:
+                print(e)
+                write_results(state, absent=str(e))
+                return 2
+            return write_results(state)
+    except leases.Busy as e:
+        print(str(e), file=sys.stderr)
+        return 3
 
 
 if __name__ == "__main__":

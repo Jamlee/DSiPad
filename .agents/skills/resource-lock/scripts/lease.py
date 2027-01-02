@@ -2,9 +2,15 @@
 
 One lock file per resource under `<temp>/dsipad-locks/`, so every worktree and agent on this
 machine sees the same lock without any repo-local path. Resources:
-  - device: phone, iPad, lab AVD, Mac simulator, device-level gates
+  - phone: the real phone over adb
+  - ipad: the real iPad over ssh
+  - avd: the lab Android AVD
+  - mac: the Mac simulator / Xcode host
   - git-admin: `git worktree add/remove`, branch delete, prune, remote branch delete
   - workspace: one worktree or the main checkout (path defaults to the current directory)
+
+A command that touches several resources acquires them in a fixed order and releases every lock
+it took when one is busy, so two runs cannot half-lock the bench.
 
 Stdlib only, Python 3.
 """
@@ -21,7 +27,25 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 LOCK_ROOT = Path(tempfile.gettempdir()) / "dsipad-locks"
-RESOURCES = ("device", "git-admin", "workspace")
+RESOURCES = ("git-admin", "phone", "ipad", "avd", "mac", "workspace")
+ORDER = {name: i for i, name in enumerate(RESOURCES)}
+
+
+def expand_resources(resources):
+    """Accept one name, a comma list, or an iterable of names and return unique names in order."""
+    if isinstance(resources, str):
+        resources = [resources]
+    out = []
+    for item in resources:
+        for part in str(item).split(","):
+            name = part.strip()
+            if name and name not in out:
+                out.append(name)
+    for name in out:
+        if name not in RESOURCES:
+            raise ValueError("unknown resource %r; choose one of %s"
+                             % (name, ", ".join(RESOURCES)))
+    return out
 
 
 def _lock_path(resource, path=None):
@@ -65,6 +89,7 @@ def acquire(resource, owner, purpose, ttl, path=None):
         "purpose": purpose,
         "worktree": os.getcwd(),
         "target": target,
+        "pid": os.getpid(),
         "acquired": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "expires_epoch": time.time() + ttl,
     }
@@ -107,6 +132,30 @@ def release(resource, owner, path=None):
     return 0
 
 
+def acquire_many(resources, owner, purpose, ttl, path=None):
+    names = expand_resources(resources)
+    ordered = sorted(names, key=lambda name: ORDER[name])
+    held = []
+    for name in ordered:
+        code = acquire(name, owner, purpose, ttl, path if name == "workspace" else None)
+        if code != 0:
+            for got in reversed(held):
+                release(got, owner, path if got == "workspace" else None)
+            return code
+        held.append(name)
+    return 0
+
+
+def release_many(resources, owner, path=None):
+    names = sorted(expand_resources(resources), key=lambda name: ORDER[name], reverse=True)
+    code = 0
+    for name in names:
+        rc = release(name, owner, path if name == "workspace" else None)
+        if rc != 0 and code == 0:
+            code = rc
+    return code
+
+
 def status(resource=None, path=None):
     if resource is not None:
         lock_file, target = _lock_path(resource, path)
@@ -131,22 +180,25 @@ def status(resource=None, path=None):
     return 3 if busy else 0
 
 
-def run(resource, owner, purpose, ttl, command, path=None):
-    code = acquire(resource, owner, purpose, ttl, path)
+def run(resources, owner, purpose, ttl, command, path=None):
+    names = expand_resources(resources)
+    code = acquire_many(names, owner, purpose, ttl, path)
     if code != 0:
         return code
     try:
         return subprocess.call(command)
     finally:
-        release(resource, owner, path)
+        release_many(names, owner, path)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Lease locks for shared DSiPad resources")
     sub = parser.add_subparsers(dest="cmd", required=True)
+    resource_help = ("one of %s; repeat or comma-separate to hold several" % ", ".join(RESOURCES))
     for name in ("acquire", "run"):
         p = sub.add_parser(name)
-        p.add_argument("--resource", required=True, choices=RESOURCES)
+        p.add_argument("--resource", dest="resources", action="append", required=True,
+                       help=resource_help)
         p.add_argument("--owner", required=True)
         p.add_argument("--purpose", default="")
         p.add_argument("--ttl", type=int, default=3600)
@@ -154,25 +206,37 @@ def main(argv=None):
         if name == "run":
             p.add_argument("command", nargs=argparse.REMAINDER)
     p = sub.add_parser("release")
-    p.add_argument("--resource", required=True, choices=RESOURCES)
+    p.add_argument("--resource", dest="resources", action="append", required=True,
+                   help=resource_help)
     p.add_argument("--owner", required=True)
     p.add_argument("--path", help="workspace path (defaults to the current directory)")
     p = sub.add_parser("status")
-    p.add_argument("--resource", choices=RESOURCES)
+    p.add_argument("--resource", dest="resources", action="append", help=resource_help)
     p.add_argument("--path", help="workspace path (defaults to the current directory)")
     args = parser.parse_args(argv)
+    try:
+        names = expand_resources(args.resources) if args.resources else []
+    except ValueError as e:
+        parser.error(str(e))
     if args.cmd == "acquire":
-        return acquire(args.resource, args.owner, args.purpose, args.ttl, args.path)
+        return acquire_many(names, args.owner, args.purpose, args.ttl, args.path)
     if args.cmd == "release":
-        return release(args.resource, args.owner, args.path)
+        return release_many(names, args.owner, args.path)
     if args.cmd == "status":
-        return status(args.resource, args.path)
+        if not names:
+            return status(None, args.path)
+        code = 0
+        for name in names:
+            rc = status(name, args.path)
+            if rc != 0 and code == 0:
+                code = rc
+        return code
     command = list(args.command)
     if command and command[0] == "--":
         command = command[1:]
     if not command:
         parser.error("run needs a command after --")
-    return run(args.resource, args.owner, args.purpose, args.ttl, command, args.path)
+    return run(names, args.owner, args.purpose, args.ttl, command, args.path)
 
 
 if __name__ == "__main__":

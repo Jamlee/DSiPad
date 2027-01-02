@@ -26,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "test"))
 
+import leases  # noqa: E402
 import localenv  # noqa: E402
 
 IPAD = {
@@ -217,10 +218,14 @@ def main(argv):
 
     args = p.parse_args(argv)
     try:
-        return args.fn(args)
+        with leases.hold(["ipad"], "scripts/ipad.py %s" % args.cmd):
+            return args.fn(args)
     except Unreachable as e:
         print("iPad unreachable: %s" % e, file=sys.stderr)
         return 2
+    except leases.Busy as e:
+        print(str(e), file=sys.stderr)
+        return 3
 
 
 if __name__ == "__main__":
