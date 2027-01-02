@@ -63,7 +63,7 @@ public class MainActivity extends Activity {
     private EditText ipField, portField;
     private LinearLayout padsBox, ipRow, scanBox, bindBox;
     private TextView bindName, bindSub, connBtn;
-    private TextView dot, empty, addBtn, backBtn, srcTitle;
+    private TextView dot, empty, addBtn, backBtn, srcTitle, hintLine;
     /** Which controller is shown as the hero card; the rest collapse to one-line list cards. */
     private String selKey;
     /* 插上就建卡：手柄连上时可能一条事件都不发，只靠事件去建槽会漏掉它 */
@@ -359,23 +359,25 @@ public class MainActivity extends Activity {
         root.addView(padsBox, blp);
 
         empty = Ui.label(this,
-                L.s("还没有手柄。接上手柄会自动出现，或点右上角「虚拟手柄」。",
-                    "No controllers yet. Plug one in, or tap “On-screen” above."),
+                L.s("还没有手柄。接上手柄会自动出现，或点「＋ 虚拟手柄」。",
+                    "No controllers yet. Plug one in, or tap “+ On-screen” above."),
                 13, Ui.SUB, false);
         empty.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
         root.addView(empty);
 
-        /* the proposal closes the page with one quiet line telling you what is touchable */
-        TextView hint = Ui.label(this, L.s("点列表换主卡 · 点位号改 P1–P4 · 按住手柄键会亮",
+        /* Shown only once a card exists: with nothing on the page this line describes controls the
+           reader cannot see yet and just crowds the empty state */
+        hintLine = Ui.label(this, L.s("点列表换主卡 · 点位号改 P1–P4 · 按住手柄键会亮",
                         "Tap a row to promote · tap the slot chip to move it · keys light up when pressed"),
                 11, Ui.DIM, false);
-        hint.setGravity(Gravity.CENTER);
-        hint.setLineSpacing(Ui.dp(this, 2), 1f);
+        hintLine.setGravity(Gravity.CENTER);
+        hintLine.setLineSpacing(Ui.dp(this, 2), 1f);
+        hintLine.setVisibility(View.GONE);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         hlp.topMargin = Ui.dp(this, 12);
         hlp.bottomMargin = Ui.dp(this, 8);
-        root.addView(hint, hlp);
+        root.addView(hintLine, hlp);
 
         /* The build, quiet and at the very bottom: the only place on the device that says which
            version is installed, so a bug report can name one. Read from the package rather than a
@@ -1258,6 +1260,7 @@ public class MainActivity extends Activity {
             }
         }
         empty.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
+        if (hintLine != null) hintLine.setVisibility(list.isEmpty() ? View.GONE : View.VISIBLE);
         if (srcTitle != null) {
             srcTitle.setText(list.isEmpty()
                     ? L.s("手柄源", "Controllers")

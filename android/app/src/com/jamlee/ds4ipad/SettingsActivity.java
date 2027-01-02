@@ -262,15 +262,6 @@ public class SettingsActivity extends Activity {
         svp.topMargin = Ui.dp(this, 16);
         page.addView(save, svp);
 
-        /* says out loud that this page is deliberately short */
-        TextView foot = Ui.label(this, L.s("真机这一页有语言、摇杆死区、满偏辅助、蓝牙手柄、运行日志、保存",
-                "This page has language, stick dead-zone, full-scale assist, Bluetooth pads, run log and save"), 10, Ui.DIM, false);
-        foot.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        flp.topMargin = Ui.dp(this, 10);
-        page.addView(foot, flp);
-
         return page;
     }
 }

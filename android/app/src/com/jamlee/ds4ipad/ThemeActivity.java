@@ -74,8 +74,8 @@ public class ThemeActivity extends Activity {
         LinearLayout page = Page.screen(this, L.s("主题", "Theme"));
         LinearLayout body = Page.body(this, page);
 
-        TextView tag = Ui.label(this, L.s("30 套皮肤，点哪套用哪套",
-                "30 skins, tap one to apply"), 12, Ui.SUB, false);
+        TextView tag = Ui.label(this, L.s(Ui.THEMES.length + " 套皮肤，点哪套用哪套",
+                Ui.THEMES.length + " skins, tap one to apply"), 12, Ui.SUB, false);
         LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         tagLp.bottomMargin = Ui.dp(this, 10);
@@ -167,7 +167,7 @@ public class ThemeActivity extends Activity {
         body.addView(sv, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        TextView foot = Ui.label(this, L.s("当前「" + Ui.THEMES[cur].label + "」· 点其它套件立即换肤，主界面同步",
+        TextView foot = Ui.label(this, L.s("当前「" + Ui.THEMES[cur].label + "」· 点其它皮肤立即换肤，主界面同步",
                 "Current \"" + Ui.THEMES[cur].label + "\" - tapping another skin applies it at once"),
                 11, Ui.DIM, false);
         foot.setGravity(Gravity.CENTER);
