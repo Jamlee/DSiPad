@@ -250,7 +250,7 @@ public class MainActivity extends Activity {
         avatar.setClickable(false);
         avatar.setFocusable(false);
         avatar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams avl = new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36));
+        LinearLayout.LayoutParams avl = new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40));
         avl.rightMargin = Ui.dp(this, 10);
         titleRow.addView(avatar, avl);
 
@@ -268,7 +268,7 @@ public class MainActivity extends Activity {
             }
         });
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                Ui.dp(this, 34), Ui.dp(this, 34));
+                Ui.dp(this, 40), Ui.dp(this, 40));
         tlp.leftMargin = Ui.dp(this, 4);
         titleRow.addView(themeBtn, tlp);
 
@@ -277,8 +277,8 @@ public class MainActivity extends Activity {
         gear.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { showSettings(); }
         });
-        LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34));
-        sp2.leftMargin = Ui.dp(this, 8);
+        LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40));
+        sp2.leftMargin = Ui.dp(this, 6);
         titleRow.addView(gear, sp2);
         root.addView(titleRow);
 
