@@ -145,6 +145,7 @@ public class BleActivity extends Activity {
         TextView stopBtn = Ui.textBtn(this, L.s("停止", "Stop"), Ui.SUB);
         stopBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
+                if (!scanning) return;
                 stop();
                 say(L.s("已停止", "Stopped"));
             }
@@ -173,6 +174,10 @@ public class BleActivity extends Activity {
     }
 
     private void start() {
+        if (adapter == null || !adapter.isEnabled()) {
+            say(L.s("蓝牙没开", "Bluetooth is off"), true);
+            return;
+        }
         if (scanner == null) { say(L.s("拿不到扫描器", "No scanner"), true); return; }
         found.clear();
         list.removeAllViews();
