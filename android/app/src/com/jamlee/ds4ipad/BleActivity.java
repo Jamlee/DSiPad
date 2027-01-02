@@ -36,6 +36,7 @@ public class BleActivity extends Activity {
     private LinearLayout list;
     private TextView statusLine;
     private TextView emptyHint;
+    private TextView stopBtn;
     private BluetoothAdapter adapter;
     private BluetoothLeScanner scanner;
     private boolean scanning;
@@ -142,7 +143,9 @@ public class BleActivity extends Activity {
             public void onClick(View v) { start(); }
         });
         bar.addView(scanBtn);
-        TextView stopBtn = Ui.textBtn(this, L.s("停止", "Stop"), Ui.SUB);
+        stopBtn = Ui.textBtn(this, L.s("停止", "Stop"), Ui.SUB);
+        /* Stop only exists while a scan is live; an idle dead button is just clutter */
+        stopBtn.setVisibility(View.GONE);
         stopBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 if (!scanning) return;
@@ -185,6 +188,7 @@ public class BleActivity extends Activity {
         try {
             scanner.startScan(scanCb);
             scanning = true;
+            if (stopBtn != null) stopBtn.setVisibility(View.VISIBLE);
             say(L.s("正在扫描…", "Scanning…"));
         } catch (Throwable t) {
             say(L.s("扫描起不来：", "Scan failed: ") + t, true);
@@ -194,6 +198,7 @@ public class BleActivity extends Activity {
     private void stop() {
         if (!scanning || scanner == null) return;
         scanning = false;
+        if (stopBtn != null) stopBtn.setVisibility(View.GONE);
         try { scanner.stopScan(scanCb); } catch (Throwable ignored) { }
     }
 
@@ -201,6 +206,7 @@ public class BleActivity extends Activity {
         @Override
         public void onScanFailed(int code) {
             scanning = false;
+            if (stopBtn != null) stopBtn.setVisibility(View.GONE);
             say(L.s("扫描失败：", "Scan failed: ") + code, true);
         }
 
