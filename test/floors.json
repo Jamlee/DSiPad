@@ -5,7 +5,7 @@
   },
   "pre-commit": {
     "bdd-module": 35,
-    "contract": 96,
+    "contract": 97,
     "loopback": 38,
     "unit": 503
   },
@@ -13,7 +13,7 @@
     "bdd-module": 35,
     "bdd-single": 5,
     "build": 5,
-    "contract": 96,
+    "contract": 97,
     "loopback": 38,
     "ui-ipad": 2,
     "unit": 513
@@ -22,7 +22,7 @@
     "bdd-module": 35,
     "bdd-single": 5,
     "build": 9,
-    "contract": 96,
+    "contract": 97,
     "loopback": 38,
     "release-smoke": 5,
     "ui-ipad": 2,

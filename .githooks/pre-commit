@@ -2,6 +2,13 @@
 # Before a commit: static checks, compile, cases. No device needed.
 root=$(git rev-parse --show-toplevel) || exit 1
 cd "$root" || exit 1
+# `main` moves only from origin: every change is committed on a branch and lands through a PR
+# (submit-pr skill). Refusing here is the check that does not depend on an agent reading a rule.
+branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+if [ "$branch" = "main" ]; then
+  echo "gate: HEAD is on main. Commit on a branch and open a PR; main only moves from origin." >&2
+  exit 1
+fi
 # The venv in the tree comes first: `uv pip install -r test/requirements.txt` put the suite's
 # requirements into it, so this is the interpreter that cannot be wrong. After it, DSIPAD_PYTHON
 # and then the PATH names, for a clone that has no venv yet. `python` on PATH is whoever called

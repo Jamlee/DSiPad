@@ -679,3 +679,23 @@ def test_设备入口只有一次跑完全部设备层():
             for d in docs for line in d.read_text(encoding="utf-8").splitlines()
             if re.search(r"device_ui\.py\s+--", line)]
     assert told == [], "文档或技能教人用带开关的 device_ui.py 单跑设备：%s" % "；".join(told)
+
+
+HOOK = ROOT / ".githooks" / "pre-commit"
+
+
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("预提交钩子在 `main` 上拒绝提交")
+@pytest.mark.description(
+    "真值取自 `.githooks/pre-commit` 的源码。期望：钩子先读当前分支名，HEAD 是 `main` 时直接退出 1，"
+    "且这一步排在跑门禁之前。失败会怎样：改动又直接提交到 `main`，绕过分支和 PR；等发现时只能把提交"
+    "搬到分支再把 `main` 退回去。")
+def test_预提交钩子拒绝在main上提交():
+    hook = HOOK.read_text(encoding="utf-8")
+    assert "git symbolic-ref --quiet --short HEAD" in hook, "钩子不再读当前分支名"
+    guard = re.search(r'if \[ "\$branch" = "main" \]; then.*?exit 1', hook, re.S)
+    assert guard, "钩子没有拒绝 main 上的提交"
+    assert hook.index(guard.group(0)) < hook.index("test/gate.py --level pre-commit"), \
+        "拒绝要排在跑门禁之前"
