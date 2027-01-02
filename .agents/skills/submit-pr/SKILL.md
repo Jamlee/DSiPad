@@ -61,6 +61,8 @@ Read the final diff first: `git diff --name-only origin/main...HEAD`.
 ## Never
 
 - Run tests "just in case" on a PR the owner explicitly waived.
+- Commit on `main`; `.githooks/pre-commit` refuses it. A commit goes on a branch that is opened as
+  a PR.
 - Push or open a PR without the owner's go-ahead.
 - Push after `main` moved without rebasing and re-running the chosen test path.
 - Turn a skipped test into "all tests pass" in the PR body or the reply.
