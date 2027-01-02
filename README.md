@@ -28,10 +28,13 @@ Pad → phone (UDP) → iPad daemon → tweak → RetroArch or PPSSPP.
 The phone only translates input. It never renders or mirrors the game.
 
 ```
-DS4 (Bluetooth)  ─┐
-                  ├─▶ Android: DSiPad ──UDP 9000──▶ iPad: dsipadd ─┬─▶ 9003 rdmfi ─▶ RetroArch
-Xbox 360 (USB)   ─┘                         (daemon)               ├─▶ 9004 rdmfi ─▶ PPSSPP
-                                                                   └─▶ 9009 DsiPad UI
+DS4 (Bluetooth) --+
+                  +--> Android: DSiPad --UDP 9000--> iPad: dsipadd (daemon) --+
+Xbox 360 (USB)  --+
+                                                                              |
+                                                                              +--> 9003 rdmfi --> RetroArch
+                                                                              +--> 9004 rdmfi --> PPSSPP
+                                                                              +--> 9009 DsiPad UI
 ```
 
 Ports and wire tokens have one source, `protocol.json`. One frame's bytes are frozen in
