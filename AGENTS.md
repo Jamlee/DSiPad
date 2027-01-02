@@ -14,6 +14,9 @@ moment of work.
 
 - **Do not commit or push on your own.** Leave the changes in the working tree until asked. A commit,
   a push, a tag, a release and an uploaded asset each need an explicit go-ahead from the owner.
+- **Never commit on `main`.** Every change is committed on a branch and lands through a PR; `main`
+  only moves from `origin`. `.githooks/pre-commit` refuses a commit while HEAD is `main`, and
+  `test/test_contract.py` pins that refusal.
 - **No secrets or machine paths in the repo.** Addresses, passwords, host keys and drive letters live
   in `.env` at the repo root, which `test/localenv.py` reads; `.env.example` holds the same keys with
   empty values, so a new machine copies it and fills in the blanks. A machine that signs sets
