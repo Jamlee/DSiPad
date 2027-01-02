@@ -83,9 +83,9 @@ class FrameCadenceTest {
     }
 
     @Test
-    @DisplayName("静置时一次按键，立刻醒，不再等那 8 毫秒的闸门")
+    @DisplayName("静置时一次按键，立刻醒，不再等那一道闸门")
     @Description("前提：上一次因状态变化发出去还是很久以前，上一趟巡查刚跑过。期望：醒来时刻已经过去了，"
-            + "也就是说这条按键马上发出。失败会怎样：闸门按「上一趟巡查」起算，单次按键要压到 8 毫秒后，"
+            + "也就是说这条按键马上发出。失败会怎样：闸门按「上一趟巡查」起算，单次按键要压到闸门之后，"
             + "而那趟巡查本可以没人按键也跑，手感就退回到固定节拍。")
     void lonePressGoesOutAtOnce() {
         long lastChange = 0;
@@ -95,17 +95,27 @@ class FrameCadenceTest {
     }
 
     @Test
-    @DisplayName("摇杆一直在动，两次发送之间至少隔 8 毫秒")
-    @Description("前提：刚因为状态变化发过一帧（1000ms），下一帧又要发。期望：等到 1008ms 才醒。"
-            + "失败会怎样：采样率高的摇杆每个样本一包，一秒几百个同内容包，Wi-Fi 上白白占带宽、抖动更大。")
+    @DisplayName("摇杆一直在动，两次发送之间就隔一个采样")
+    @Description("前提：刚因为状态变化发过一帧（1000ms），下一帧又要发。期望：等到 1004ms 才醒。"
+            + "失败会怎样：采样率高的摇杆每个样本一包，一秒几百个同内容包，Wi-Fi 上白白占带宽、抖动更大；"
+            + "反过来闸门开得太宽，快速摇杆时每个样本都要多等一格，转视角的手感就是从这里变钝的。")
     void burstWaitsForTheGap() {
-        assertEquals(1008, FrameCadence.waitUntil(1000, 1000, true));
+        assertEquals(1004, FrameCadence.waitUntil(1000, 1000, true));
     }
 
     @Test
-    @DisplayName("没有变化时，按巡查节拍醒，不按 8 毫秒")
+    @DisplayName("闸门不比一个手柄采样更宽")
+    @Description("一只 250Hz 的手柄每 4ms 报一次。闸门宽过 4ms 就意味着快速摇杆时每个样本都要多等一格，"
+            + "那是转视角时能感觉到的钝；这一条把那个上限钉住，免得下一次调参把它悄悄放宽。")
+    void gapNeverSwallowsAWholeSample() {
+        assertTrue(FrameCadence.MIN_GAP_MS <= 4,
+                "闸门 " + FrameCadence.MIN_GAP_MS + "ms 超过一个 250Hz 采样间隔，快速摇杆会多等一格");
+    }
+
+    @Test
+    @DisplayName("没有变化时，按巡查节拍醒，不按闸门")
     @Description("前提：没有待发的变化，上一趟巡查在 1000ms。期望：1150ms 醒，既不空转也不耽误 200ms 的补帧。"
-            + "失败会怎样：照 8 毫秒空转就是每秒一百多次无用唤醒；醒得太晚就会吞掉一次补帧，"
+            + "失败会怎样：照闸门宽度空转就是每秒几百次无用唤醒；醒得太晚就会吞掉一次补帧，"
             + "iPad 上卡片闪掉。")
     void idleWaitsForThePass() {
         assertEquals(1150, FrameCadence.waitUntil(1000, 1000, false));

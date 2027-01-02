@@ -109,6 +109,29 @@ class StickFullTest {
     }
 
     @Test
+    @DisplayName("行程按两个方向分别量")
+    @Description("电位器是往用的那个方向磨的，两端读数不会一样：向前只到 0.88、向后能到 0.98。"
+            + "向前推 0.88 必须送 1.0——两个方向共用一条最大读数的话，向后那一侧会把增益拖小，"
+            + "跑起来还是差一档，而这正是最常推的那个方向。")
+    void eachSideIsMeasuredAlone() {
+        StickFull f = new StickFull();
+        assertEquals(-1f, f.apply(StickFull.LY, -0.98f), EPS);
+        assertEquals(1f, f.apply(StickFull.LY, 0.88f), EPS);
+        assertEquals(0.88f, f.reach(StickFull.LY, false), EPS);
+        assertEquals(0.98f, f.reach(StickFull.LY, true), EPS);
+    }
+
+    @Test
+    @DisplayName("向前粘着满偏，往回拉到 0.60 仍按 0.60 送出")
+    @Description("推满之后的粘滞只属于推的那一侧。往回拉到 0.60 是主动减速，"
+            + "被推侧的粘滞当成满偏就会一往回就满速；这一侧还没被推到过 0.75，也就没有理由抬它。")
+    void forwardHoldDoesNotLiftThePull() {
+        StickFull f = new StickFull();
+        assertEquals(1f, f.apply(StickFull.LY, 0.86f), EPS);
+        assertEquals(-0.60f, f.apply(StickFull.LY, -0.60f), EPS);
+    }
+
+    @Test
     @DisplayName("换了手柄就忘掉量到的行程")
     @Description("reset 之后这支手柄还没被推过，0.60 必须原样送出；"
             + "记着上一支的 0.86 会把新来的健康手柄也抬一档。")

@@ -173,13 +173,15 @@ Every iPad binary (`DsiPad`, `rdmfi.dylib`, `dsipadd`) is cross-compiled on a Ma
   default 0.10 in `Cfg.DEFAULT_BAND`, per-pad override) zeroes idle samples and passes outside values
   unchanged; no centering or 8-way snapping.
 - Full-scale assist is on by default (`full`, one switch for every pad, on the settings page).
-  `core/StickFull` learns the reach a pad really has, per channel, and scales that reach to 1.0, so a
-  worn stick whose rim reads 0.86 still arrives as a full push; it then holds full at the rim until
-  the sample falls back under 0.88, which is what keeps a run from dropping when the contact flickers
-  at the end of travel. Nothing is lifted until a pad pushes past 0.75; a pad that reaches 1.0 lands
-  on a gain of 1.0, so mid-travel passes through untouched, and the rim hold still snaps samples at
-  or above 0.97 of the learned reach to full. Off sends the raw value. The learned reach
-  belongs to one pad and is reset when the slot changes hands.
+  `core/StickFull` learns the reach a pad really has, per channel and per side of travel, and scales
+  that reach to 1.0, so a worn stick whose rim reads 0.86 still arrives as a full push; it then holds
+  full at the rim until the sample falls back under 0.88, which is what keeps a run from dropping
+  when the contact flickers at the end of travel. The sides are measured apart because a pot wears
+  where it is used and its ends never read the same number; one shared measurement would take the
+  larger side and leave the run side short. Nothing is lifted until a pad pushes past 0.75; a pad that
+  reaches 1.0 lands on a gain of 1.0, so mid-travel passes through untouched, and the rim hold still
+  snaps samples at or above 0.97 of the learned reach to full. Off sends the raw value. The learned
+  reach belongs to one pad and is reset when the slot changes hands.
 - Combos are L1/R1 + four face buttons: R1 right, L1 left, both right; modifier read from physical
   shoulder; off by default, combos page holds the only switch.
 - HUD latency: under 10 ms green, up to 16 ms yellow, above red; phone does not read `PONG`.

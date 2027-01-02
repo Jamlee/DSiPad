@@ -16,10 +16,15 @@ public final class FrameCadence {
     public static final int BEAT_MS = 200;
 
     /**
-     * Shortest gap between two change-driven passes: a burst of axis samples becomes 125 packets a
-     * second, not one per sample.
+     * Shortest gap between two change-driven passes: a burst of axis samples becomes at most 250
+     * packets a second, not one per sample.
+     *
+     * <p>It is 4 ms because that is one sample of a pad that reports at 250 Hz. A wider gap does not
+     * only cap the rate, it delays every sample of a fast sweep by up to its own width — which is the
+     * camera turn a player calls sticky. A 4 ms gap can hold a sample back by at most one interval,
+     * so nothing is lost for a second time.
      */
-    public static final int MIN_GAP_MS = 8;
+    public static final int MIN_GAP_MS = 4;
 
     /** Idle pass. FrameCadence.BEAT_MS is 200, so one beat is never missed: a pass that computes
         199 ms would swallow a whole beat, and 150 leaves the slack for that. */
