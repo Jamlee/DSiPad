@@ -43,9 +43,11 @@ Read the final diff first: `git diff --name-only origin/main...HEAD`.
    skill first and re-run the chosen test path on the rebased tree. History must stay one straight
    line (`git log --merges --oneline origin/main..HEAD` is empty). CI evaluates the PR merged with
    the latest `main`, so a green run on an old base does not prove the PR is green.
-2. **Name the branch.** A branch a thread's worktree has checked out keeps the name it was given
-   (`t3/<id>`): renaming it detaches that worktree, and the thread's next push lands on a ref nobody
-   reads. A branch you create yourself is `<scope>/<topic>`, such as `docs/project-skills`.
+2. **Name the branch.** A worktree branch keeps the worktree folder's name exactly (for example
+   worktree `t3-349ed8e1-49ca3ec21e6210b5` uses branch `t3-349ed8e1-49ca3ec21e6210b5`). Do not invent a
+   `<scope>/<topic>` name or rename it to a topic slug; renaming detaches the naming from the worktree
+   and a GitHub rename closes the open PR. If a branch is misnamed, rename it to match the worktree
+   and open a fresh PR on the corrected name.
 3. **Commit.** Stage explicit paths. Message on one line: `scope: summary`, imperative,
    capitalized, no trailing period; body says why. Use `--no-verify` only on a skip/waiver path;
    otherwise let the pre-commit hook run.
