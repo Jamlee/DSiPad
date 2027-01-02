@@ -5,7 +5,6 @@ and write the same `test-results/v1` records the other suites write.
     python test\\device_ui.py                  # every UI case
     python test\\device_ui.py --filter=MainScreenTest
     python test\\device_ui.py --filter=InstallSmokeTest,MapAppliedTest
-    python test\\device_ui.py --smoke           # the four classes worth a look on every turn
     python test\\device_ui.py --force-install   # reinstall even when the bytes match
     python test\\device_ui.py --install-only    # build and install, run nothing
 
@@ -23,7 +22,10 @@ The cases are started with `adb shell am instrument`, not with Gradle's connecte
 uninstalls and reinstalls both APKs on every run even when the bytes are identical.
 
 Why a separate script instead of a gate step: the UI cases need a real phone, CI has none,
-so wiring them into pre-commit would keep the gate red. They belong to `--level device`.
+so wiring them into pre-commit would keep the gate red. They belong to `--level device`, which
+runs every device layer in one pass under one `device` lease. `--filter` and `--install-only`
+serve a red case or a fresh install, not a quick partial look: the phone is lent for that one
+window, not kept attached for later.
 
 Real phone is OPPO R17 Pro, model PBDM00, ColorOS V7.1 (Android 10). An emulator runs the cases
 that assert on what the app decided; the pixel cases are only meaningful on the phone.
@@ -53,11 +55,6 @@ SRC = ANDROID / "app" / "appTest" / "java" / "com" / "jamlee" / "ds4ipad" / "ui"
 
 # What `am instrument` starts; the package halves are the test APK and its runner.
 RUNNER = "com.jamlee.ds4ipad.test/androidx.test.runner.AndroidJUnitRunner"
-
-# The classes `--smoke` runs: the funnel a person walks through before anything else is worth
-# checking (the app opens, a pick lands in the file, a combo leaves the phone, a theme switches).
-# About a minute of cases, so an agent can run it on every turn instead of once a release.
-SMOKE = ("InstallSmokeTest", "MapAppliedTest", "MacroTriggerTest", "ThemeActivityTest")
 
 
 def no_daemon():
@@ -784,8 +781,6 @@ def main(argv):
     for a in argv:
         if a.startswith("--filter"):
             cls = a.split("=", 1)[1] if "=" in a else ""
-    if any(a == "--smoke" for a in argv):
-        cls = ",".join(SMOKE)
     # The runner needs the fully qualified name, and takes a comma-separated list as one filter.
     # A bare class passes through unchanged only when the caller already wrote it out.
     fq = ",".join(c if "." in c else "com.jamlee.ds4ipad.ui." + c

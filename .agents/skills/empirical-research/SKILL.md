@@ -17,11 +17,12 @@ Do not ask what a command can answer, and do not build what a small experiment c
    follows the real wire format.
 4. **Contract and golden**: `test/test_contract.py`, `test/test_docs.py`,
    `test/golden/pad_frame.txt`.
-5. **Phone smoke**: `python test\device_ui.py --smoke`. Installs, a pick lands in `page.json`, a
-   combo leaves over UDP, a theme switches. About a minute.
-6. **AVD and artefacts**: `--level pre-push`, `--level pre-release`, `release-smoke` on a disposable
+5. **AVD and artefacts**: `--level pre-push`, `--level pre-release`, `release-smoke` on a disposable
    AVD.
-7. **Real devices**: `--level device` only when the owner is present and asks for it.
+6. **Real devices**: `--level device` only when the owner is present and asks for it. One run
+   answers every device layer (`device-real`, `bdd-single`, `bdd-cross`, all 36 UI cases), so bring
+   every device question to that pass; do not ask for a second window or run a subset to check one
+   thing sooner.
 
 If the idea only changes a pure decision, prove it at step 2 and do not touch a device.
 

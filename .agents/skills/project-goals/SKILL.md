@@ -27,7 +27,6 @@ press, release and stick movement reaches the game, in order, with no freeze and
 | Goal | Measure |
 |---|---|
 | Input path | `python test\gate.py --level pre-commit` green, floors from `test/floors.json`; phone probes `files/state.json`, `vpad.json`, `acc.json`, `page.json`; iPad `Documents/state.json`; HUD latency under 10 ms green, up to 16 ms yellow, above red; reorder count stays 0 |
-| Daily phone check | `python test\device_ui.py --smoke`: 4 classes in about a minute |
 | Honest verification | `out/test-results/run.json` lists `layers_not_run`; floor only rises on a green run; iPad suite prints `ok N/M` per area against `EXPECTED` |
 | Build and artefact | `--level pre-push`: APK, androidTest, AVD, iPad UI. `--level pre-release`: artefact checks, archive to `dist/v<version>/`, `test_deb.py`. `--level device` only when the owner asks |
 | Release | one version in `test/contract.json`; package named `dsipad_<version>_iphoneos-arm.deb`; changelog and every version mention move in the same commit |
@@ -42,7 +41,8 @@ press, release and stick movement reaches the game, in order, with no freeze and
 ## When goals conflict
 
 - Offline green conflicts with "the device was never exercised": say so before a release, and run
-  `--level device` when the owner is present and asks.
+  `--level device` when the owner is present and asks. That one run covers every device layer, so
+  it is the only request for the device; do not spend a window on a subset.
 - Speed conflicts with wire correctness: every packet is an absolute snapshot, so a late packet
   overwrites newer state. Measure the cost that matters before changing a cadence.
 - A new feature conflicts with simplicity: ship the version that deletes or reuses first.
