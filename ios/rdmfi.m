@@ -138,6 +138,8 @@ typedef struct {
     volatile int   pkts;
     volatile int   seq;        /* seq of the newest packet applied: the reorder detector's baseline */
     volatile int   stale;      /* packets that arrived older than the newest one: counted, not dropped */
+    volatile int   missed;     /* packets the seq numbers say never arrived: counted, not retried */
+    volatile int   hi;         /* highest seq ever seen here, kept apart from the applied baseline */
     volatile time_t lastPkt;   /* last packet: drives recycling of an unused port */
 } RDPort;
 
@@ -970,17 +972,30 @@ static void rd_udp_thread(void)
         unsigned bits = pk.bits;
 
         RDPort *s = &gPorts[p];
-        /* Reorder detected, not acted on: every packet is an absolute snapshot, so a packet older
-           than the newest one applied overwrites newer state — a release lost, a button reading as
-           held until the next 200 ms beat. UDP keeps order on one Wi-Fi link, so this should stay at
-           zero; counting it says whether the theoretical case is real before anything is dropped.
-           `have` is 0 after GONE, so a rebuilt port starts a new baseline instead of inheriting one. */
-        if (s->have && pk.seq < s->seq) {
-            int st = ++s->stale;
-            if (st == 1 || st % 50 == 0)
-                RDLog("[v5] P%d out of order: seq %d after %d (%d so far)",
-                      p + 1, pk.seq, s->seq, st);
+        /* Nothing under this protocol promises order: the phone's own threads did not, and neither
+           does UDP once the packet leaves — Wi-Fi retries, a router queue, a NIC steering packets
+           across receive queues can swap two of them. The phone cannot repair that, so this is the
+           only place order can be judged, and it is judged, not acted on: a stale packet is applied
+           as it always was, because every frame is an absolute snapshot and the next one overwrites
+           it — the cost is one beat of old state, not a stuck key. Dropping stale packets needs a
+           window (a restarted app sends seq 0 again), which needs these numbers first.
+           `hi` is the highest seq ever seen on this port, kept apart from the applied baseline so a
+           stale packet cannot drag the yardstick backwards and inflate the loss count. */
+        if (s->have) {
+            if (pk.seq < s->seq) {
+                int st = ++s->stale;
+                if (st == 1 || st % 50 == 0)
+                    RDLog("[v5] P%d out of order: seq %d after %d (%d so far)",
+                          p + 1, pk.seq, s->seq, st);
+            } else if (pk.seq > s->hi + 1) {
+                int gap = pk.seq - s->hi - 1;
+                int mi = (s->missed += gap);
+                if (mi < 5 || (mi % 100) < gap)
+                    RDLog("[v5] P%d lost %d: seq %d after %d (%d so far)",
+                          p + 1, gap, pk.seq, s->hi, mi);
+            }
         }
+        if (pk.seq > s->hi) s->hi = pk.seq;
         s->seq = pk.seq;
         s->bits = bits; s->hatX = pk.hatX; s->hatY = pk.hatY;
         /* "Forward is forward", as the user puts it: the Android side already normalised ABS_X
