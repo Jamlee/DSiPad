@@ -252,6 +252,27 @@ final class Screen {
         return o;
     }
 
+    /**
+     * Find a row by its leading text, scrolling the page when it sits below the fold. Unlike
+     * {@link #findText}, no substring fallback: a footer that lists every section name would
+     * otherwise match while the real row is off screen, and a tap on the footer goes nowhere.
+     */
+    static UiObject2 scrollToTextStartsWith(String prefix, long timeoutMs, int swipes) {
+        long end = SystemClock.uptimeMillis() + timeoutMs;
+        UiObject2 o = device().findObject(By.textStartsWith(prefix));
+        for (int i = 0; o == null && i < swipes && SystemClock.uptimeMillis() < end; i++) {
+            int h = device().getDisplayHeight(), w = device().getDisplayWidth();
+            device().swipe(w / 2, (int) (h * 0.72f), w / 2, (int) (h * 0.32f), 24);
+            SystemClock.sleep(350);
+            o = device().findObject(By.textStartsWith(prefix));
+        }
+        while (o == null && SystemClock.uptimeMillis() < end) {
+            o = device().findObject(By.textStartsWith(prefix));
+            if (o == null) SystemClock.sleep(150);
+        }
+        return o;
+    }
+
     /** 同上，但等多久由调用方定：刚进一个冷启动的页面时 6 秒偶尔不够。 */
     static void mustSeeText(String prefix, long timeoutMs) {
         dismissFirstRunTip();
