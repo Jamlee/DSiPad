@@ -47,4 +47,20 @@ public final class PadFrame {
     public static String gone(int port) {
         return Proto.TOK_GONE + port;
     }
+
+    /**
+     * The port inside a GONE line, or -1 when the line is something else.
+     *
+     * <p>The sender needs it back after a failed send: GONE is the one message whose loss is
+     * permanent (the card on the iPad stays forever), so it has to be re-queued on the slot that
+     * owned the port — and that needs the port parsed out of the very line that failed.
+     */
+    public static int gonePort(String msg) {
+        if (msg == null || !msg.startsWith(Proto.TOK_GONE)) return -1;
+        try {
+            return Integer.parseInt(msg.substring(Proto.TOK_GONE.length()).trim());
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
 }

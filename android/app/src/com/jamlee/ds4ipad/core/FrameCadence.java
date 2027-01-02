@@ -40,6 +40,21 @@ public final class FrameCadence {
      * @param dirty        a change is waiting to be sent
      */
     public static long waitUntil(long lastChangeMs, long lastPassMs, boolean dirty) {
+        return waitUntil(lastChangeMs, lastPassMs, dirty, false);
+    }
+
+    /**
+     * The same wait, with a change that must not be thinned out at all.
+     *
+     * <p>The gap exists for a stick swept across its range, whose samples are many and whose arrival
+     * rate nobody can see. A button is the opposite: it changes once, and the far end polls it once per
+     * frame, so holding it back by the gap delays the press by up to {@link #MIN_GAP_MS} for no gain.
+     * A player feels that on a dodge or a jump that lands one frame late.
+     *
+     * @param urgent a press, a release or a d-pad edge is waiting — send it on this pass
+     */
+    public static long waitUntil(long lastChangeMs, long lastPassMs, boolean dirty, boolean urgent) {
+        if (dirty && urgent) return lastPassMs;   /* already due: no wait */
         return dirty ? lastChangeMs + MIN_GAP_MS : lastPassMs + IDLE_WAIT_MS;
     }
 
