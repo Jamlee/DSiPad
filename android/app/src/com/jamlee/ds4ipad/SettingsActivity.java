@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
@@ -79,7 +80,18 @@ public class SettingsActivity extends Activity {
 
     private View build() {
         LinearLayout page = Page.screen(this, L.s("设置", "Settings"));
-        LinearLayout body = Page.body(this, page);
+        LinearLayout holder = Page.body(this, page);
+        /* The cards are taller than a short screen once the stick cards are both present: on the
+           settings page body the run-log row fell past the clipped bottom, so it could not be seen
+           or tapped. Scroll the cards while save and the footer stay fixed below. */
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        holder.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(body, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         /* language: the row itself cycles, no dropdown — same three choices, one less control */
         LinearLayout card = Ui.card(this);

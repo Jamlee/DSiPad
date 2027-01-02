@@ -167,7 +167,8 @@ public class MainScreenTest {
     public void 从首页进设置页() {
         sc = Screen.open(SettingsActivity.class);
         Screen.mustSeeText("语言");
-        Screen.mustSeeText("运行日志");
+        assertNotNull("设置页找不到「运行日志」一行",
+                Screen.scrollToTextStartsWith("运行日志", 5000, 2));
         Screen.mustSeeText("保存");
     }
 
@@ -183,9 +184,10 @@ public class MainScreenTest {
         /* 等整页画完再点：页面刚起来时行还在排版，按当时的位置点下去会落在别的行上，
            报出来却是「日志页没打开」 */
         Screen.mustSeeText("语言");
-        Screen.mustSeeText("运行日志");
         SystemClock.sleep(400);
-        Screen.findText("运行日志", 5000).click();
+        UiObject2 logRow = Screen.scrollToTextStartsWith("运行日志", 5000, 2);
+        assertNotNull("设置页找不到可点的「运行日志」一行", logRow);
+        logRow.click();
         /* 日志页要起一个 logcat 线程，冷启动时比别人慢一拍 */
         Screen.mustSeeText("最近 200 行", 10000);
     }
