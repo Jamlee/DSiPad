@@ -67,6 +67,7 @@ public class Page {
         FrameLayout back = new FrameLayout(a);
         back.setBackground(Ui.round(Ui.CARD, 12, a));
         back.setClickable(true);
+        back.setContentDescription(L.s("返回", "Back"));
         back.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { a.finish(); }
         });

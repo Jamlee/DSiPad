@@ -244,8 +244,13 @@ public class MainActivity extends Activity {
            Words in the chrome read as labels rather than controls, so the theme entry is a palette
            icon and the settings entry a gear; both draw themselves in the skin's colours */
         View avatar = Ui.iconButton(this, Ui.ICON_PAD, Ui.ACCENT_SOFT, 0, Ui.ACCENT_CHIP);
-        avatar.setContentDescription("DSiPad");
-        LinearLayout.LayoutParams avl = new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36));
+        /* Decorative mark: the title beside it already reads DSiPad, so keep it out of the
+           accessibility tree instead of announcing an unnamed button */
+        avatar.setContentDescription("");
+        avatar.setClickable(false);
+        avatar.setFocusable(false);
+        avatar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams avl = new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40));
         avl.rightMargin = Ui.dp(this, 10);
         titleRow.addView(avatar, avl);
 
@@ -263,7 +268,7 @@ public class MainActivity extends Activity {
             }
         });
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                Ui.dp(this, 34), Ui.dp(this, 34));
+                Ui.dp(this, 40), Ui.dp(this, 40));
         tlp.leftMargin = Ui.dp(this, 4);
         titleRow.addView(themeBtn, tlp);
 
@@ -272,8 +277,8 @@ public class MainActivity extends Activity {
         gear.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { showSettings(); }
         });
-        LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34));
-        sp2.leftMargin = Ui.dp(this, 8);
+        LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40));
+        sp2.leftMargin = Ui.dp(this, 6);
         titleRow.addView(gear, sp2);
         root.addView(titleRow);
 
