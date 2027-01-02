@@ -29,6 +29,10 @@ from pathlib import Path
 LOCK_ROOT = Path(tempfile.gettempdir()) / "dsipad-locks"
 RESOURCES = ("git-admin", "phone", "ipad", "avd", "mac", "workspace")
 ORDER = {name: i for i, name in enumerate(RESOURCES)}
+# `run` exports the locks it holds under these names; `test/leases.py` reads the same two and must
+# stay in step with them.
+HELD_ENV = "DSIPAD_LEASES"
+OWNER_ENV = "DSIPAD_LEASE_OWNER"
 
 
 def expand_resources(resources):
@@ -185,8 +189,14 @@ def run(resources, owner, purpose, ttl, command, path=None):
     code = acquire_many(names, owner, purpose, ttl, path)
     if code != 0:
         return code
+    # Tell the child which locks this wrapper already holds, so a script that takes its own leases
+    # skips them instead of failing busy against its own parent.
+    env = dict(os.environ)
+    inherited = [name for name in env.get(HELD_ENV, "").split(",") if name]
+    env[HELD_ENV] = ",".join(sorted(set(inherited) | set(names)))
+    env[OWNER_ENV] = owner
     try:
-        return subprocess.call(command)
+        return subprocess.call(command, env=env)
     finally:
         release_many(names, owner, path)
 

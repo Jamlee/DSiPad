@@ -198,3 +198,32 @@ def test_ipad_script_exits_busy_before_ssh(tmp_path):
                        capture_output=True, text=True, env=env, timeout=30)
     assert r.returncode == 3
     assert "busy" in (r.stdout + r.stderr).lower()
+
+
+@pytest.mark.title("手工用 lease.py run 包住的子脚本不再撞上父锁")
+@pytest.mark.description(
+    "前置：用 `lease.py run --resource phone` 包住一个自己也会 `leases.hold([\"phone\"])` 的子脚本。"
+    "期望：子进程的 `DSIPAD_LEASES` 含 `phone`，嵌套 hold 不报忙，整条命令返回 0，结束后锁释放。"
+    "失败会怎样：照技能说明手工加锁包住 gate 或 device_ui.py 时，子进程撞上自己的父锁直接退出 3。")
+def test_run_exports_held_leases_to_the_child(tmp_path):
+    child = tmp_path / "child.py"
+    child.write_text(
+        "import sys\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "import leases\n"
+        "assert 'phone' in leases.held(), leases.held()\n"
+        "with leases.hold(['phone'], 'child'):\n"
+        "    print('nested-ok')\n",
+        encoding="utf-8")
+    env = dict(os.environ)
+    env.update({"TEMP": str(tmp_path), "TMP": str(tmp_path), "TMPDIR": str(tmp_path)})
+    env.pop("DSIPAD_LEASES", None)
+    env.pop("DSIPAD_LEASE_OWNER", None)
+    r = subprocess.run([sys.executable, str(LEASE), "run", "--resource", "phone",
+                        "--owner", "agent-a", "--purpose", "wrapper", "--ttl", "60",
+                        "--", sys.executable, str(child), str(ROOT / "test")],
+                       capture_output=True, text=True, env=env, timeout=30)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "nested-ok" in r.stdout
+    assert not (tmp_path / "dsipad-locks" / "phone.lock").exists()
+
