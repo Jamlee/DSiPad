@@ -1066,11 +1066,21 @@ class Phone:
         return self.settings_language() == want
 
     def open_settings(self):
-        """从首页点齿轮进设置页。首页不在前台先拉回来。"""
+        """从首页点齿轮进设置页。首页不在前台先拉回来。
+
+        齿轮现在是画出来的图标按钮，没有「⚙」文字了：按它的 content description 找中心点，
+        再退回到按文字「设置 / Settings」找。"""
         if self.page() != "MainActivity":
             self.front()
             self.home()
-        if not self.tap("⚙"):
+        tapped = False
+        for desc in ("设置", "Settings"):
+            pt = self.desc_point(desc)
+            if pt:
+                self.tap_xy(*pt)
+                tapped = True
+                break
+        if not tapped and not self.tap("设置", "Settings"):
             return False
         return self.wait_page("SettingsActivity")
 
