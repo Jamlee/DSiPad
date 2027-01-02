@@ -146,7 +146,12 @@ public class SettingsActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         h3p.topMargin = Ui.dp(this, 2);
         card3.addView(hint3, h3p);
-        body.addView(card3);
+        /* Same 9 dp gap the cards below already carry: without it the dead-zone card sat flush
+           against the language block above */
+        LinearLayout.LayoutParams dzp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        dzp.topMargin = Ui.dp(this, 9);
+        body.addView(card3, dzp);
 
         /* second-generation pads: no system driver, so pairing lives in this app */
         LinearLayout card4 = Ui.card(this);

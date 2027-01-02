@@ -11,7 +11,9 @@ import android.app.Dialog;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
@@ -238,13 +240,11 @@ public class MainActivity extends Activity {
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        /* 装扮：左上角放一个圆角的角色头像（就是应用图标） */
-        ImageView avatar = new ImageView(this);
-        avatar.setImageResource(R.mipmap.ic_launcher);
-        avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        avatar.setClipToOutline(true);
-        GradientDrawable av = Ui.round(Ui.CARD, 12, this);
-        avatar.setBackground(av);
+        /* Top bar: a theme-coloured pad emblem on the left, icon-only actions on the right.
+           Words in the chrome read as labels rather than controls, so the theme entry is a palette
+           icon and the settings entry a gear; both draw themselves in the skin's colours */
+        View avatar = Ui.iconButton(this, Ui.ICON_PAD, Ui.ACCENT_SOFT, 0, Ui.ACCENT_CHIP);
+        avatar.setContentDescription("DSiPad");
         LinearLayout.LayoutParams avl = new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36));
         avl.rightMargin = Ui.dp(this, 10);
         titleRow.addView(avatar, avl);
@@ -255,24 +255,24 @@ public class MainActivity extends Activity {
         titleRow.addView(name, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView themeBtn = Ui.button(this, L.s("主题", "Theme"), false);
-        themeBtn.setTextSize(13);
-        themeBtn.setSingleLine(true);
+        View themeBtn = Ui.iconButton(this, Ui.ICON_PALETTE, Ui.ACCENT_SOFT, 0, Ui.ACCENT_CHIP);
+        themeBtn.setContentDescription(L.s("主题", "Theme"));
         themeBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 startActivity(new android.content.Intent(MainActivity.this, ThemeActivity.class));
             }
         });
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 32));
+                Ui.dp(this, 34), Ui.dp(this, 34));
         tlp.leftMargin = Ui.dp(this, 4);
         titleRow.addView(themeBtn, tlp);
 
-        TextView gear = Ui.button(this, "⚙", false);
+        View gear = Ui.iconButton(this, Ui.ICON_GEAR, Ui.CARD, Ui.LINE, Ui.SUB);
+        gear.setContentDescription(L.s("设置", "Settings"));
         gear.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { showSettings(); }
         });
-        LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 32));
+        LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34));
         sp2.leftMargin = Ui.dp(this, 8);
         titleRow.addView(gear, sp2);
         root.addView(titleRow);
@@ -427,15 +427,25 @@ public class MainActivity extends Activity {
             FrameLayout host = new FrameLayout(this);
             ImageView bgv = new ImageView(this);
             bgv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            bgv.setImageResource(Ui.CUR.bgRes);   /* 每套皮肤一张人物图，跟 iPad 那 13 张是同一批 */
+            /* The artwork is softened to colour fields first: a busy cover (Longzhu's, for one)
+               otherwise runs its own lettering and faces straight under the title and body text */
+            Bitmap soft = Ui.softenedArt(this, Ui.CUR.bgRes);
+            if (soft != null) {
+                bgv.setImageBitmap(soft);
+                if (bgv.getDrawable() instanceof BitmapDrawable)
+                    ((BitmapDrawable) bgv.getDrawable()).setFilterBitmap(true);
+            } else {
+                bgv.setImageResource(Ui.CUR.bgRes);
+            }
             host.addView(bgv, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             /* 上面压一层纱：顶部透一点、越往下越实，保证文字和卡片够清楚。
                浅色皮肤用白纱，深色皮肤用同色系的黑蓝纱，否则白字压在画上没法看 */
             int base = Ui.DARK ? (Ui.BG2 & 0x00FFFFFF) : 0x00FFFFFF;
-            int[] veilColors = Ui.DARK
-                    ? new int[]{(0x6A << 24) | base, (0x84 << 24) | base, (0xEC << 24) | base}
-                    : new int[]{(0x88 << 24) | base, (0x9E << 24) | base, (0xEC << 24) | base};
+            int[] veilColors = new int[]{
+                    (Ui.VEIL_ALPHA[0] << 24) | base,
+                    (Ui.VEIL_ALPHA[1] << 24) | base,
+                    (Ui.VEIL_ALPHA[2] << 24) | base};
             View veil = new View(this);
             veil.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, veilColors));
             host.addView(veil, new FrameLayout.LayoutParams(
