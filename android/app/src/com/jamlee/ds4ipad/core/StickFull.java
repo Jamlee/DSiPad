@@ -10,8 +10,9 @@ package com.jamlee.ds4ipad.core;
  *
  * <p>Nothing is lifted until the pad has shown it can push past {@link #MIN_REACH}: a stick nobody
  * has taken near its edge yet is passed through as it is, and a healthy pad that reaches 1.0 lands
- * on a gain of exactly 1.0 and stays untouched. The reach is a running maximum inside one pad's
- * session and is never forgotten, so a pad is measured once and then left alone.
+ * on a gain of exactly 1.0, so mid-travel samples pass through untouched; only the rim hold applies
+ * at the top of travel. The reach is a running maximum inside one pad's session and is never
+ * forgotten, so a pad is measured once and then left alone.
  *
  * <p>The hold is what keeps a run alive: a pad whose contact flickers at the end of its travel
  * reports 1.0, 0.83, 1.0 in three frames, and that middle frame drops the run for as long as the

@@ -23,10 +23,11 @@ moment of work.
   `DSIPAD_KEYSTORE`, `DSIPAD_STORE_PASSWORD`, `DSIPAD_KEY_ALIAS` and `DSIPAD_KEY_PASSWORD` in `.env` or
   in the environment, which wins; without them the build uses the debug key.
 - **Do not change the iPad system.** Write only to the app directory, our two dylibs, our daemon
-  directory and one temp directory. Back up with `cp x x.bak`. What a run may do to a device is the
-  `device` lease's call, not this file's: hold the lease and installing our own package, running a
-  device gate and restarting what the run needs are all inside it; without the lease, none of them.
-  The lease is the single answer to "may I test on real hardware" — `.agents/skills/resource-lock`.
+  directory and one temp directory. Back up with `cp x x.bak`. What a run may do to a device is that
+  device's lease's call (`phone`, `ipad`, `avd`, `mac`), not this file's: hold the lease and installing
+  our own package, running a device gate and restarting what the run needs are all inside it; without
+  the lease, none of them. The lease is the single answer to "may I test on real hardware" —
+  `.agents/skills/resource-lock`.
 - **English first.** Docs, commits, class names, method names, comments and issues are English.
 - **Chinese only where a person reads it.** That is `README.zh-CN.md`, `docs/INSTALL.zh-CN.md` and
   `TEST-PLAN.zh-CN.md`, with code-block comments in English. Test function names and the `@Doc` /
@@ -320,8 +321,9 @@ place.
   `core/StickFull` learns the reach a pad really has, per channel, and scales that reach to 1.0, so a
   worn stick whose rim reads 0.86 still arrives as a full push; it then holds full at the rim until
   the sample falls back under 0.88, which is what keeps a run from dropping when the contact flickers
-  at the end of travel. Nothing is lifted until a pad pushes past 0.75, and a pad that reaches 1.0
-  lands on a gain of 1.0 and passes through untouched. Off sends the raw value. The learned reach
+  at the end of travel. Nothing is lifted until a pad pushes past 0.75; a pad that reaches 1.0 lands
+  on a gain of 1.0, so mid-travel passes through untouched, and the rim hold still snaps samples at
+  or above 0.97 of the learned reach to full. Off sends the raw value. The learned reach
   belongs to one pad and is reset when the slot changes hands.
 - Combos are L1 or R1 plus the four face buttons. R1 fires to the right, L1 to the left, both held
   fires right, L2 unused. The modifier is read from the physical shoulder, not from the mapped bitmap,
