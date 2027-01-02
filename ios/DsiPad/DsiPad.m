@@ -2376,7 +2376,7 @@ static BOOL isXboxName(NSString *nm)
 @property (nonatomic, strong) UIView *langCard;
 @property (nonatomic, strong) UIView *logCard;
 @property (nonatomic, strong) UISegmentedControl *langPick;
-@property (nonatomic, strong) UILabel *logHead, *logCount;
+@property (nonatomic, strong) UILabel *logHead, *logCount, *logEmpty;
 @property (nonatomic, strong) UIImageView *footer;
 @property (nonatomic, strong) UILabel *footLeft;
 @end
@@ -2439,7 +2439,7 @@ static BOOL isXboxName(NSString *nm)
     [self.langCard addSubview:ll];
 
     UILabel *lh = [[UILabel alloc] initWithFrame:CGRectMake(16, 34, 300, 16)];
-    lh.text = T(@"与手机上同一套档位", @"same three modes as the phone");
+    lh.text = T(@"点一下立刻换语言，整页跟着变", @"tap one and the whole screen rewords at once");
     lh.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
     lh.textColor = RDt(@"dim", 1);
     [self.langCard addSubview:lh];
@@ -2487,13 +2487,23 @@ static BOOL isXboxName(NSString *nm)
     self.table.rowHeight = 26;
     [self.logCard addSubview:self.table];
 
+    /* The card is the console and fills the page; with no lines a quiet sentence explains the
+       blank instead of looking like a failed load */
+    self.logEmpty = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.logEmpty.text = T(@"还没有日志", @"No events yet");
+    self.logEmpty.textAlignment = NSTextAlignmentCenter;
+    self.logEmpty.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
+    self.logEmpty.textColor = RDt(@"dim", 1);
+    self.logEmpty.userInteractionEnabled = NO;
+    [self.logCard addSubview:self.logEmpty];
+
     /* A fixed bottom line: where the log is written plus the line count, visible anywhere in the
        list */
     self.footer = [[UIImageView alloc] initWithFrame:CGRectMake(0, self.view.bounds.size.height - 34, w, 34)];
     self.footer.backgroundColor = RDt(@"card", 0.96);
     [self.view addSubview:self.footer];
     self.footLeft = [[UILabel alloc] initWithFrame:CGRectMake(20, 0, w - 140, 34)];
-    self.footLeft.text = T(@"日志同步写到 dsipad.log", @"also written to dsipad.log");
+    self.footLeft.text = T(@"同时写入 dsipad.log", @"also written to dsipad.log");
     self.footLeft.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
     self.footLeft.textColor = RDt(@"dim", 1);
     [self.footer addSubview:self.footLeft];
@@ -2515,6 +2525,7 @@ static BOOL isXboxName(NSString *nm)
     self.logCount.frame = CGRectMake(20, 180, w - 40, 18);
     self.logCard.frame = CGRectMake(16, 204, w - 32, MAX(60, h - 204 - 48));
     self.table.frame = CGRectMake(0, 0, w - 32, MAX(60, h - 204 - 48));
+    self.logEmpty.frame = self.table.frame;
     self.footer.frame = CGRectMake(0, h - 34, w, 34);
     self.footLeft.frame = CGRectMake(20, 0, w - 140, 34);
     for (UIView *v in self.header.subviews) {
@@ -2551,7 +2562,7 @@ static BOOL isXboxName(NSString *nm)
     }
     FILE *f = fopen([gLogPath UTF8String], "w");
     if (f) fclose(f);
-    [self.table reloadData];
+    [self reload];
 }
 - (void)done {
     id p = self.presentingViewController;
@@ -2560,7 +2571,9 @@ static BOOL isXboxName(NSString *nm)
 }
 - (void)reload {
     self.logCount.text = gZh ? [NSString stringWithFormat:@"%lu 条", (unsigned long)gLog.count]
-                            : [NSString stringWithFormat:@"%lu lines", (unsigned long)gLog.count];
+                            : [NSString stringWithFormat:@"%lu %@", (unsigned long)gLog.count,
+                               gLog.count == 1 ? @"line" : @"lines"];
+    self.logEmpty.hidden = gLog.count > 0;
     [self.table reloadData];
 }
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return (NSInteger)gLog.count; }
@@ -2984,8 +2997,8 @@ static UIImage *DSISignalIcon(CGFloat size) {
     [self.emptyWrap addSubview:self.emptyRule];
 
     self.emptyHint = [[UILabel alloc] initWithFrame:CGRectMake(0, 242, w, 18)];
-    self.emptyHint.text = T(@"安卓端发来第一个报文后自动出现",
-                            @"appears after the first packet from Android");
+    self.emptyHint.text = T(@"在手机上接上手柄，这里会自动出现",
+                            @"connect a pad on the phone and it appears here");
     self.emptyHint.textAlignment = NSTextAlignmentCenter;
     self.emptyHint.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
     self.emptyHint.textColor = RDt(@"dim", 1);
