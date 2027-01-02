@@ -64,14 +64,14 @@ public class BleActivity extends Activity {
         adapter = bm == null ? null : bm.getAdapter();
         scanner = adapter == null ? null : adapter.getBluetoothLeScanner();
         if (adapter == null || !adapter.isEnabled()) {
-            say(L.s("蓝牙没开", "Bluetooth is off"));
+            say(L.s("蓝牙没开", "Bluetooth is off"), true);
             return;
         }
         if (!mayScan()) {
             if (Build.VERSION.SDK_INT >= 23) {
                 requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, ASK_LOCATION);
             }
-            say(L.s("要给定位权限才能扫描", "Scanning needs the location permission"));
+            say(L.s("要给定位权限才能扫描", "Scanning needs the location permission"), true);
             return;
         }
         start();
@@ -88,7 +88,7 @@ public class BleActivity extends Activity {
     public void onRequestPermissionsResult(int req, String[] p, int[] r) {
         if (req != ASK_LOCATION) return;
         if (r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED) start();
-        else say(L.s("没有定位权限，扫不到手柄", "No location permission, cannot scan"));
+        else say(L.s("没有定位权限，扫不到手柄", "No location permission, cannot scan"), true);
     }
 
     private boolean mayScan() {
@@ -98,7 +98,15 @@ public class BleActivity extends Activity {
     }
 
     private void say(String s) {
-        if (statusLine != null) statusLine.setText(s);
+        say(s, false);
+    }
+
+    /* Errors take the bad ink so a missing permission reads as a block, not a status update */
+    private void say(String s, boolean error) {
+        if (statusLine != null) {
+            statusLine.setText(s);
+            statusLine.setTextColor(error ? Ui.BAD_INK : Ui.ACCENT_INK);
+        }
         android.util.Log.i("DSiPad", "ble page " + s);
     }
 
@@ -136,7 +144,10 @@ public class BleActivity extends Activity {
         bar.addView(scanBtn);
         TextView stopBtn = Ui.textBtn(this, L.s("停止", "Stop"), Ui.SUB);
         stopBtn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { stop(); }
+            public void onClick(View v) {
+                stop();
+                say(L.s("已停止", "Stopped"));
+            }
         });
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -162,7 +173,7 @@ public class BleActivity extends Activity {
     }
 
     private void start() {
-        if (scanner == null) { say(L.s("拿不到扫描器", "No scanner")); return; }
+        if (scanner == null) { say(L.s("拿不到扫描器", "No scanner"), true); return; }
         found.clear();
         list.removeAllViews();
         if (emptyHint != null) emptyHint.setVisibility(View.VISIBLE);
@@ -171,7 +182,7 @@ public class BleActivity extends Activity {
             scanning = true;
             say(L.s("正在扫描…", "Scanning…"));
         } catch (Throwable t) {
-            say(L.s("扫描起不来：", "Scan failed: ") + t);
+            say(L.s("扫描起不来：", "Scan failed: ") + t, true);
         }
     }
 
@@ -182,6 +193,12 @@ public class BleActivity extends Activity {
     }
 
     private final ScanCallback scanCb = new ScanCallback() {
+        @Override
+        public void onScanFailed(int code) {
+            scanning = false;
+            say(L.s("扫描失败：", "Scan failed: ") + code, true);
+        }
+
         @Override
         public void onScanResult(int type, ScanResult r) {
             android.bluetooth.le.ScanRecord rec = r.getScanRecord();

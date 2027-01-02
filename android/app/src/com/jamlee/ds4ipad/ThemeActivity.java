@@ -167,8 +167,8 @@ public class ThemeActivity extends Activity {
         body.addView(sv, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        TextView foot = Ui.label(this, L.s("当前「" + Ui.THEMES[cur].label + "」· 点其它皮肤立即换肤，主界面同步",
-                "Current \"" + Ui.THEMES[cur].label + "\" - tapping another skin applies it at once"),
+        TextView foot = Ui.label(this, L.s("当前「" + Ui.THEMES[cur].label + "」· 换肤后主界面与 iPad 同步",
+                "Current \"" + Ui.THEMES[cur].label + "\" - the home screen and iPad follow"),
                 11, Ui.DIM, false);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
