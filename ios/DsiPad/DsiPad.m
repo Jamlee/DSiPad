@@ -776,6 +776,12 @@ static void startListener(void) {
     for (int i = 0; i < 1; i++) listen_on(ports[i]);
 }
 
+/* Opacity of the readability veil over the background art at the top, middle and bottom of the
+   screen. The art is blurred first, then washed in the skin's own background colour at these
+   stops: weak enough that the colours still come through, strong enough that text drawn straight
+   on the art clears WCAG AA (4.5:1) on every skin. Android keeps the same values in Ui.VEIL_ALPHA. */
+static const CGFloat kBgVeilA[3] = {0.82, 0.90, 0.96};
+
 /* ---------- skins: every colour comes from here, no literals elsewhere ----------
    Default pink-violet (anime), ink wash (paper and ochre-red), galaxy (deep blue-violet).
    The switch sits at the right of the title bar and the choice is kept in NSUserDefaults, so it
@@ -822,8 +828,7 @@ static RDTheme *gTheme;
              @"line": @0x2A332E, @"line2": @0x3A473F, @"lineOn": @0x495F4C,
              @"lineBtn": @0x344237, @"onText": @0x0B100E,
              @"barBG": @0x0B0E0D, @"good": @0x6FBF8A, @"warn": @0xE0B256, @"bad": @0xE0604F,
-             @"veil1": @0x0E1110, @"veil2": @0x0E1110, @"veil3": @0x0E1110,
-             @"veilA": @[@0.34, @0.74, @0.93]};
+             @"veil1": @0x0E1110, @"veil2": @0x0E1110, @"veil3": @0x0E1110};
     [a addObject:t1];
 
     /* 2. haizei: 海贼 */
@@ -838,8 +843,7 @@ static RDTheme *gTheme;
              @"line": @0x32271B, @"line2": @0x453324, @"lineOn": @0x6B4B29,
              @"lineBtn": @0x49361F, @"onText": @0x1A1208,
              @"barBG": @0x0E0B07, @"good": @0x64C08A, @"warn": @0xF0C040, @"bad": @0xE05540,
-             @"veil1": @0x120E0A, @"veil2": @0x120E0A, @"veil3": @0x120E0A,
-             @"veilA": @[@0.34, @0.74, @0.93]};
+             @"veil1": @0x120E0A, @"veil2": @0x120E0A, @"veil3": @0x120E0A};
     [a addObject:t2];
 
     /* 3. sishen: 死神 */
@@ -854,8 +858,7 @@ static RDTheme *gTheme;
              @"line": @0x2A2E36, @"line2": @0x3A3F49, @"lineOn": @0x5F4347,
              @"lineBtn": @0x403237, @"onText": @0x0A0B0E,
              @"barBG": @0x08090C, @"good": @0x62C08F, @"warn": @0xE0A24B, @"bad": @0xD9453F,
-             @"veil1": @0x0B0C0F, @"veil2": @0x0B0C0F, @"veil3": @0x0B0C0F,
-             @"veilA": @[@0.34, @0.74, @0.93]};
+             @"veil1": @0x0B0C0F, @"veil2": @0x0B0C0F, @"veil3": @0x0B0C0F};
     [a addObject:t3];
 
     /* 4. longzhu: 龙珠 */
@@ -870,8 +873,7 @@ static RDTheme *gTheme;
              @"line": @0xE2D8C4, @"line2": @0xD0C4AC, @"lineOn": @0xCEAA89,
              @"lineBtn": @0xDFC8AE, @"onText": @0xFFFFFF,
              @"barBG": @0xFFFFFA, @"good": @0x2E7A57, @"warn": @0x8A5A12, @"bad": @0x9C2B22,
-             @"veil1": @0xFDF6EA, @"veil2": @0xFDF6EA, @"veil3": @0xFDF6EA,
-             @"veilA": @[@0.11, @0.4, @0.72]};
+             @"veil1": @0xFDF6EA, @"veil2": @0xFDF6EA, @"veil3": @0xFDF6EA};
     [a addObject:t4];
 
     /* 5. zhoushu: 咒术 */
@@ -886,8 +888,7 @@ static RDTheme *gTheme;
              @"line": @0x262B3A, @"line2": @0x363D4F, @"lineOn": @0x3F5E71,
              @"lineBtn": @0x2D3F4F, @"onText": @0x071019,
              @"barBG": @0x07080D, @"good": @0x5DCB99, @"warn": @0xE5B45A, @"bad": @0xE0556D,
-             @"veil1": @0x0A0B12, @"veil2": @0x0A0B12, @"veil3": @0x0A0B12,
-             @"veilA": @[@0.34, @0.74, @0.93]};
+             @"veil1": @0x0A0B12, @"veil2": @0x0A0B12, @"veil3": @0x0A0B12};
     [a addObject:t5];
 
     /* 6. lieren: 猎人 */
@@ -902,8 +903,7 @@ static RDTheme *gTheme;
              @"line": @0x2A3524, @"line2": @0x3A4732, @"lineOn": @0x49643B,
              @"lineBtn": @0x34472A, @"onText": @0x0A1208,
              @"barBG": @0x080D07, @"good": @0x68C08A, @"warn": @0xE4B95C, @"bad": @0xE05F4E,
-             @"veil1": @0x0B1109, @"veil2": @0x0B1109, @"veil3": @0x0B1109,
-             @"veilA": @[@0.34, @0.74, @0.93]};
+             @"veil1": @0x0B1109, @"veil2": @0x0B1109, @"veil3": @0x0B1109};
     [a addObject:t6];
 
     /* 7. guimie: 鬼灭 */
@@ -918,8 +918,7 @@ static RDTheme *gTheme;
              @"line": @0x4D3623, @"line2": @0x915022, @"lineOn": @0xA9612B,
              @"lineBtn": @0x624328, @"onText": @0x120B06,
              @"barBG": @0x0E0A07, @"good": @0x38A169, @"warn": @0xFFD277, @"bad": @0xF87171,
-             @"veil1": @0x120D09, @"veil2": @0x120D09, @"veil3": @0x120D09,
-             @"veilA": @[@0.34, @0.74, @0.93]};
+             @"veil1": @0x120D09, @"veil2": @0x120D09, @"veil3": @0x120D09};
     [a addObject:t7];
 
     /* 8. guimie_giyu: 义勇 */
@@ -934,8 +933,7 @@ static RDTheme *gTheme;
              @"line": @0x294D6E, @"line2": @0x3373A6, @"lineOn": @0x3F86BA,
              @"lineBtn": @0x315C7F, @"onText": @0x071019,
              @"barBG": @0x080E16, @"good": @0x38BDF8, @"warn": @0x6EE7B7, @"bad": @0xF87171,
-             @"veil1": @0x0A111A, @"veil2": @0x0A111A, @"veil3": @0x0A111A,
-             @"veilA": @[@0.34, @0.74, @0.93]};
+             @"veil1": @0x0A111A, @"veil2": @0x0A111A, @"veil3": @0x0A111A};
     [a addObject:t8];
 
     /* 9. guimie_yiye: 义夜 */
@@ -950,8 +948,7 @@ static RDTheme *gTheme;
              @"line": @0x2A415E, @"line2": @0x3273AB, @"lineOn": @0x3A86BD,
              @"lineBtn": @0x2F5271, @"onText": @0x06101A,
              @"barBG": @0x090C13, @"good": @0xE14B4B, @"warn": @0xF59E0B, @"bad": @0x34D399,
-             @"veil1": @0x0B0F17, @"veil2": @0x0B0F17, @"veil3": @0x0B0F17,
-             @"veilA": @[@0.34, @0.74, @0.93]};
+             @"veil1": @0x0B0F17, @"veil2": @0x0B0F17, @"veil3": @0x0B0F17};
     [a addObject:t9];
 
     /* 10. guimie_wuyi: 无一 */
@@ -966,8 +963,7 @@ static RDTheme *gTheme;
              @"line": @0x295863, @"line2": @0x308391, @"lineOn": @0x439BA7,
              @"lineBtn": @0x346A75, @"onText": @0x071216,
              @"barBG": @0x070F13, @"good": @0x2DD4BF, @"warn": @0x60A5FA, @"bad": @0xFBBF24,
-             @"veil1": @0x091317, @"veil2": @0x091317, @"veil3": @0x091317,
-             @"veilA": @[@0.34, @0.74, @0.93]};
+             @"veil1": @0x091317, @"veil2": @0x091317, @"veil3": @0x091317};
     [a addObject:t10];
 
     /* 11. guimie_dieren: 蝶忍 */
@@ -982,8 +978,7 @@ static RDTheme *gTheme;
              @"line": @0x4C3570, @"line2": @0x794DB5, @"lineOn": @0x8C62C5,
              @"lineBtn": @0x5C4381, @"onText": @0x0F091A,
              @"barBG": @0x0D0914, @"good": @0xF472B6, @"warn": @0x38BDF8, @"bad": @0x34D399,
-             @"veil1": @0x100C18, @"veil2": @0x100C18, @"veil3": @0x100C18,
-             @"veilA": @[@0.34, @0.74, @0.93]};
+             @"veil1": @0x100C18, @"veil2": @0x100C18, @"veil3": @0x100C18};
     [a addObject:t11];
 
     /* 12. guimie_shanyi: 善逸 */
@@ -998,8 +993,7 @@ static RDTheme *gTheme;
              @"line": @0x54431C, @"line2": @0x91701D, @"lineOn": @0xA9892D,
              @"lineBtn": @0x695625, @"onText": @0x120E05,
              @"barBG": @0x0E0C06, @"good": @0xF59E0B, @"warn": @0x38BDF8, @"bad": @0xFB7185,
-             @"veil1": @0x121008, @"veil2": @0x121008, @"veil3": @0x121008,
-             @"veilA": @[@0.34, @0.74, @0.93]};
+             @"veil1": @0x121008, @"veil2": @0x121008, @"veil3": @0x121008};
     [a addObject:t12];
 
     /* 13. huoying: 火影 */
@@ -1014,8 +1008,7 @@ static RDTheme *gTheme;
              @"line": @0x3A2C21, @"line2": @0x49382A, @"lineOn": @0x6E472A,
              @"lineBtn": @0x503522, @"onText": @0x1A1208,
              @"barBG": @0x16120E, @"good": @0x6BC98A, @"warn": @0xE8B33C, @"bad": @0xD8443C,
-             @"veil1": @0x120F0C, @"veil2": @0x120F0C, @"veil3": @0x120F0C,
-             @"veilA": @[@0.34, @0.74, @0.93]};
+             @"veil1": @0x120F0C, @"veil2": @0x120F0C, @"veil3": @0x120F0C};
     [a addObject:t13];
 
     /* 14. jojo: 乔乔 */
@@ -1030,8 +1023,7 @@ static RDTheme *gTheme;
              @"line": @0x3A2450, @"line2": @0x4A2F63, @"lineOn": @0x613982,
              @"lineBtn": @0x492B63, @"onText": @0x120A1C,
              @"barBG": @0x150C22, @"good": @0x58D6A8, @"warn": @0xE4B23C, @"bad": @0xE0405A,
-             @"veil1": @0x120A1C, @"veil2": @0x120A1C, @"veil3": @0x120A1C,
-             @"veilA": @[@0.34, @0.74, @0.93]};
+             @"veil1": @0x120A1C, @"veil2": @0x120A1C, @"veil3": @0x120A1C};
     [a addObject:t14];
 
     /* 15. xianni: 仙逆 */
@@ -1046,8 +1038,7 @@ static RDTheme *gTheme;
              @"line": @0xD2D6DD, @"line2": @0xC0C5CE, @"lineOn": @0x9DA3B0,
              @"lineBtn": @0xBDC1CB, @"onText": @0xFFFFFF,
              @"barBG": @0xFAFAFB, @"good": @0x2E7A5A, @"warn": @0x8A6420, @"bad": @0x96261F,
-             @"veil1": @0xF4F5F7, @"veil2": @0xF4F5F7, @"veil3": @0xF4F5F7,
-             @"veilA": @[@0.11, @0.4, @0.72]};
+             @"veil1": @0xF4F5F7, @"veil2": @0xF4F5F7, @"veil3": @0xF4F5F7};
     [a addObject:t15];
 
     /* 16. mushenji: 牧神 */
@@ -1062,8 +1053,7 @@ static RDTheme *gTheme;
              @"line": @0x3A3223, @"line2": @0x4A4030, @"lineOn": @0x625033,
              @"lineBtn": @0x493D26, @"onText": @0x14120B,
              @"barBG": @0x181509, @"good": @0x68C08C, @"warn": @0xD6A94A, @"bad": @0xD0483C,
-             @"veil1": @0x14120B, @"veil2": @0x14120B, @"veil3": @0x14120B,
-             @"veilA": @[@0.34, @0.74, @0.93]};
+             @"veil1": @0x14120B, @"veil2": @0x14120B, @"veil3": @0x14120B};
     [a addObject:t16];
 
     /* 17. fanren: 凡人 */
@@ -1078,8 +1068,7 @@ static RDTheme *gTheme;
              @"line": @0x212F24, @"line2": @0x2C3E30, @"lineOn": @0x38573D,
              @"lineBtn": @0x293E2C, @"onText": @0x060C08,
              @"barBG": @0x0D140F, @"good": @0x6BC98A, @"warn": @0xC9A85C, @"bad": @0xD0483C,
-             @"veil1": @0x0A0F0C, @"veil2": @0x0A0F0C, @"veil3": @0x0A0F0C,
-             @"veilA": @[@0.34, @0.74, @0.93]};
+             @"veil1": @0x0A0F0C, @"veil2": @0x0A0F0C, @"veil3": @0x0A0F0C};
     [a addObject:t17];
 
     /* 18. default: pink-violet */
@@ -1094,8 +1083,7 @@ static RDTheme *gTheme;
              @"line": @0xE3D2F6, @"line2": @0xD8C3F0, @"lineOn": @0xF3C9DE,
              @"lineBtn": @0xFFD3E6, @"onText": @0xFFFFFF,
              @"barBG": @0xF8F2FF, @"good": @0x35C8A0, @"warn": @0xD9A21B, @"bad": @0xD2453F,
-             @"veil1": @0xFFFFFF, @"veil2": @0xFFFFFF, @"veil3": @0xFFFFFF,
-             @"veilA": @[@0.16, @0.62, @0.90]};
+             @"veil1": @0xFFFFFF, @"veil2": @0xFFFFFF, @"veil3": @0xFFFFFF};
     [a addObject:t18];
 
     /* 19. ink wash: paper ground, ink text, cinnabar dots, pine-soot green. The illustration is off, since only whitespace reads as paper */
@@ -1110,8 +1098,7 @@ static RDTheme *gTheme;
              @"line": @0xD8CCB8, @"line2": @0xC6B8A0, @"lineOn": @0xCBB098,
              @"lineBtn": @0xD1BDA5, @"onText": @0xFCFAF4,
              @"barBG": @0xEEE6D8, @"good": @0x4E7A57, @"warn": @0xB5852F, @"bad": @0x9C3A2C,
-             @"veil1": @0xF3EEE4, @"veil2": @0xF3EEE4, @"veil3": @0xF3EEE4,
-             @"veilA": @[@0.12, @0.42, @0.72]};
+             @"veil1": @0xF3EEE4, @"veil2": @0xF3EEE4, @"veil3": @0xF3EEE4};
     [a addObject:t19];
 
     /* 20. galaxy: deep-space ground, star blue and violet glow, the illustration dimmed into a nebula */
@@ -1126,8 +1113,7 @@ static RDTheme *gTheme;
              @"line": @0x2A3358, @"line2": @0x333E6A, @"lineOn": @0x3A4775,
              @"lineBtn": @0x39456F, @"onText": @0xFFFFFF,
              @"barBG": @0x111A32, @"good": @0x4FE0C0, @"warn": @0xE0B14A, @"bad": @0xE05A50,
-             @"veil1": @0x0B1020, @"veil2": @0x0B1020, @"veil3": @0x0B1020,
-             @"veilA": @[@0.35, @0.75, @0.94]};
+             @"veil1": @0x0B1020, @"veil2": @0x0B1020, @"veil3": @0x0B1020};
     [a addObject:t20];
 
     /* 21. abyss: black hills under a thin moon, cold blue light, dark */
@@ -1142,8 +1128,7 @@ static RDTheme *gTheme;
              @"line": @0x29334A, @"line2": @0x33405A, @"lineOn": @0x3B4A66,
              @"lineBtn": @0x2F3B54, @"onText": @0xFFFFFF,
              @"barBG": @0x101828, @"good": @0x4FE0C0, @"warn": @0xE0B14A, @"bad": @0xE05A50,
-             @"veil1": @0x0C1220, @"veil2": @0x0C1220, @"veil3": @0x0C1220,
-             @"veilA": @[@0.38, @0.78, @0.94]};
+             @"veil1": @0x0C1220, @"veil2": @0x0C1220, @"veil3": @0x0C1220};
     [a addObject:t21];
 
     /* 22. blood sect: dark red sky, blood moon and sigils, dark */
@@ -1158,8 +1143,7 @@ static RDTheme *gTheme;
              @"line": @0x3B2226, @"line2": @0x48292D, @"lineOn": @0x533035,
              @"lineBtn": @0x452629, @"onText": @0xFFF3F0,
              @"barBG": @0x180C0E, @"good": @0x59C08E, @"warn": @0xE0B14A, @"bad": @0xE0483E,
-             @"veil1": @0x140A0C, @"veil2": @0x140A0C, @"veil3": @0x140A0C,
-             @"veilA": @[@0.40, @0.80, @0.95]};
+             @"veil1": @0x140A0C, @"veil2": @0x140A0C, @"veil3": @0x140A0C};
     [a addObject:t22];
 
     /* 23. qingshan: a rainy alley, paper ground and ink green, light */
@@ -1175,8 +1159,7 @@ static RDTheme *gTheme;
              @"line": @0xD2DCD4, @"line2": @0xC0CCC3, @"lineOn": @0xC2CFC4,
              @"lineBtn": @0xC9D6CB, @"onText": @0xFAFBF7,
              @"barBG": @0xE7EEE6, @"good": @0x3F7A57, @"warn": @0xA17A2E, @"bad": @0x9C3A2C,
-             @"veil1": @0xEDF0E9, @"veil2": @0xEDF0E9, @"veil3": @0xEDF0E9,
-             @"veilA": @[@0.10, @0.38, @0.70]};
+             @"veil1": @0xEDF0E9, @"veil2": @0xEDF0E9, @"veil3": @0xEDF0E9};
     [a addObject:t23];
 
     /* 24. jianqi: a thousand swords above the wall, cold blue night, dark */
@@ -1192,8 +1175,7 @@ static RDTheme *gTheme;
              @"line": @0x27374A, @"line2": @0x304256, @"lineOn": @0x3A4E63,
              @"lineBtn": @0x2C3D50, @"onText": @0xFFFFFF,
              @"barBG": @0x0E1826, @"good": @0x55C7A6, @"warn": @0xD9B36B, @"bad": @0xE05A50,
-             @"veil1": @0x0B1420, @"veil2": @0x0B1420, @"veil3": @0x0B1420,
-             @"veilA": @[@0.34, @0.74, @0.93]};
+             @"veil1": @0x0B1420, @"veil2": @0x0B1420, @"veil3": @0x0B1420};
     [a addObject:t24];
 
     /* 25. sword god: one blade drawn against a night wall, white-gold light, dark */
@@ -1209,8 +1191,7 @@ static RDTheme *gTheme;
              @"line": @0x252D3C, @"line2": @0x2F394A, @"lineOn": @0x394556,
              @"lineBtn": @0x2B3546, @"onText": @0x1A1408,
              @"barBG": @0x0A111C, @"good": @0x5BD0A8, @"warn": @0xE3C98F, @"bad": @0xE06055,
-             @"veil1": @0x070B14, @"veil2": @0x070B14, @"veil3": @0x070B14,
-             @"veilA": @[@0.32, @0.70, @0.92]};
+             @"veil1": @0x070B14, @"veil2": @0x070B14, @"veil3": @0x070B14};
     [a addObject:t25];
 
     /* 26. zixu: a lone blade in white on snow, cold white ground, light */
@@ -1226,8 +1207,7 @@ static RDTheme *gTheme;
              @"line": @0xD6DDE5, @"line2": @0xC4CDD7, @"lineOn": @0xC9C2CE,
              @"lineBtn": @0xCCD5DF, @"onText": @0xFFFFFF,
              @"barBG": @0xECF0F4, @"good": @0x3F7A6A, @"warn": @0xA17A2E, @"bad": @0x9C3A2C,
-             @"veil1": @0xF2F4F6, @"veil2": @0xF2F4F6, @"veil3": @0xF2F4F6,
-             @"veilA": @[@0.10, @0.40, @0.72]};
+             @"veil1": @0xF2F4F6, @"veil2": @0xF2F4F6, @"veil3": @0xF2F4F6};
     [a addObject:t26];
 
     /* 27. yuanying: leaving the body on a peak, jade and gold, dark */
@@ -1243,8 +1223,7 @@ static RDTheme *gTheme;
              @"line": @0x263530, @"line2": @0x30403A, @"lineOn": @0x3A4C45,
              @"lineBtn": @0x2C3D36, @"onText": @0x06110D,
              @"barBG": @0x0A1512, @"good": @0x4FD8A8, @"warn": @0xE4C36A, @"bad": @0xE06055,
-             @"veil1": @0x07120F, @"veil2": @0x07120F, @"veil3": @0x07120F,
-             @"veilA": @[@0.34, @0.74, @0.93]};
+             @"veil1": @0x07120F, @"veil2": @0x07120F, @"veil3": @0x07120F};
     [a addObject:t27];
 
     /* 28. jianma: the sword bearer under the bridge, reflection on the river, dark and cool */
@@ -1260,8 +1239,7 @@ static RDTheme *gTheme;
              @"line": @0x26343F, @"line2": @0x30404C, @"lineOn": @0x3A4C59,
              @"lineBtn": @0x2C3A46, @"onText": @0x08131A,
              @"barBG": @0x0C161E, @"good": @0x5FD0B4, @"warn": @0xD9BE85, @"bad": @0xE06055,
-             @"veil1": @0x0A1218, @"veil2": @0x0A1218, @"veil3": @0x0A1218,
-             @"veilA": @[@0.32, @0.72, @0.93]};
+             @"veil1": @0x0A1218, @"veil2": @0x0A1218, @"veil3": @0x0A1218};
     [a addObject:t28];
 
     /* 29. aliang: one cut through mountain and cloud, warm gold light, dark */
@@ -1277,8 +1255,7 @@ static RDTheme *gTheme;
              @"line": @0x312A21, @"line2": @0x3C3429, @"lineOn": @0x473E31,
              @"lineBtn": @0x383024, @"onText": @0x1A1408,
              @"barBG": @0x14110D, @"good": @0x62C89C, @"warn": @0xE8C27A, @"bad": @0xE06055,
-             @"veil1": @0x12100C, @"veil2": @0x12100C, @"veil3": @0x12100C,
-             @"veilA": @[@0.30, @0.70, @0.92]};
+             @"veil1": @0x12100C, @"veil2": @0x12100C, @"veil3": @0x12100C};
     [a addObject:t29];
 
     /* 30. zhenhun: rough impasto, blood threads pulling, ghost hands reaching up, dark and high contrast */
@@ -1294,8 +1271,7 @@ static RDTheme *gTheme;
              @"line": @0x3A2226, @"line2": @0x452A2E, @"lineOn": @0x513236,
              @"lineBtn": @0x42272B, @"onText": @0xFFF6F4,
              @"barBG": @0x130C0E, @"good": @0x5CC0A0, @"warn": @0xD9B060, @"bad": @0xE0483E,
-             @"veil1": @0x0F0A0C, @"veil2": @0x0F0A0C, @"veil3": @0x0F0A0C,
-             @"veilA": @[@0.34, @0.74, @0.93]};
+             @"veil1": @0x0F0A0C, @"veil2": @0x0F0A0C, @"veil3": @0x0F0A0C};
     [a addObject:t30];
 
     arr = a;
@@ -1804,54 +1780,40 @@ static UIColor *RDt(NSString *k, CGFloat a) {
 }
 @end
 
-/* ---------- pill ---------- */
+/* ---------- top-bar status badge ---------- */
+static UIImage *DSISignalIcon(CGFloat size);
+
+/* The link badge is a drawn signal icon tinted by link health (green / amber / red, grey while no
+   pad answers). No words: a text pill in the top bar read as a label rather than a status light,
+   and the number itself still lands in the log when it moves */
 @interface Pill : UIView
-@property (nonatomic, strong) UIView *dot;
-@property (nonatomic, strong) UILabel *label;
-@property (nonatomic, strong) UILabel *icon;
-- (instancetype)initWithIcon:(NSString *)icon title:(NSString *)title;
+@property (nonatomic, strong) UIImageView *iconView;
 - (void)setOn:(BOOL)on color:(UIColor *)color text:(NSString *)text;
 @end
 
 @implementation Pill
-- (instancetype)initWithIcon:(NSString *)icon title:(NSString *)title {
-    self = [super initWithFrame:CGRectMake(0, 0, 0, 0)];
+- (instancetype)init {
+    self = [super initWithFrame:CGRectMake(0, 0, 34, 34)];
     if (!self) return nil;
     self.backgroundColor = RD_CARD;
-    self.layer.cornerRadius = 17;
+    self.layer.cornerRadius = 12;
     self.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
     self.layer.borderColor = RD_LINE.CGColor;
-
-    _icon = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 0, 0)];
-    _icon.text = icon;      /* older builds used an emoji icon; now only the status dot is drawn and
-                               the parameter stays for compatibility */
-    _icon.hidden = YES;
-    [self addSubview:_icon];
-
-    _dot = [[UIView alloc] initWithFrame:CGRectMake(14, 13, 7, 7)];
-    _dot.layer.cornerRadius = 3.5;
-    [self addSubview:_dot];
-
-    _label = [[UILabel alloc] initWithFrame:CGRectMake(27, 0, 10, 34)];
-    _label.font = [UIFont fontWithName:@"AvenirNext-Medium" size:12] ?: [UIFont systemFontOfSize:12];
-    _label.textColor = RD_TEXT;
-    [self addSubview:_label];
+    _iconView = [[UIImageView alloc] initWithFrame:CGRectMake(7, 7, 20, 20)];
+    _iconView.image = DSISignalIcon(20);
+    _iconView.contentMode = UIViewContentModeCenter;
+    [self addSubview:_iconView];
     return self;
 }
 - (void)setOn:(BOOL)on color:(UIColor *)color text:(NSString *)text {
-    _dot.backgroundColor = on ? color : RDt(@"dim2", 1);
-    _label.text = text;
-    _label.textColor = on ? RD_TEXT : RD_SUB;
-    CGFloat fixed = 27 + 8;
-    [_label sizeToFit];
-    CGFloat w = fixed + _label.frame.size.width + 14;
-    CGRect f = self.frame; f.size.width = w; self.frame = f;
-    _label.frame = CGRectMake(27, 0, _label.frame.size.width, 34);
+    _iconView.tintColor = on ? color : RDt(@"dim2", 1);
+    self.accessibilityLabel = text;
     if (on) {
         CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"opacity"];
-        a.fromValue = @1; a.toValue = @0.3; a.duration = 1.0; a.autoreverses = YES; a.repeatCount = HUGE_VALF;
-        [_dot.layer addAnimation:a forKey:@"p"];
-    } else [_dot.layer removeAnimationForKey:@"p"];
+        a.fromValue = @1; a.toValue = @0.35; a.duration = 1.0; a.autoreverses = YES;
+        a.repeatCount = HUGE_VALF;
+        [_iconView.layer addAnimation:a forKey:@"p"];
+    } else [_iconView.layer removeAnimationForKey:@"p"];
 }
 @end
 
@@ -2656,9 +2618,95 @@ static UIImage *DSIGearIcon(CGFloat size) {
     return [img imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 }
 
+/* Theme mark: a pad outline with a d-pad and two face buttons, drawn in a 36-unit box so the
+   Android top bar can use the same geometry. Template only, so the skin tint supplies the colour
+   and nothing baked into the art can clash with a theme */
+static UIImage *DSIPadMark(CGFloat size) {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 0);
+    CGContextRef g = UIGraphicsGetCurrentContext();
+    if (!g) { UIGraphicsEndImageContext(); return nil; }
+    CGContextScaleCTM(g, size / 36.0, size / 36.0);
+    [[UIColor whiteColor] setStroke];
+    [[UIColor whiteColor] setFill];
+    UIBezierPath *body = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(7.5, 11, 21, 14) cornerRadius:7];
+    body.lineWidth = 1.9;
+    [body stroke];
+    UIBezierPath *across = [UIBezierPath bezierPath];
+    [across moveToPoint:CGPointMake(11.8, 18)]; [across addLineToPoint:CGPointMake(16.2, 18)];
+    across.lineWidth = 1.9; across.lineCapStyle = kCGLineCapRound;
+    [across stroke];
+    UIBezierPath *down = [UIBezierPath bezierPath];
+    [down moveToPoint:CGPointMake(14, 15.8)]; [down addLineToPoint:CGPointMake(14, 20.2)];
+    down.lineWidth = 1.9; down.lineCapStyle = kCGLineCapRound;
+    [down stroke];
+    UIBezierPath *b1 = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(22.0 - 1.45, 17.2 - 1.45, 2.9, 2.9)];
+    [b1 fill];
+    UIBezierPath *b2 = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(24.7 - 1.45, 17.2 - 1.45, 2.9, 2.9)];
+    [b2 fill];
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [img imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
+/* Theme button: a painter's palette — outline, three paint dots, and a thumb notch punched out of
+   the alpha so the button background shows through */
+static UIImage *DSIPaletteIcon(CGFloat size) {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 0);
+    CGContextRef g = UIGraphicsGetCurrentContext();
+    if (!g) { UIGraphicsEndImageContext(); return nil; }
+    CGContextScaleCTM(g, size / 36.0, size / 36.0);
+    [[UIColor whiteColor] setStroke];
+    [[UIColor whiteColor] setFill];
+    UIBezierPath *ring = [UIBezierPath bezierPathWithArcCenter:CGPointMake(18, 18) radius:8
+                                                       startAngle:0 endAngle:M_PI * 2 clockwise:YES];
+    ring.lineWidth = 1.8;
+    [ring stroke];
+    for (NSValue *v in @[[NSValue valueWithCGPoint:CGPointMake(13.2, 15.4)],
+                         [NSValue valueWithCGPoint:CGPointMake(17.0, 13.0)],
+                         [NSValue valueWithCGPoint:CGPointMake(21.0, 14.2)]]) {
+        CGPoint p = v.CGPointValue;
+        UIBezierPath *dot = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(p.x - 1.55, p.y - 1.55, 3.1, 3.1)];
+        [dot fill];
+    }
+    CGContextSaveGState(g);
+    CGContextSetBlendMode(g, kCGBlendModeClear);
+    CGContextFillEllipseInRect(g, CGRectMake(23.2 - 3.0, 22.2 - 3.0, 6.0, 6.0));
+    CGContextRestoreGState(g);
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [img imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
+/* Link health: three signal arcs over a dot. Tinted green / amber / red by the caller; grey when
+   no pad answers */
+static UIImage *DSISignalIcon(CGFloat size) {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 0);
+    CGContextRef g = UIGraphicsGetCurrentContext();
+    if (!g) { UIGraphicsEndImageContext(); return nil; }
+    CGContextScaleCTM(g, size / 36.0, size / 36.0);
+    [[UIColor whiteColor] setStroke];
+    [[UIColor whiteColor] setFill];
+    UIBezierPath *dot = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(18 - 2.2, 25 - 2.2, 4.4, 4.4)];
+    [dot fill];
+    for (NSNumber *r in @[@6.0, @10.5, @15.0]) {
+        UIBezierPath *arc = [UIBezierPath bezierPathWithArcCenter:CGPointMake(18, 25)
+                                                           radius:r.doubleValue
+                                                       startAngle:-M_PI * 0.82
+                                                         endAngle:-M_PI * 0.18
+                                                        clockwise:YES];
+        arc.lineWidth = 2.0;
+        arc.lineCapStyle = kCGLineCapRound;
+        [arc stroke];
+    }
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [img imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
 @interface PadVC : UIViewController
 @property (nonatomic, strong) CAGradientLayer *bg;
 @property (nonatomic, strong) UIImageView *bgImg;
+@property (nonatomic, strong) UIVisualEffectView *bgFrost;
 @property (nonatomic, strong) CAGradientLayer *bgVeil;
 /* The top bar keeps only the link pill from the design: the separate jailbreak, pad count, RA
    state and latency readings are all folded away */
@@ -2759,9 +2807,10 @@ static UIImage *DSIGearIcon(CGFloat size) {
     self.bg.startPoint = CGPointMake(0, 0); self.bg.endPoint = CGPointMake(1, 1);
     [self.view.layer addSublayer:self.bg];
 
-    /* Background art: the same file as on Android, with a veil over it so cards and text stay
-       readable. The ink theme skips the art entirely (paper needs the white space) and the galaxy
-       theme dims it into a nebula */
+    /* Background art: the same file as on Android. A busy illustration (Longzhu's bright cover,
+       for one) puts its own lettering and faces right under the title and empty-state copy, so the
+       art is blurred into soft colour fields before the veil tints it. The ink theme skips the art
+       entirely (paper needs the white space) */
     UIImage *bgImg = [UIImage imageNamed:[RDTheme cur].bgName ?: @"bg.jpg"];
     logLine([NSString stringWithFormat:@"skin %@ · bg %@", [RDTheme cur].key,
              [RDTheme cur].hideBg ? @"(no artwork)" : ([RDTheme cur].bgName ?: @"bg.jpg")]);
@@ -2774,30 +2823,49 @@ static UIImage *DSIGearIcon(CGFloat size) {
         self.bgImg.clipsToBounds = YES;
         [self.view addSubview:self.bgImg];
 
-        NSArray *va = [RDTheme cur].c[@"veilA"];
+        /* Light skins take the light material and dark skins the dark one; the veil below then
+           paints the skin's own background colour over it at kBgVeilA */
+        self.bgFrost = [[UIVisualEffectView alloc] initWithEffect:
+                [UIBlurEffect effectWithStyle:[RDTheme cur].dark ? UIBlurEffectStyleDark
+                                                                    : UIBlurEffectStyleLight]];
+        self.bgFrost.frame = self.view.bounds;
+        self.bgFrost.userInteractionEnabled = NO;
+        [self.view addSubview:self.bgFrost];
+
         self.bgVeil = [CAGradientLayer layer];
-        self.bgVeil.colors = @[(id)RDt(@"veil1", [va[0] doubleValue]).CGColor,
-                               (id)RDt(@"veil2", [va[1] doubleValue]).CGColor,
-                               (id)RDt(@"veil3", [va[2] doubleValue]).CGColor];
+        self.bgVeil.colors = @[(id)RDt(@"veil1", kBgVeilA[0]).CGColor,
+                               (id)RDt(@"veil2", kBgVeilA[1]).CGColor,
+                               (id)RDt(@"veil3", kBgVeilA[2]).CGColor];
         self.bgVeil.startPoint = CGPointMake(0, 0); self.bgVeil.endPoint = CGPointMake(0, 1);
         [self.view.layer addSublayer:self.bgVeil];
     }
 
     CGFloat w = self.view.bounds.size.width;
 
-    self.titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(24, 14, 240, 38)];
+    /* Top bar, redrawn: the same pad emblem Android uses sits in a soft accent tile on the left,
+       then the title and subtitle. On the right the link badge, theme entry and settings are all
+       34 pt icon buttons, so the bar carries no words and nothing that clashes with a skin */
+    UIView *markBg = [[UIView alloc] initWithFrame:CGRectMake(24, 16, 36, 36)];
+    markBg.backgroundColor = RDt(@"accentSoft", 1);
+    markBg.layer.cornerRadius = 12;
+    [self.view addSubview:markBg];
+    UIImageView *mark = [[UIImageView alloc] initWithFrame:CGRectMake(2, 2, 32, 32)];
+    mark.image = DSIPadMark(32);
+    mark.contentMode = UIViewContentModeCenter;
+    mark.tintColor = RD_TEXT;
+    [markBg addSubview:mark];
+
+    self.titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(70, 14, 180, 38)];
     self.titleLabel.text = @"DsiPad";
     self.titleLabel.font = [UIFont fontWithName:@"AvenirNext-Heavy" size:28] ?: [UIFont boldSystemFontOfSize:28];
     self.titleLabel.textColor = RD_ACCENT;
     [self.view addSubview:self.titleLabel];
 
-    self.subLabel = [[UILabel alloc] initWithFrame:CGRectMake(24, 62, 300, 16)];
+    self.subLabel = [[UILabel alloc] initWithFrame:CGRectMake(24, 58, 300, 16)];
     self.subLabel.text = RDDeviceLabel();
     self.subLabel.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
     self.subLabel.textColor = RD_SUB;
     [self.view addSubview:self.subLabel];
-
-    /* Latency no longer hangs alone right of the title; it shares a row of pills with 「N 台」 */
 
     self.gear = [UIButton buttonWithType:UIButtonTypeSystem];
     self.gear.frame = CGRectMake(w - 50, 21, 34, 34);
@@ -2813,29 +2881,28 @@ static UIImage *DSIGearIcon(CGFloat size) {
     [self.gear addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
     /* The self-tap hook finds a control by name: coordinates follow the layout, the name does not */
     self.gear.accessibilityIdentifier = @"gear";
+    self.gear.accessibilityLabel = T(@"设置", @"Settings");
     [self.view addSubview:self.gear];
 
-    /* Theme: one tap moves to the next skin, the choice is kept in NSUserDefaults and survives a
-       restart. The label sits on solid accentSoft in body text colour: accent on accentSoft is only
-       1.5:1 in the default skin and 3.5:1 in galaxy, which is no background at all, while body text
-       on accentSoft is at least 9:1 across all 30 skins */
+    /* Theme: one tap opens the skin picker. The button is a palette icon on solid accentSoft tinted
+       in body text colour: accent on accentSoft is only 1.5:1 in the default skin and 3.5:1 in
+       galaxy, while body text on accentSoft is at least 9:1 across all 30 skins */
     self.themeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.themeBtn.frame = CGRectMake(w - 116, 21, 52, 34);
-    [self.themeBtn setTitle:[RDTheme cur].label forState:UIControlStateNormal];
-    self.themeBtn.titleLabel.font = [UIFont boldSystemFontOfSize:12];
-    self.themeBtn.contentEdgeInsets = UIEdgeInsetsMake(0, 13, 0, 13);
-    [self.themeBtn setTitleColor:RD_TEXT forState:UIControlStateNormal];
+    self.themeBtn.frame = CGRectMake(w - 92, 21, 34, 34);
+    [self.themeBtn setImage:DSIPaletteIcon(34) forState:UIControlStateNormal];
+    self.themeBtn.tintColor = RD_TEXT;
     self.themeBtn.backgroundColor = RDt(@"accentSoft", 1);
-    self.themeBtn.layer.cornerRadius = 17;
+    self.themeBtn.layer.cornerRadius = 12;
     [self.themeBtn addTarget:self action:@selector(tapTheme) forControlEvents:UIControlEventTouchUpInside];
     self.themeBtn.accessibilityIdentifier = @"themeBtn";
+    self.themeBtn.accessibilityLabel = T(@"主题", @"Theme");
     [self.view addSubview:self.themeBtn];
 
-    /* Top bar per the design: link, theme name, gear — three items along the right edge */
-    self.pLink = [[Pill alloc] initWithIcon:@"·" title:T(@"链路", @"Link")];
-    self.pLink.frame = CGRectMake(w - 226, 24, 110, 34);
+    /* Right-hand row: link health, theme, gear — three icon buttons of one size, 8 pt apart */
+    self.pLink = [[Pill alloc] init];
+    self.pLink.frame = CGRectMake(w - 134, 21, 34, 34);
     [self.view addSubview:self.pLink];
-    [self.pLink setOn:NO color:RD_SUB text:T(@"链路 —", @"— ")];
+    [self.pLink setOn:NO color:RD_SUB text:T(@"链路 —", @"link —")];
 
     CGFloat top = 108;
     self.emptyWrap = [[UIView alloc] initWithFrame:CGRectMake(0, top, w, 300)];
@@ -3163,38 +3230,29 @@ static UIImage *DSIGearIcon(CGFloat size) {
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     self.bg.frame = self.view.bounds;    self.bgImg.frame = self.view.bounds;
+    self.bgFrost.frame = self.view.bounds;
     self.bgVeil.frame = self.view.bounds;
     [self layoutUI];
 }
 
-/* The top bar is laid out right to left: the gear against the right edge, the theme pill to its
-   left, as wide as its name needs (two characters for 星河 / 大墟 / 剑气 / 剑妈, longer when the
-   language is English), the link pill further left, and the title keeps the left */
+/* The top bar is laid out right to left as three identical 34 pt icon buttons 8 pt apart: gear
+   against the right edge, the palette to its left, the link badge further left, the mark, title
+   and subtitle keep the left */
 - (void)layoutTopBar {
     CGFloat w = self.view.bounds.size.width;
-    /* The three top-bar items (link pill, theme pill, gear) share height 34 and one baseline; the
-       gear used to be 40 and the theme name 30, which left the right edge ragged */
-    CGFloat bh = 34, by = 21;
-    self.gear.frame = CGRectMake(w - 16 - bh, by, bh, bh);
-    CGFloat tw = MAX(52, [self.themeBtn.titleLabel sizeThatFits:CGSizeMake(240, 30)].width + 26);
-    self.themeBtn.frame = CGRectMake(CGRectGetMinX(self.gear.frame) - 8 - tw, by, tw, bh);
-    self.themeBtn.layer.cornerRadius = bh / 2;
-
-    CGRect lf = self.pLink.frame;
-    lf.origin.y = by;
-    CGFloat right = CGRectGetMinX(self.themeBtn.frame) - 16;
-    lf.size.width = MAX(66, MIN(110, right - 24));
-    lf.size.height = bh;
-    lf.origin.x = right - lf.size.width;
-    self.pLink.frame = lf;
+    CGFloat bh = 34, by = 21, gap = 8;
+    CGFloat x = w - 16 - bh;
+    self.gear.frame = CGRectMake(x, by, bh, bh);
+    x -= gap + bh;
+    self.themeBtn.frame = CGRectMake(x, by, bh, bh);
+    x -= gap + bh;
+    self.pLink.frame = CGRectMake(x, by, bh, bh);
 }
 
 - (void)layoutUI {
     CGFloat w = self.view.bounds.size.width, h = self.view.bounds.size.height;
-    self.titleLabel.frame = CGRectMake(24, 14, 240, 38);
-    self.subLabel.frame = CGRectMake(24, 50, 300, 16);
-    self.gear.frame = CGRectMake(w - 62, 16, 44, 44);
-    self.themeBtn.frame = CGRectMake(w - 116, 18, 52, 40);
+    self.titleLabel.frame = CGRectMake(70, 14, MIN(180, w - 70 - 140), 38);
+    self.subLabel.frame = CGRectMake(24, 58, 300, 16);
     [self layoutTopBar];
 
     /* Cards start 30 pt under the title bar: the old 132 left the 58 pt gap between a bar that
@@ -3569,14 +3627,8 @@ static UIImage *DSIGearIcon(CGFloat size) {
     CFTimeInterval now = CACurrentMediaTime();
     if (now - self.lastRender < 0.05) return;
     self.lastRender = now;
-    /* The bottom hint is a permanent control that is not rebuilt with the cards, so it has to take
-       its colours again on a theme change and its text again when the mirrored target changes */
-    NSString *themeLabel = [RDTheme cur].label ?: @"";
-    if (![self.themeBtn.titleLabel.text isEqualToString:themeLabel]) {
-        [self.themeBtn setTitle:themeLabel forState:UIControlStateNormal];
-        [self layoutTopBar];   /* the name got longer or shorter, so the pill resizes and the link pill
-                                  gives way */
-    }
+    /* The top bar icons are templates tinted by the skin, so a theme change needs no title swap
+       here; refreshLatencyPill still repaints the link badge on every tick */
     NSString *targetName = targetDisplayName();
     [self.raHint setTitle:T([NSString stringWithFormat:@"PS / XBOX 键打开 %@；再按一次回到这里", targetName],
                              [NSString stringWithFormat:@"PS / XBOX button opens %@; press again to come back", targetName])
