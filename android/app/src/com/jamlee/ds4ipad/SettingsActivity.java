@@ -19,6 +19,8 @@ public class SettingsActivity extends Activity {
     private TextView langValue;
     private int deadzone = 0;
     private TextView dzValue;
+    private boolean assist = false;
+    private TextView assistValue;
     private PadBus.Tail tail;
 
     @Override
@@ -30,6 +32,7 @@ public class SettingsActivity extends Activity {
         L.init(cfg.lang());
         lang = cfg.lang().equals("zh") ? 1 : (cfg.lang().equals("en") ? 2 : 0);
         deadzone = cfg.deadzone();
+        assist = cfg.stickFull();
         getWindow().setStatusBarColor(Ui.BG);
         getWindow().setNavigationBarColor(Ui.BG);
         Ui.immersive(this);
@@ -46,6 +49,10 @@ public class SettingsActivity extends Activity {
 
     private String dzText() {
         return String.format("%.2f", deadzone / 1000f);
+    }
+
+    private String onOff(boolean v) {
+        return v ? L.s("开", "On") : L.s("关", "Off");
     }
 
     private String langName(int i) {
@@ -153,6 +160,44 @@ public class SettingsActivity extends Activity {
         dzp.topMargin = Ui.dp(this, 9);
         body.addView(card3, dzp);
 
+        /* full-scale assist: a worn stick reads short of its own edge, so a run threshold near full
+           never closes; the row is the switch, on by default */
+        LinearLayout card5 = Ui.card(this);
+        card5.setPadding(Ui.dp(this, 12), Ui.dp(this, 11), Ui.dp(this, 12), Ui.dp(this, 11));
+
+        TextView head5 = Ui.label(this, L.s("满偏辅助", "Full-scale assist"), 11.5f, Ui.SUB, false);
+        card5.addView(head5);
+
+        LinearLayout fullRow = (LinearLayout) row(L.s("推满即满偏", "Lift the rim to full"), onOff(assist));
+        assistValue = (TextView) fullRow.getChildAt(1);
+        fullRow.setClickable(true);
+        fullRow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                assist = !assist;
+                assistValue.setText(onOff(assist));
+                cfg.setStickFull(assist);
+            }
+        });
+        LinearLayout.LayoutParams f5p = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40));
+        f5p.topMargin = Ui.dp(this, 4);
+        card5.addView(fullRow, f5p);
+
+        TextView hint5 = Ui.label(this, L.s("旧手柄推到底也读不满，游戏就判成慢步走；开启后按这只手柄推到的最大处归一，"
+                        + "推满那一下会保持住，跑到一半不会自己掉档。默认开启",
+                "An old stick stops short of its own edge and the game walks instead of running. On: scale "
+                        + "to the reach this pad has and hold full at the rim, so a run cannot drop by itself. On by default"),
+                11, Ui.DIM, false);
+        hint5.setLineSpacing(Ui.dp(this, 2), 1f);
+        LinearLayout.LayoutParams h5p = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        h5p.topMargin = Ui.dp(this, 2);
+        card5.addView(hint5, h5p);
+        LinearLayout.LayoutParams c5 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        c5.topMargin = Ui.dp(this, 9);
+        body.addView(card5, c5);
+
         /* second-generation pads: no system driver, so pairing lives in this app */
         LinearLayout card4 = Ui.card(this);
         card4.setPadding(Ui.dp(this, 12), Ui.dp(this, 11), Ui.dp(this, 12), Ui.dp(this, 11));
@@ -206,8 +251,8 @@ public class SettingsActivity extends Activity {
         page.addView(save, svp);
 
         /* says out loud that this page is deliberately short */
-        TextView foot = Ui.label(this, L.s("真机这一页有语言、摇杆死区、蓝牙手柄、运行日志、保存",
-                "This page has language, stick dead-zone, Bluetooth pads, run log and save"), 10, Ui.DIM, false);
+        TextView foot = Ui.label(this, L.s("真机这一页有语言、摇杆死区、满偏辅助、蓝牙手柄、运行日志、保存",
+                "This page has language, stick dead-zone, full-scale assist, Bluetooth pads, run log and save"), 10, Ui.DIM, false);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);

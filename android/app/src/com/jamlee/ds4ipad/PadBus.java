@@ -373,7 +373,8 @@ public class PadBus {
         if (s == null) return false;
         int port = portOf(s);
         float band = cfg() == null ? 0f : cfg().deadzoneBand(port);
-        boolean used = HardwarePad.onMotion(s, e, band);
+        boolean assist = cfg() == null || cfg().stickFull();
+        boolean used = HardwarePad.onMotion(s, e, band, assist);
         if (used) kick();
         return used;
     }
@@ -472,6 +473,7 @@ public class PadBus {
             s.name = "";
             s.bits = 0; s.mod = 0; s.hatX = 0; s.hatY = 0;
             s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0; s.l2 = 0; s.r2 = 0;
+            s.full.reset();
             books[i].reset();
             any = true;
         }
@@ -933,6 +935,7 @@ public class PadBus {
         s.name = name;
         s.bits = 0; s.mod = 0; s.hatX = 0; s.hatY = 0;
         s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0; s.l2 = 0; s.r2 = 0;
+        s.full.reset();
         books[i].reset();
         s.lastMs = System.currentTimeMillis();
         android.util.Log.i("DSiPad", "ble attach key=" + key + " name=" + name
@@ -947,6 +950,13 @@ public class PadBus {
         if (s == null) return com.jamlee.ds4ipad.core.KeyMap.IDENTITY;
         Cfg cf = cfg();
         return cf == null ? s.defMap : cf.mapFor(port, s.defMap);
+    }
+
+    /** One BLE stick channel, banded and (when on) lifted exactly like the input-stack path. */
+    private static float stickBle(HardwarePad.Slot s, int channel, float v, float band, boolean assist) {
+        float out = com.jamlee.ds4ipad.core.StickMath.deadzone(
+                com.jamlee.ds4ipad.core.StickMath.clampUnit(v), band);
+        return assist ? s.full.apply(channel, out) : out;
     }
 
     /**
@@ -971,12 +981,13 @@ public class PadBus {
         s.hatY = hatY;
         /* The same band the MotionEvent path applies (see onMotion): a pad read over BLE must not
            drift where a pad read through the input stack sits still, and the band belongs to the
-           port, so the two paths have to agree on it. */
+           port, so the two paths have to agree on it. The full-scale assist agrees the same way. */
         float band = cfg() == null ? 0f : cfg().deadzoneBand(port);
-        s.lx = com.jamlee.ds4ipad.core.StickMath.deadzone(lx, band);
-        s.ly = com.jamlee.ds4ipad.core.StickMath.deadzone(ly, band);
-        s.rx = com.jamlee.ds4ipad.core.StickMath.deadzone(rx, band);
-        s.ry = com.jamlee.ds4ipad.core.StickMath.deadzone(ry, band);
+        boolean assist = cfg() == null || cfg().stickFull();
+        s.lx = stickBle(s, com.jamlee.ds4ipad.core.StickFull.LX, lx, band, assist);
+        s.ly = stickBle(s, com.jamlee.ds4ipad.core.StickFull.LY, ly, band, assist);
+        s.rx = stickBle(s, com.jamlee.ds4ipad.core.StickFull.RX, rx, band, assist);
+        s.ry = stickBle(s, com.jamlee.ds4ipad.core.StickFull.RY, ry, band, assist);
         s.lastMs = System.currentTimeMillis();
         kick();
     }
@@ -999,6 +1010,7 @@ public class PadBus {
             s.name = "";
             s.bits = 0; s.mod = 0; s.hatX = 0; s.hatY = 0;
             s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0;
+            s.full.reset();
             books[k].reset();
             any = true;
         }
@@ -1038,6 +1050,7 @@ public class PadBus {
         s.name = HardwarePad.nameOf(deviceId);
         s.bits = 0; s.mod = 0; s.hatX = 0; s.hatY = 0;
         s.lx = 0; s.ly = 0; s.rx = 0; s.ry = 0; s.l2 = 0; s.r2 = 0;
+        s.full.reset();
         books[i].reset();
         s.lastMs = System.currentTimeMillis();
         android.util.Log.i("DSiPad", "padDev id=" + deviceId + " key=" + key + " name=" + s.name

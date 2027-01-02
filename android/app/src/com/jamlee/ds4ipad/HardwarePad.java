@@ -66,6 +66,14 @@ public class HardwarePad {
          */
         public int mod;
         public float lx, ly, rx, ry, l2, r2;
+        /**
+         * This pad's full-scale assist, see {@link com.jamlee.ds4ipad.core.StickFull}.
+         *
+         * <p>It carries learned state, so it belongs to one pad: the slot resets it when it changes
+         * hands, otherwise a short stick's reach would be applied to whatever pads came next.
+         */
+        public final com.jamlee.ds4ipad.core.StickFull full =
+                new com.jamlee.ds4ipad.core.StickFull();
         /* 触摸板：归一化到 0..1 的触点，单独一个设备报上来，写回同一槽 */
         public float tx, ty;
         public boolean touching;
@@ -140,7 +148,7 @@ public class HardwarePad {
     }
 
     /** 摇杆与扳机；同一批里的轴一次读全 */
-    public static boolean onMotion(Slot s, MotionEvent e, float deadzone) {
+    public static boolean onMotion(Slot s, MotionEvent e, float deadzone, boolean assist) {
         int src = e.getSource();
         if ((src & InputDevice.SOURCE_JOYSTICK) == 0
                 && (src & InputDevice.SOURCE_GAMEPAD) == 0) return false;
@@ -153,23 +161,25 @@ public class HardwarePad {
 
         /* Analog passthrough: the stick value goes out as the device reports it, clamped to
            -1..1. The dead-zone band is a generic threshold around 0, not a per-handle rest baseline;
-           values outside it pass through unchanged. */
+           values outside it pass through unchanged. The full-scale assist, when on, only lifts a pad
+           that cannot reach its own edge and holds the rim so a contact flicker cannot drop a run;
+           a healthy pad learns a reach of 1.0 and is untouched. */
         float rawLX = 0f, rawLY = 0f;
         if (plan[com.jamlee.ds4ipad.core.PadAxes.LX] != com.jamlee.ds4ipad.core.PadAxes.NONE) {
             rawLX = axis(e, me(plan[com.jamlee.ds4ipad.core.PadAxes.LX]));
-            s.lx = dz(com.jamlee.ds4ipad.core.StickMath.clampUnit(rawLX), deadzone);
+            s.lx = stick(s, com.jamlee.ds4ipad.core.StickFull.LX, rawLX, deadzone, assist);
         }
         if (plan[com.jamlee.ds4ipad.core.PadAxes.LY] != com.jamlee.ds4ipad.core.PadAxes.NONE) {
             rawLY = axis(e, me(plan[com.jamlee.ds4ipad.core.PadAxes.LY]));
-            s.ly = dz(com.jamlee.ds4ipad.core.StickMath.clampUnit(rawLY), deadzone);
+            s.ly = stick(s, com.jamlee.ds4ipad.core.StickFull.LY, rawLY, deadzone, assist);
         }
         if (plan[com.jamlee.ds4ipad.core.PadAxes.RX_C] != com.jamlee.ds4ipad.core.PadAxes.NONE) {
-            s.rx = dz(com.jamlee.ds4ipad.core.StickMath.clampUnit(
-                    axis(e, me(plan[com.jamlee.ds4ipad.core.PadAxes.RX_C]))), deadzone);
+            s.rx = stick(s, com.jamlee.ds4ipad.core.StickFull.RX,
+                    axis(e, me(plan[com.jamlee.ds4ipad.core.PadAxes.RX_C])), deadzone, assist);
         }
         if (plan[com.jamlee.ds4ipad.core.PadAxes.RY_C] != com.jamlee.ds4ipad.core.PadAxes.NONE) {
-            s.ry = dz(com.jamlee.ds4ipad.core.StickMath.clampUnit(
-                    axis(e, me(plan[com.jamlee.ds4ipad.core.PadAxes.RY_C]))), deadzone);
+            s.ry = stick(s, com.jamlee.ds4ipad.core.StickFull.RY,
+                    axis(e, me(plan[com.jamlee.ds4ipad.core.PadAxes.RY_C])), deadzone, assist);
         }
 
         /* 静止时摇杆芯会漂，漂过头就会被判成"一直往左"。这里每秒留一条原始读数，
@@ -334,6 +344,18 @@ public class HardwarePad {
 
     private static float dz(float v, float band) {
         return com.jamlee.ds4ipad.core.StickMath.deadzone(v, band);
+    }
+
+    /**
+     * One stick channel: clamp, then the band, then the full-scale assist when it is on.
+     *
+     * <p>The order matters. The band has to see the number the device reported, or a resting sample
+     * would be lifted out of the band by the gain and walk the character; the assist has to see what
+     * is left, which is what the host would otherwise have received.
+     */
+    private static float stick(Slot s, int channel, float raw, float band, boolean assist) {
+        float v = dz(com.jamlee.ds4ipad.core.StickMath.clampUnit(raw), band);
+        return assist ? s.full.apply(channel, v) : v;
     }
 
     private static int bitOf(int code) {

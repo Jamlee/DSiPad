@@ -393,6 +393,18 @@ public class Cfg {
         return (per >= 0 ? per : deadzone()) / 1000f;
     }
 
+    /**
+     * Master switch for the stick full-scale assist, one setting for every pad.
+     *
+     * <p>On by default: a worn stick reads 0.86 at its own rim, the phone sends that faithfully, and
+     * a game whose run threshold sits near full keeps the character walking with nothing on screen
+     * to say why. Off is the raw passthrough, for anyone who wants the number the device reported.
+     * The arithmetic is {@link com.jamlee.ds4ipad.core.StickFull}.
+     */
+    public boolean stickFull() { return sp.getBoolean("full", true); }
+
+    public void setStickFull(boolean v) { sp.edit().putBoolean("full", v).apply(); }
+
     /* ---------------- 映射 ----------------
        表按「哪台手柄」存：键是 own<p> 里那台设备的 id，不是位号。
        页面顶上写着「映射与连招按手柄存，换到哪一位都跟着这台走」，所以换位号只能改 ownN，
