@@ -2374,6 +2374,7 @@ static BOOL isXboxName(NSString *nm)
 @property (nonatomic, strong) UITableView *table;
 @property (nonatomic, strong) UIView *header;
 @property (nonatomic, strong) UIView *langCard;
+@property (nonatomic, strong) UIView *logCard;
 @property (nonatomic, strong) UISegmentedControl *langPick;
 @property (nonatomic, strong) UILabel *logHead, *logCount;
 @property (nonatomic, strong) UIImageView *footer;
@@ -2453,8 +2454,18 @@ static BOOL isXboxName(NSString *nm)
     self.langPick.accessibilityIdentifier = @"langPick";
     [self.langCard addSubview:self.langPick];
 
-    self.logHead = [[UILabel alloc] initWithFrame:CGRectMake(20, 270, w - 40, 18)];
-    self.logCount = [[UILabel alloc] initWithFrame:CGRectMake(20, 270, w - 40, 18)];
+    /* Log sits in a card of its own, like the language block, and starts right under it instead
+       of leaving a two-hundred-point blank band at the top of the sheet */
+    self.logCard = [[UIView alloc] initWithFrame:CGRectMake(16, 204, w - 32, 200)];
+    self.logCard.backgroundColor = RD_CARD;
+    self.logCard.layer.cornerRadius = 14;
+    self.logCard.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
+    self.logCard.layer.borderColor = RD_LINE.CGColor;
+    self.logCard.clipsToBounds = YES;
+    [self.view addSubview:self.logCard];
+
+    self.logHead = [[UILabel alloc] initWithFrame:CGRectMake(20, 180, w - 40, 18)];
+    self.logCount = [[UILabel alloc] initWithFrame:CGRectMake(20, 180, w - 40, 18)];
     self.logCount.textAlignment = NSTextAlignmentRight;
     self.logCount.font = [UIFont fontWithName:@"Menlo" size:11] ?: [UIFont systemFontOfSize:11];
     self.logCount.textColor = RDt(@"dim", 1);
@@ -2464,7 +2475,7 @@ static BOOL isXboxName(NSString *nm)
     [self.view addSubview:self.logHead];
     [self.view addSubview:self.logCount];
 
-    self.table = [[UITableView alloc] initWithFrame:CGRectMake(0, 294, w, self.view.bounds.size.height - 294 - 34)
+    self.table = [[UITableView alloc] initWithFrame:CGRectMake(0, 0, w - 32, 200)
                                                style:UITableViewStylePlain];
     self.table.dataSource = self;
     self.table.backgroundColor = [UIColor clearColor];
@@ -2472,9 +2483,9 @@ static BOOL isXboxName(NSString *nm)
        tells the rows apart */
     self.table.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
     self.table.separatorColor = RDt(@"line2", 0.55);
-    self.table.separatorInset = UIEdgeInsetsMake(0, 20, 0, 20);
+    self.table.separatorInset = UIEdgeInsetsMake(0, 14, 0, 14);
     self.table.rowHeight = 26;
-    [self.view addSubview:self.table];
+    [self.logCard addSubview:self.table];
 
     /* A fixed bottom line: where the log is written plus the line count, visible anywhere in the
        list */
@@ -2500,9 +2511,10 @@ static BOOL isXboxName(NSString *nm)
     self.header.frame = CGRectMake(0, 0, w, 60);
     self.langCard.frame = CGRectMake(16, 72, w - 32, 96);
     self.langPick.frame = CGRectMake(16, 54, w - 64, 32);
-    self.logHead.frame = CGRectMake(20, 270, w - 40, 18);
-    self.logCount.frame = CGRectMake(20, 270, w - 40, 18);
-    self.table.frame = CGRectMake(0, 294, w, h - 294 - 34);
+    self.logHead.frame = CGRectMake(20, 180, w - 40, 18);
+    self.logCount.frame = CGRectMake(20, 180, w - 40, 18);
+    self.logCard.frame = CGRectMake(16, 204, w - 32, MAX(60, h - 204 - 48));
+    self.table.frame = CGRectMake(0, 0, w - 32, MAX(60, h - 204 - 48));
     self.footer.frame = CGRectMake(0, h - 34, w, 34);
     self.footLeft.frame = CGRectMake(20, 0, w - 140, 34);
     for (UIView *v in self.header.subviews) {
@@ -2580,9 +2592,11 @@ static BOOL isXboxName(NSString *nm)
                  [line rangeOfString:@"recover"].location != NSNotFound ||
                  [line rangeOfString:@"ready"].location != NSNotFound ||
                  [line rangeOfString:@"listening"].location != NSNotFound);
-    c.textLabel.textColor = bad ? [UIColor colorWithRed:1 green:0.45 blue:0.42 alpha:1]
-                       : good ? [UIColor colorWithRed:0.4 green:0.85 blue:0.6 alpha:1]
-                              : [UIColor colorWithWhite:0.7 alpha:1];
+    /* Theme tokens, not fixed dark colours: the skin can be a light one where pale grey log text
+       disappears into the card */
+    c.textLabel.textColor = bad ? RDt(@"bad", 1)
+                       : good ? RDt(@"good", 1)
+                              : RDt(@"sub", 1);
     return c;
 }
 @end
