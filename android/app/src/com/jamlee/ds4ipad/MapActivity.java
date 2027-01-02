@@ -277,7 +277,7 @@ public class MapActivity extends Activity {
         t.setTextSize(14);
         t.setTypeface(null, android.graphics.Typeface.BOLD);
         t.setTextColor(on ? Ui.ON_ACCENT : Ui.SUB);
-        t.setBackground(on ? Ui.accent(this, 19) : Ui.round(Ui.CARD, 19, this));
+        t.setBackground(on ? Ui.tapAccent(this, 19) : Ui.tapRound(Ui.CARD, 19, this));
         t.setClickable(true);
         return t;
     }
@@ -288,9 +288,9 @@ public class MapActivity extends Activity {
         vMap.setVisibility(map ? View.VISIBLE : View.GONE);
         vMacro.setVisibility(map ? View.GONE : View.VISIBLE);
         tabMap.setTextColor(map ? Ui.ON_ACCENT : Ui.SUB);
-        tabMap.setBackground(map ? Ui.accent(this, 19) : Ui.round(Ui.CARD, 19, this));
+        tabMap.setBackground(map ? Ui.tapAccent(this, 19) : Ui.tapRound(Ui.CARD, 19, this));
         tabMacro.setTextColor(map ? Ui.SUB : Ui.ON_ACCENT);
-        tabMacro.setBackground(map ? Ui.round(Ui.CARD, 19, this) : Ui.accent(this, 19));
+        tabMacro.setBackground(map ? Ui.tapRound(Ui.CARD, 19, this) : Ui.tapAccent(this, 19));
         if (!map) refreshMacroRows();
         reportSoon(false);
     }
@@ -769,6 +769,7 @@ public class MapActivity extends Activity {
         head.setGravity(Gravity.CENTER_VERTICAL);
 
         comboToggle = Ui.label(this, "", 13, Ui.ACCENT_INK, true);
+        comboToggle.setBackground(Ui.tapRound(0x00000000, 8, this));
         comboHint = Ui.label(this, "", 12, Ui.SUB, false);
         comboHint.setLineSpacing(Ui.dp(this, 3), 1f);
         /* both views must exist before refreshComboToggle sets their text */
@@ -789,6 +790,7 @@ public class MapActivity extends Activity {
         wipe.setText(L.s("清空全部", "Clear all"));
         wipe.setTextSize(12);
         wipe.setTextColor(Ui.BAD_INK);
+        wipe.setBackground(Ui.tapRound(0x00000000, 8, this));
         wipe.setPadding(Ui.dp(this, 10), Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 10));
         wipe.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { confirmWipe(); }
@@ -1024,10 +1026,10 @@ public class MapActivity extends Activity {
         for (int i = 0; i < chips.length; i++) {
             if (i == g) {
                 chips[i].setTextColor(Ui.pickOnAccent(Ui.ACCENT, Ui.ACCENT2, Ui.ON_ACCENT));
-                chips[i].setBackground(Ui.accent(this, 10));
+                chips[i].setBackground(Ui.tapAccent(this, 10));
             } else {
                 chips[i].setTextColor(Ui.TEXT);
-                chips[i].setBackground(Ui.round(Ui.CARD_HI, 9, this));
+                chips[i].setBackground(Ui.tapRound(Ui.CARD_HI, 9, this));
             }
         }
         list.removeAllViews();

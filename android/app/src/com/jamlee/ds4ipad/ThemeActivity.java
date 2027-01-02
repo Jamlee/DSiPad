@@ -105,6 +105,7 @@ public class ThemeActivity extends Activity {
 
             FrameLayout cell = new FrameLayout(this);
             cell.setClipToOutline(true);
+            cell.setForeground(Ui.tapOver(13, this));
             cell.setOutlineProvider(new ViewOutlineProvider() {
                 public void getOutline(View v, Outline o) {
                     o.setRoundRect(0, 0, cellW, cellH, radius);

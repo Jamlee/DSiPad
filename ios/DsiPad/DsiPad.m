@@ -1486,6 +1486,12 @@ static UIColor *RDt(NSString *k, CGFloat a) {
         b.layer.borderWidth = on ? 3 : 1;
         b.layer.borderColor = (on ? RD_ACCENT : RD_LINE).CGColor;
         [b addTarget:self action:@selector(pick:) forControlEvents:UIControlEventTouchUpInside];
+        /* A dim while the finger is down: the tile is a custom button around an image view, so
+           UIKit gives it no highlight of its own and a press read as a dead tap */
+        [b addTarget:self action:@selector(tileDown:) forControlEvents:UIControlEventTouchDown];
+        [b addTarget:self action:@selector(tileUp:)
+            forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside
+                             | UIControlEventTouchCancel];
         /* The self-tap hook finds a tile by name, tile:<theme key>. Coordinates follow the
            layout, the name does not */
         b.accessibilityIdentifier = [@"tile:" stringByAppendingString:th.key ?: @""];
@@ -1578,6 +1584,14 @@ static UIColor *RDt(NSString *k, CGFloat a) {
     [sc addSubview:foot];
 
     sc.contentSize = CGSizeMake(pw, top + rows * (ch + gap) + footH);
+}
+
+- (void)tileDown:(UIButton *)b {
+    b.alpha = 0.82;
+}
+
+- (void)tileUp:(UIButton *)b {
+    b.alpha = 1.0;
 }
 
 - (void)pick:(UIButton *)b {
@@ -2004,7 +2018,9 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
        online. It told a user nothing and squeezed out the pad name, so the whole block is gone */
 
     _forget = [UIButton buttonWithType:UIButtonTypeCustom];
-    _forget.frame = CGRectMake(frame.size.width - 40, 13, 28, 28);
+    /* A 44 pt square with the glyph kept at its old centre: the ✕ is the only way to clear a
+       saved card, and a 28 pt target sat under Apple's 44 pt minimum */
+    _forget.frame = CGRectMake(frame.size.width - 48, 5, 44, 44);
     [_forget setTitle:@"\u2715" forState:UIControlStateNormal];
     [_forget setTitleColor:RDt(@"dim", 1) forState:UIControlStateNormal];
     _forget.titleLabel.font = [UIFont systemFontOfSize:16];
@@ -2145,7 +2161,7 @@ static CGFloat RDCardW(CGFloat w) { return MAX(300.0, (w - 64) / 2); }
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat cw = self.bounds.size.width, ch = self.bounds.size.height;
-    self.forget.frame = CGRectMake(cw - 40, 13, 28, 28);
+    self.forget.frame = CGRectMake(cw - 48, 5, 44, 44);
 
     /* The card bands: header (pad name), shoulder row, the echo band (left stick, mid guide, right
        stick, face diamond), SEL/STA pills, traffic bars at the bottom */

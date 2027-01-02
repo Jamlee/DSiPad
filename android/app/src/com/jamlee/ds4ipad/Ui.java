@@ -382,6 +382,36 @@ public class Ui {
         return g;
     }
 
+    /** Low-alpha accent laid over a card, chip or plain button while it is held down. */
+    private static int rippleInk() {
+        return (0x22 << 24) | (ACCENT & 0x00FFFFFF);
+    }
+
+    /**
+     * Rounded surface that answers a press: the skin's accent ripples inside the shape. A view that
+     * is not clickable never enters the pressed state, so a plain card costs nothing and any row
+     * handed an OnClickListener gets touch feedback without another line.
+     */
+    private static RippleDrawable pressable(GradientDrawable surface, int radiusDp, int ink, Context c) {
+        return new RippleDrawable(ColorStateList.valueOf(ink), surface, round(0xFFFFFFFF, radiusDp, c));
+    }
+
+    /** Flat rounded surface with press feedback: back button, tab pills, dialog rows. */
+    public static RippleDrawable tapRound(int fill, int radiusDp, Context c) {
+        return pressable(round(fill, radiusDp, c), radiusDp, rippleInk(), c);
+    }
+
+    /** Accent gradient with press feedback: primary buttons and the selected tab. */
+    public static RippleDrawable tapAccent(Context c, int radiusDp) {
+        int ink = (0x33 << 24) | (ON_ACCENT & 0x00FFFFFF);
+        return pressable(accent(c, radiusDp), radiusDp, ink, c);
+    }
+
+    /** Ripple-only foreground for a tile whose artwork hides the background (theme grid). */
+    public static RippleDrawable tapOver(int radiusDp, Context c) {
+        return new RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), null, round(0xFFFFFFFF, radiusDp, c));
+    }
+
     /**
      * 主卡：描边替代阴影。深色主题上 elevation 投出来的影子根本看不见，
      * 浅色主题又糊出一圈灰边，所以统一改成 1dp 描边 + 无 elevation。
@@ -389,7 +419,7 @@ public class Ui {
     public static LinearLayout card(Context c) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
-        l.setBackground(roundStroke(CARD, LINE, 20, c, 1));
+        l.setBackground(pressable(roundStroke(CARD, LINE, 20, c, 1), 20, rippleInk(), c));
         int p = dp(c, 16);
         l.setPadding(p, p, p, p);
         return l;
@@ -425,7 +455,7 @@ public class Ui {
             t.setTextSize(15);
             t.setTypeface(null, android.graphics.Typeface.BOLD);
             t.setTextColor(ON_ACCENT);
-            t.setBackground(accent(c, 12));
+            t.setBackground(tapAccent(c, 12));
         } else {
             t.setTextSize(14.5f);
             t.setTextColor(SUB);
@@ -451,7 +481,7 @@ public class Ui {
         t.setTextSize(12.5f);
         t.setGravity(Gravity.CENTER);
         t.setTextColor(SUB);
-        t.setBackground(round(CARD_HI, 8, c));
+        t.setBackground(pressable(round(CARD_HI, 8, c), 8, rippleInk(), c));
         t.setPadding(dp(c, 10), 0, dp(c, 10), 0);
         t.setMinHeight(dp(c, 32));
         t.setClickable(true);
@@ -463,7 +493,8 @@ public class Ui {
         int col = warn ? WARN_CHIP : ACCENT_CHIP;
         t.setTextColor(col);
         int fill = warn ? ((0x1F << 24) | (WARN & 0x00FFFFFF)) : ACCENT_SOFT;
-        t.setBackground(round(fill, 8, c));
+        int ink = warn ? ((0x22 << 24) | (WARN & 0x00FFFFFF)) : rippleInk();
+        t.setBackground(pressable(round(fill, 8, c), 8, ink, c));
     }
 
     /** 纯文字按钮：无边框、无底色，只有文字和一道点按涟漪 */
@@ -520,8 +551,10 @@ public class Ui {
         };
         GradientDrawable content = round(bg, 12, c);
         if (stroke != 0) content.setStroke(dp(c, 1), stroke);
+        /* the rounded shape is the mask too, so the ripple stops at the corner instead of
+           filling the square around it */
         v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22000000 | (tint & 0x00FFFFFF)),
-                content, null));
+                content, round(0xFFFFFFFF, 12, c)));
         v.setClickable(true);
         return v;
     }
