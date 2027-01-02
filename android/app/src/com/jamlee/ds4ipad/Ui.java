@@ -1,9 +1,17 @@
 package com.jamlee.ds4ipad;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -181,6 +189,15 @@ public class Ui {
     public static int LINE, LINE2, GOOD, WARN, BAD, ON_ACCENT;
     public static boolean DARK;
     public static Theme CUR = THEMES[0];
+
+    /**
+     * Alpha byte of the readability veil over the background art at the top, middle and bottom of
+     * the screen. The art is softened first, then washed in white (light skins) or BG2 (dark skins)
+     * at these stops: weak enough that the colours still come through, strong enough that text
+     * drawn straight on the art clears WCAG AA on every skin. iPad keeps the same values in
+     * kBgVeilA in DsiPad.m.
+     */
+    public static final int[] VEIL_ALPHA = {0xD1, 0xE6, 0xF5};
 
     /**
      * Palette slots are designed to be filled areas: accent paints a button, text sits on top of it.
@@ -461,5 +478,89 @@ public class Ui {
         t.setClickable(true);
         t.setBackground(ripple((0x22 << 24) | (ACCENT & 0x00FFFFFF)));
         return t;
+    }
+
+    /**
+     * Skin artwork reduced to soft colour fields: each bilinear halving averages four pixels, and
+     * repeating it leaves no face or lettering to fight the labels drawn straight on the screen.
+     * The ImageView stretches the small bitmap back to full screen with filtering on.
+     */
+    public static Bitmap softenedArt(Context c, int resId) {
+        Bitmap src = BitmapFactory.decodeResource(c.getResources(), resId);
+        if (src == null) return null;
+        Bitmap cur = src;
+        while (cur.getWidth() > 48 || cur.getHeight() > 48) {
+            int w = Math.max(1, cur.getWidth() / 2), h = Math.max(1, cur.getHeight() / 2);
+            Bitmap next = Bitmap.createScaledBitmap(cur, w, h, true);
+            if (cur != src) cur.recycle();
+            cur = next;
+        }
+        if (cur != src) src.recycle();
+        return cur;
+    }
+
+    public static final int ICON_PAD = 0, ICON_PALETTE = 1, ICON_GEAR = 2;
+
+    /**
+     * Square icon button for the top bar: ICON_PAD / ICON_PALETTE / ICON_GEAR drawn as a vector
+     * stroke in tint on a rounded fill, so the mark follows the skin instead of carrying colours of
+     * its own. The size is set by the caller's LayoutParams.
+     */
+    public static View iconButton(Context c, final int kind, int bg, int stroke, int tint) {
+        final int tintColor = tint, bgColor = bg;
+        View v = new View(c) {
+            @Override protected void onDraw(Canvas cv) {
+                float s = Math.min(getWidth(), getHeight());
+                cv.save();
+                cv.translate((getWidth() - s) / 2f, (getHeight() - s) / 2f);
+                cv.scale(s / 36f, s / 36f);
+                drawGlyph(cv, kind, tintColor, bgColor);
+                cv.restore();
+            }
+        };
+        GradientDrawable content = round(bg, 12, c);
+        if (stroke != 0) content.setStroke(dp(c, 1), stroke);
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22000000 | (tint & 0x00FFFFFF)),
+                content, null));
+        v.setClickable(true);
+        return v;
+    }
+
+    private static void drawGlyph(Canvas cv, int kind, int tint, int bg) {
+        Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
+        line.setColor(tint);
+        line.setStyle(Paint.Style.STROKE);
+        line.setStrokeCap(Paint.Cap.ROUND);
+        line.setStrokeJoin(Paint.Join.ROUND);
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fill.setColor(tint);
+        fill.setStyle(Paint.Style.FILL);
+        if (kind == ICON_PAD) {
+            line.setStrokeWidth(1.9f);
+            cv.drawRoundRect(new RectF(7.5f, 11f, 28.5f, 25f), 7f, 7f, line);
+            cv.drawLine(11.8f, 18f, 16.2f, 18f, line);
+            cv.drawLine(14f, 15.8f, 14f, 20.2f, line);
+            cv.drawCircle(22.0f, 17.2f, 1.45f, fill);
+            cv.drawCircle(24.7f, 17.2f, 1.45f, fill);
+        } else if (kind == ICON_PALETTE) {
+            line.setStrokeWidth(1.8f);
+            cv.drawCircle(18f, 18f, 8f, line);
+            cv.drawCircle(13.2f, 15.4f, 1.55f, fill);
+            cv.drawCircle(17.0f, 13.0f, 1.55f, fill);
+            cv.drawCircle(21.0f, 14.2f, 1.55f, fill);
+            fill.setColor(bg);
+            cv.drawCircle(23.2f, 22.2f, 3.0f, fill);
+        } else if (kind == ICON_GEAR) {
+            line.setStrokeWidth(1.7f);
+            cv.drawCircle(18f, 18f, 4.9f, line);
+            line.setStrokeWidth(2.0f);
+            for (int i = 0; i < 8; i++) {
+                double a = i * Math.PI / 4.0;
+                cv.drawLine(18f + (float) Math.cos(a) * 5.6f, 18f + (float) Math.sin(a) * 5.6f,
+                        18f + (float) Math.cos(a) * 8.4f, 18f + (float) Math.sin(a) * 8.4f, line);
+            }
+            line.setStrokeWidth(1.7f);
+            cv.drawCircle(18f, 18f, 1.8f, line);
+        }
     }
 }
