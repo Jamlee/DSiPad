@@ -2,11 +2,13 @@
 # exist, and the package type of the .deb. These cases read the truth out of the code and assert
 # the prose against it, so a change in one without the other is red instead of silently stale. The
 # other two guard the language of `CHANGELOG.md` and keep lab-only install details out of README
-# and the install docs.
+# and the install docs. The last two guard the fair copy of the README diagram: it is drawn in
+# ASCII, and both languages carry the same drawing.
 
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -79,6 +81,42 @@ def lab_only_hits(doc):
     return ["%s:%d %s" % (doc.name, number, line.strip())
             for number, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1)
             if LAB_ONLY.search(line)]
+
+
+FENCE = "```"
+DIAGRAM_MARK = "UDP 9000"
+
+
+def fenced_blocks(doc):
+    """Every fenced block in `doc`, as (the line the block starts on, its lines)."""
+    blocks, block, start = [], None, 0
+    for number, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
+        if line.startswith(FENCE):
+            if block is None:
+                block, start = [], number
+            else:
+                blocks.append((start, block))
+                block = None
+        elif block is not None:
+            block.append(line)
+    return blocks
+
+
+def ambiguous_in_fences(doc):
+    """`file:line U+XXXX the line` for every East Asian ambiguous-width character inside a fence."""
+    hits = []
+    for start, block in fenced_blocks(doc):
+        for offset, line in enumerate(block):
+            for ch in line:
+                if unicodedata.east_asian_width(ch) == "A":
+                    hits.append("%s:%d U+%04X %s" % (doc.name, start + offset + 1, ord(ch), line.strip()))
+                    break
+    return hits
+
+
+def diagram(doc):
+    """The one fenced block in `doc` that draws the wire between the phone and the iPad."""
+    return [block for _, block in fenced_blocks(doc) if any(DIAGRAM_MARK in line for line in block)][0]
 
 
 @pytest.mark.title("文档列的端口就是 protocol.json 里的那四个")
@@ -168,3 +206,29 @@ def test_user_docs_carry_no_lab_only_install_workaround():
     for doc in USER_DOCS:
         found.extend(lab_only_hits(doc))
     assert found == [], "用户文档里混入测试机专用说明：\n" + "\n".join(found)
+
+
+@pytest.mark.title("用户文档的代码块不用东亚洲歧义宽度的字符")
+@pytest.mark.description(
+    "真值取自四份用户文档里 ``` 围起来的代码块。期望：块内没有 East Asian Width 为 Ambiguous 的字符——"
+    "制表线 `─│┌┬└` 和实心三角 `▶` 属于这一类，在西文等宽字体里占一列，在中文等宽字体里占两列。"
+    "失败会怎样：同一张架构图在西文终端对齐、在中文终端每遇到一个这样的字符就右移一列，"
+    "读者看到的连线与文件里写的列不是同一列；图画成 ASCII（`-`、`|`、`+`、`>`）就不会动。"
+    "修的办法是重画那张图，不是放宽这条用例。")
+def test_user_doc_fences_hold_no_ambiguous_width_glyph():
+    found = []
+    for doc in USER_DOCS:
+        found.extend(ambiguous_in_fences(doc))
+    assert found == [], "代码块里有按两列渲染的字符：\n" + "\n".join(found)
+
+
+@pytest.mark.title("两份 README 的架构图逐行相同")
+@pytest.mark.description(
+    "真值取自 `README.md` 里含 `UDP 9000` 的那个代码块。期望：`README.zh-CN.md` 里同一个代码块与它逐行相同——"
+    "同一张图只有一份画法，两种语言只翻图外的说明文字。失败会怎样：中文版照着中文字符宽度手工挪列，"
+    "两张图各错一处，谁也不再配得上旁边那段话。")
+def test_both_readmes_carry_the_same_diagram():
+    english, chinese = diagram(ROOT / "README.md"), diagram(ROOT / "README.zh-CN.md")
+    assert english == chinese, ("两份 README 的架构图不同：\n英文：\n%s\n中文：\n%s"
+                                % ("\n".join(english), "\n".join(chinese)))
+
