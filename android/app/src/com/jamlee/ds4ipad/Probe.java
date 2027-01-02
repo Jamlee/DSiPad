@@ -18,6 +18,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -46,6 +47,9 @@ final class Probe {
     private static final List<View> ROOTS = new ArrayList<View>();
     private static final Map<View, String> PAGE_OF = new IdentityHashMap<View, String>();
     private static Handler tick;
+    /** Bodies waiting for the one writer thread; newest per file name wins. */
+    private static final Map<String, String> PENDING = new LinkedHashMap<String, String>();
+    private static Thread writer;
 
     /** Start reporting this window's tree as `page`. Safe to call again; the root is kept once. */
     static void track(Context c, View root, String page) {
@@ -145,9 +149,57 @@ final class Probe {
      * lands between the truncate and the write comes back empty, and an empty answer reads as "this
      * page never reported", which is indistinguishable from a broken app. Written beside the file
      * and renamed, the reader sees the previous frame or the new one, never a hole.
+     *
+     * <p>The write itself happens on one background thread, not on the caller. `ui.json` is
+     * rewritten every 300 ms from the view tree, so it is called from the main thread, and that
+     * thread also dispatches every pad event the accessibility service hands over: an `fsync` of a
+     * file beside it stalls input for as long as the flash takes, three times a second, and a stick
+     * that arrives a few milliseconds late is a stick the player feels. Only the body is built on
+     * the caller's thread, where the views are.
      */
     static void publish(Context c, String name, String body) {
-        File tmp = new File(c.getFilesDir(), name + ".tmp");
+        final File dir = c.getApplicationContext().getFilesDir();
+        synchronized (PENDING) {
+            /* Newest body per file wins: a write that outlives its own tick is a picture of a
+               screen nobody is looking at any more, so it is replaced, never queued behind. */
+            PENDING.put(name, body);
+            if (writer == null) {
+                writer = new Thread(new Runnable() {
+                    public void run() {
+                        drain(dir);
+                    }
+                }, "dsipad-probe");
+                writer.setDaemon(true);
+                writer.start();
+            }
+            PENDING.notifyAll();
+        }
+    }
+
+    private static void drain(File dir) {
+        while (true) {
+            String name;
+            String body;
+            synchronized (PENDING) {
+                while (PENDING.isEmpty()) {
+                    try {
+                        PENDING.wait();
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                }
+                Map.Entry<String, String> next = PENDING.entrySet().iterator().next();
+                name = next.getKey();
+                body = next.getValue();
+                PENDING.remove(name);
+            }
+            put(dir, name, body);
+        }
+    }
+
+    /** Write one file whole: beside it, flushed, synced, then renamed over it. */
+    private static void put(File dir, String name, String body) {
+        File tmp = new File(dir, name + ".tmp");
         try {
             FileOutputStream out = new FileOutputStream(tmp);
             try {
@@ -157,7 +209,7 @@ final class Probe {
             } finally {
                 out.close();
             }
-            if (!tmp.renameTo(new File(c.getFilesDir(), name))) {
+            if (!tmp.renameTo(new File(dir, name))) {
                 Log.w("DSiPad", name + " rename failed");
             }
         } catch (Exception e) {
