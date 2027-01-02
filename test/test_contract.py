@@ -641,3 +641,41 @@ def test_用例下限表可读():
         assert not bad, "%s 里有不认识的层：%s" % (level, ", ".join(bad))
         for layer, n in layers.items():
             assert isinstance(n, int) and n > 0, "%s / %s 的下限不是正整数：%r" % (level, layer, n)
+
+
+DEVICE_UI = HERE / "device_ui.py"
+GATE = HERE / "gate.py"
+SHARED_SKILLS = ROOT / ".agents" / "skills"
+DEVICE_UI_FLAGS = {"--filter", "--force-install", "--install-only"}
+
+
+def _device_ui_flags():
+    """Every `--flag` literal device_ui.py compares argv against."""
+    src = DEVICE_UI.read_text(encoding="utf-8")
+    return set(re.findall(r'a\s*(?:==|\.startswith\()\s*"(--[a-z-]+)"', src))
+
+
+@pytest.mark.epic("交付质量")
+@pytest.mark.feature("跨端一致性")
+@pytest.mark.suite("跨端一致性检查")
+@pytest.mark.title("设备只有 `--level device` 一扇门，一趟跑完全部设备层")
+@pytest.mark.description(
+    "真值取自 `test/gate.py` 与 `test/device_ui.py` 的源码。期望：设备档位欠齐四层设备层"
+    "（bdd-single / bdd-cross / ui / device-real），界面那一段不带过滤跑全部用例；`device_ui.py` "
+    "只认 --filter / --force-install / --install-only 三个开关，没有窄口子预设；`AGENTS.md` 与共享技能"
+    "不教人用带开关的 `device_ui.py` 单跑。失败会怎样：又出现 `--smoke` 这类窄入口，设备被借来的那几分钟"
+    "只答了一小半问题，剩下的真机结论还得再等一次插线。")
+def test_设备入口只有一次跑完全部设备层():
+    gate = GATE.read_text(encoding="utf-8")
+    assert re.search(r'^DEVICE_LAYERS\s*=\s*\("bdd-single",\s*"bdd-cross",\s*"ui",\s*"device-real"\)',
+                     gate, re.M), "gate.py 的 DEVICE_LAYERS 不再是四层设备层"
+    assert '"device": DEVICE_LAYERS' in gate, "EXPECT_LAYERS 的 device 没有用 DEVICE_LAYERS"
+    assert re.search(r'\[PY, "-X", "utf8", str\(ROOT / "test" / "device_ui\.py"\)\]', gate), \
+        "设备档位调 device_ui.py 时带了参数（例如 --filter），不再是整轮 36 条"
+    assert _device_ui_flags() == DEVICE_UI_FLAGS, (
+        "device_ui.py 的开关不是那三个：%s" % sorted(_device_ui_flags()))
+    docs = [ROOT / "AGENTS.md"] + sorted(SHARED_SKILLS.glob("*/SKILL.md"))
+    told = ["%s: %s" % (d.relative_to(ROOT), line.strip())
+            for d in docs for line in d.read_text(encoding="utf-8").splitlines()
+            if re.search(r"device_ui\.py\s+--", line)]
+    assert told == [], "文档或技能教人用带开关的 device_ui.py 单跑设备：%s" % "；".join(told)

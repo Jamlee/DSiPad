@@ -75,6 +75,16 @@ lease, because the child sees the parent's `DSIPAD_LEASES` and does not lock aga
 - Worktrees stay isolated: one task, one worktree, one branch. Do not edit another agent's dirty
   worktree; report it instead.
 
+## One device window, every device question
+
+A phone or iPad is lent for a short while, not for the length of a task: once the lease is held,
+ask everything only a device can answer in the same run. `python test\gate.py --level device` is
+that run: one install, then `device-real`, `bdd-single`, `bdd-cross` and all 36 UI cases, under one
+`device` lease. Do not add or use a narrower device shortcut (a class preset, a smoke subset,
+`--filter`) to check something sooner: it spends the window for a fraction of the answers, and the
+device is usually gone before the next question. Anything an offline layer can answer goes first,
+without the lease.
+
 ## Leave no trash in the debug environment
 
 - Do not invent files on the phone, iPad, AVD, or Mac home. Use the app's own probe paths and the
